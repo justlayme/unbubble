@@ -1,0 +1,10 @@
+name = "unbubble-site"
+compatibility_date = "2026-10-01"
+routes = [
+  { pattern = "unbubble.my", custom_domain = true },
+  { pattern = "www.unbubble.my", custom_domain = true }
+]
+
+[assets]
+directory = "./public"
+not_found_handling = "404-page"
