@@ -9,7 +9,7 @@
 Apple doesn't let apps read Messages, but it does let a Shortcut you approve. So Unbubble has two parts:
 
 - **The app** (`Sources/`) listens on the iPhone's loopback address, `127.0.0.1:47821`, for the current export only, using a random token it hands the Shortcut.
-- **The Shortcut** (`Shortcut/published/unbubble-export-3.plist`, built from the published Unbubble Export 2 by `Shortcut/build-export-3.py`, or [add it from iCloud](https://www.icloud.com/shortcuts/bf241069f92f4928991cbb8d7e045060)) is a plain loop. It asks the app which stretch of time to read, runs Find Messages over it and hands back what it found.
+- **The Shortcut** (`Shortcut/published/unbubble-export-5.build.plist`, built by `Shortcut/build-export-5.py`, or [add it from iCloud](https://www.icloud.com/shortcuts/79bb3aad7c0d4dcc9445ef6b76145375)) is a plain loop. It asks the app which stretch of time to read, runs Find Messages over it and hands back what it found.
 
 Find Messages can't filter by conversation and stops at about 500 results, so the app steers: it sizes each stretch from how busy the last one was, narrows and rereads one that comes back near the limit, and keeps only the chosen conversation. Everything else is dropped on arrival. A Shortcut run's memory only grows, so the app also tells it when to restart itself and carry on from the same place.
 
@@ -19,7 +19,7 @@ Nothing leaves the phone. See [PRIVACY.md](PRIVACY.md).
 
 ## Output
 
-- **PDF:** a printable record with a cover page, dates, times, senders, numbered messages and pages, photos, and a SHA-256 fingerprint of its contents. Unbubble doesn't certify a record. Ask your attorney or the court what they require.
+- **PDF:** a printable record with a cover page, dates, times, senders, numbered messages and pages, photos, and a SHA-256 fingerprint of its contents.
 - **CSV:** timestamp with zone, date, time, sender, direction, type, text and attachment paths. Cells a spreadsheet would run as formulas are escaped.
 - **CSV with attachments:** a zip of the CSV and a folder of the conversation's files.
 

@@ -10,4 +10,4 @@
 - [Source](https://github.com/justlayme/unbubble/tree/main/ios): iPhone implementation and contributor build instructions. Building from source is not required to use the App Store app.
 - [Privacy](https://github.com/justlayme/unbubble/blob/main/ios/PRIVACY.md): The user chooses where exported files are saved or shared.
 
-Unbubble is a standalone exporter from the makers of Grey Mirror. Grey Mirror analysis is optional and separate from free exports. Only messages and attachments available on the device can be exported; deleted history cannot be recovered. Consult the official page for current iOS and conversation compatibility.
+Unbubble is a standalone exporter from the makers of Grey Mirror. Grey Mirror analysis is optional and separate from free exports. Consult the official page for current iOS and conversation compatibility.

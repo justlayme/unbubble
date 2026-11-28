@@ -41,14 +41,25 @@ final class ExportEngine {
     }
 
     static let quietLimit: TimeInterval = 90
-    /// Unbubble Export 4 (Shortcut/build-export-fixed.py 4, 2026-11-08): its restart
-    /// never asks which chat. Export 2 and 3 garbled their restart link, so every
-    /// restarted run got no input and asked "Which conversation should Unbubble
-    /// export?". Each version has its own name: a second copy under one name stops
+    /// Unbubble Export 5 (Shortcut/build-export-5.py, 2026-11-13): Recent chats lists
+    /// the chats from recent messages (see recentChats) instead of an unfiltered Find
+    /// Conversation, which failed the moment Recent chats was tapped on a phone with a
+    /// long chat history (owner, 2026-11-12). Export 4 (2026-11-08) made a restart never
+    /// ask which chat. Each version has its own name: a second copy under one name stops
     /// Shortcuts running either, and a new name is a fresh Add Shortcut for everyone.
-    static let shortcutName = "Unbubble Export 4"
-    static let greyMirrorLink = URL(string: "https://apps.apple.com/app/id6799236359")!
-    static let shortcutLink = URL(string: "https://www.icloud.com/shortcuts/f541b52427274f3895f7217b882f6b46")!
+    static let shortcutName = "Unbubble Export 5"
+    /// A campaign link (provider token + `ct`), so App Store Analytics counts the
+    /// installs Unbubble's finished screen sends to The Grey Mirror.
+    static let greyMirrorLink = URL(string: "https://apps.apple.com/app/apple-store/id6799236359?pt=129228956&ct=unbubble-finished&mt=8")!
+    /// Textimony, by the same people, for an export that is headed to court.
+    static let textimonyAppID = "6795808979"
+    static let textimonyStoreLink = URL(string: "https://apps.apple.com/app/id6795808979")!
+    static let textimonySite = URL(string: "https://textimony.io")!
+    /// Redirects to the App Store listing once Textimony is live there, else its homepage.
+    static let textimonyLink = URL(string: "https://textimony.io/ios")!
+    /// The iCloud link of the signed "Unbubble Export 5" Shortcut: it opens Apple's
+    /// Add Shortcut screen straight away. A hosted .shortcut file only downloads to Files.
+    static let shortcutLink = URL(string: "https://www.icloud.com/shortcuts/79bb3aad7c0d4dcc9445ef6b76145375")!
 
     private(set) var phase: Phase = .idle
     private(set) var progress = ExportProgress()
@@ -64,12 +75,18 @@ final class ExportEngine {
     /// message from the one before; two messages alike inside one window really
     /// were sent twice, and both stay.
     private var stored: [SHA256Digest: Int] = [:]
+    /// The stored keys of a read that was under way when the app last quit, read off
+    /// the main thread at launch: a long chat's file can take seconds to go through.
+    private var preload: Task<[SHA256Digest: Int], Never>?
     private var watcher: Task<Void, Never>?
     private var restartedAt: Int?
     private var background: UIBackgroundTaskIdentifier = .invalid
     private var cameBack = false
     private var startsOnReturn = false
     private var stream: FileHandle?
+    /// The newest message of each chat in the last Recent chats list, by normalized name:
+    /// a chat picked from it begins with no last-active date of its own.
+    private var recentNewest: [String: Date] = [:]
 
     /// Out of the phone's backups: an export is the reader's until they share it.
     nonisolated static let folder: URL = {
@@ -107,13 +124,19 @@ final class ExportEngine {
            let saved = try? JSONDecoder().decode(ExportProgress.self, from: data) {
             progress = saved
             phase = saved.finished && !isFetchingFiles ? .finished : (saved.read > 0 ? .paused : .idle)
+            if !saved.finished { preloadStored() }
         }
         receiver.start { request in await self.handle(request) }
+        receiver.allow(token: progress.token)
+        Self.sweepOldExports()
         run.onExpired = { [weak self] in self?.runStopped() }
         #if DEBUG
         // Drives the receiver with no Shortcut behind it: scripted requests in
         // the Simulator, which shares this Mac's loopback address.
         let arguments = ProcessInfo.processInfo.arguments
+        // UI tests: start from nothing, with or without the Shortcut added.
+        if arguments.contains("-ub-clear") { clear() }
+        if arguments.contains("-ub-added") { shortcutAdded = true }
         if let index = arguments.firstIndex(of: "-ub-token"), index + 1 < arguments.count {
             progress.token = arguments[index + 1]
             phase = .opening
@@ -154,8 +177,15 @@ final class ExportEngine {
     /// because most exports don't want them and the text is read much faster
     /// without them.
     func fetchFiles() async {
-        guard let messages = try? readMessages(), !messages.isEmpty else { return }
-        progress.files = FilePass.plan(times: messages.reversed().map(\.time))
+        try? stream?.synchronize()
+        let url = Self.recordsURL
+        let times = await Task.detached(priority: .userInitiated) { () -> [TimeInterval] in
+            var times: [TimeInterval] = []
+            try? MessageFile.forEach(in: url) { times.append($0.time) }
+            return times.sorted(by: >)
+        }.value
+        guard !times.isEmpty else { return }
+        progress.files = FilePass.plan(times: times)
         progress.token = UUID().uuidString
         save()
         await launch()
@@ -163,6 +193,7 @@ final class ExportEngine {
 
     /// Ends a run of attachments, whole or cut short, keeping what has arrived.
     func stopFiles() {
+        receiver.allow(token: "")
         if var pass = progress.files {
             pass.stoppedEarly = !pass.isDone
             pass.index = pass.windows.count
@@ -177,6 +208,7 @@ final class ExportEngine {
 
     private func launch() async {
         guard !progress.token.isEmpty else { return }
+        receiver.allow(token: progress.token)
         errorLine = nil
         phase = .opening
         receiver.restart()
@@ -209,6 +241,7 @@ final class ExportEngine {
     /// Stops reading and keeps what has arrived. A run still going is told so
     /// at its next request, by the token no longer matching.
     func finishNow() {
+        receiver.allow(token: "")
         progress.finished = true
         progress.token = ""
         phase = .finished
@@ -219,6 +252,7 @@ final class ExportEngine {
     }
 
     func clear() {
+        receiver.allow(token: "")
         watcher?.cancel()
         run.finish()
         try? stream?.close()
@@ -231,11 +265,22 @@ final class ExportEngine {
             try? FileManager.default.removeItem(at: temporary.appending(path: name))
         }
         stored.removeAll()
+        preload?.cancel()
+        preload = nil
         progress = ExportProgress()
         phase = .idle
         restartedAt = nil
         errorLine = nil
         updateIdleTimer()
+    }
+
+    /// Finished files ("Unbubble - …") wait in tmp only until the share sheet is
+    /// done with them; any left from an earlier launch are removed.
+    nonisolated static func sweepOldExports() {
+        let temporary = URL.temporaryDirectory
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? [] where name.hasPrefix("Unbubble - ") {
+            try? FileManager.default.removeItem(at: temporary.appending(path: name))
+        }
     }
 
     private func updateIdleTimer() {
@@ -304,7 +349,7 @@ final class ExportEngine {
         await receive(request)
     }
 
-    private func receive(_ request: LocalReceiver.Request) -> Data {
+    private func receive(_ request: LocalReceiver.Request) async -> Data {
         let path = request.path
         guard request.token == progress.token, !progress.token.isEmpty else {
             // Not this export: nothing is kept, and the run is walked to its end.
@@ -315,8 +360,9 @@ final class ExportEngine {
         if path.hasSuffix("/file") { return saveFile(request) }
         let body = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any] ?? [:]
         switch path {
+        case let path where path.hasSuffix("/chats"): return Self.json(recentChats(body))
         case let path where path.hasSuffix("/begin"): return begin(body)
-        case let path where path.hasSuffix("/batch"): return batch(body)
+        case let path where path.hasSuffix("/batch"): return await batch(body)
         case let path where path.hasSuffix("/files"): return windowFinished(body)
         case let path where path.hasSuffix("/finalize"):
             if progress.files != nil { stopFiles() } else { finishNow() }
@@ -334,6 +380,36 @@ final class ExportEngine {
     /// named people, the reader and the contact.
     static let groupMessage = "That one is a group chat. Unbubble exports conversations with one other person, so start again and pick one of those."
     private var looksLikeGroup: Bool { progress.recipients.isEmpty && Sides.namedPeople(in: progress.labels.keys) >= 3 }
+
+    /// Recent chats: the Shortcut reads the last 2 days (up to 50) and 30 days (up to
+    /// 50) of messages and sends each one's conversation name (n2, n30) and date (d2,
+    /// d30), items joined with U+241E. This answers the distinct names, most recent
+    /// first, one per line, and how many. The pick then begins by name alone, like a
+    /// restart: no recipients (a group shows in its senders, as on iOS 26) and no last
+    /// activity (taken from here).
+    private func recentChats(_ body: [String: Any]) -> [String: Any] {
+        func list(_ key: String) -> [String] { String(describing: body[key] ?? "").components(separatedBy: "\u{241E}") }
+        var newest: [String: Date] = [:]
+        var display: [String: String] = [:]
+        var order: [String: Int] = [:]
+        for (names, dates) in [(list("n2"), list("d2")), (list("n30"), list("d30"))] {
+            for (i, raw) in names.prefix(2000).enumerated() {
+                let name = raw.trimmingCharacters(in: .whitespaces)
+                guard !name.isEmpty, name.count <= 200, !name.contains(where: \.isNewline) else { continue }
+                let key = Sides.normalized(name)
+                let date = (i < dates.count ? Self.date(dates[i].trimmingCharacters(in: .whitespaces)) : nil) ?? .distantPast
+                if display[key] == nil { display[key] = name; order[key] = order.count }
+                if date > newest[key, default: .distantPast] { newest[key] = date }
+            }
+        }
+        let ordered = display.keys.sorted {
+            let (a, b) = (newest[$0, default: .distantPast], newest[$1, default: .distantPast])
+            return a != b ? a > b : order[$0, default: 0] < order[$1, default: 0]
+        }.prefix(50).compactMap { display[$0] }
+        for (key, date) in newest where date > .distantPast { recentNewest[key] = date }
+        phase = .opening
+        return ["list": ordered.joined(separator: "\n"), "count": ordered.count]
+    }
 
     private func begin(_ body: [String: Any]) -> Data {
         let name = (body["conversationName"] as? String) ?? ""
@@ -358,7 +434,9 @@ final class ExportEngine {
             return Self.json(fileWindow(pass))
         }
         if progress.endMs == 0 {
-            let last = Self.date(body["lastActive"] as? String) ?? Date()
+            let last = Self.date(body["lastActive"] as? String)
+                ?? recentNewest[Sides.normalized(progress.chat)]
+                ?? Date()
             progress.endMs = (last.timeIntervalSince1970 + 2 * 86400) * 1000
         }
         if progress.cleanHop { progress.hopTarget = min(Window.hopCeiling, Int(Double(progress.hopTarget) * 1.25)) }
@@ -372,7 +450,10 @@ final class ExportEngine {
         return Self.json(reply)
     }
 
-    private func batch(_ body: [String: Any]) -> Data {
+    private func batch(_ body: [String: Any]) async -> Data {
+        await loadStored()
+        // A newer request may have cleared or replaced this export while the file loaded.
+        guard !progress.token.isEmpty else { return Self.json(["next": "finalize", "hop": 0]) }
         let n = Int("\(body["n"] ?? 0)") ?? 0
         progress.runRead += n
         progress.runPasses += 1
@@ -448,7 +529,6 @@ final class ExportEngine {
     private func keep(_ times: [String], _ senders: [String], _ bodies: [String], _ kinds: [String], _ chats: [String]) {
         let chosen = Sides.normalized(progress.chat)
         openStream()
-        loadStored()
         let encoder = JSONEncoder()
         var inWindow: [SHA256Digest: Int] = [:]
         for index in times.indices where Sides.normalized(chats[index]) == chosen {
@@ -469,7 +549,7 @@ final class ExportEngine {
         }
     }
 
-    private static func key(_ message: ExportedMessage) -> SHA256Digest {
+    nonisolated static func key(_ message: ExportedMessage) -> SHA256Digest {
         SHA256.hash(data: Data("\(message.stamp)\u{1F}\(message.label)\u{1F}\(message.text)".utf8))
     }
 
@@ -484,9 +564,27 @@ final class ExportEngine {
     }
 
     /// After a restart of the app, what is already on disk still counts.
-    private func loadStored() {
-        guard stored.isEmpty, let saved = try? rawMessages() else { return }
-        for message in saved { stored[Self.key(message), default: 0] += 1 }
+    private func preloadStored() {
+        guard preload == nil else { return }
+        let url = Self.recordsURL
+        preload = Task.detached(priority: .userInitiated) {
+            var keys: [SHA256Digest: Int] = [:]
+            try? MessageFile.forEach(in: url) { message in keys[ExportEngine.key(message), default: 0] += 1 }
+            return keys
+        }
+    }
+
+    private func loadStored() async {
+        guard stored.isEmpty else { return }
+        if preload == nil, FileManager.default.fileExists(atPath: Self.recordsURL.path) {
+            try? stream?.synchronize()
+            preloadStored()
+        }
+        guard let preload else { return }
+        let keys = await preload.value
+        self.preload = nil
+        // A batch kept while this was loading is already in `stored`; the file had it too.
+        if stored.isEmpty { stored = keys }
     }
 
     // MARK: Photos and files
@@ -536,6 +634,7 @@ final class ExportEngine {
         if let existing = try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int, existing == bytes { return ok }
         let unique = FileManager.default.fileExists(atPath: target.path) ? folder.appending(path: "\(UUID().uuidString.prefix(6))-\(name)") : target
         guard (try? FileManager.default.moveItem(at: temp, to: unique)) != nil else { return ok }
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: unique.path)
         append(SavedAttachment(time: date.timeIntervalSince1970, file: unique.lastPathComponent, bytes: bytes))
         pass.saved += 1
         pass.bytes += bytes
@@ -574,26 +673,27 @@ final class ExportEngine {
         }
     }
 
-    private func rawMessages() throws -> [ExportedMessage] {
-        try? stream?.synchronize()
-        let data = try Data(contentsOf: Self.recordsURL)
-        let decoder = JSONDecoder()
-        return data.split(separator: 0x0A).compactMap { try? decoder.decode(ExportedMessage.self, from: Data($0)) }
-    }
-
     private func readMessages() throws -> [ExportedMessage] {
-        try rawMessages().sorted { $0.time < $1.time }
+        try? stream?.synchronize()
+        return try MessageFile.read(Self.recordsURL)
     }
 
-    func record() throws -> ExportRecord {
-        let messages = try readMessages()
-        var saved: [SavedAttachment] = []
-        if let data = try? Data(contentsOf: Self.savedFilesURL) {
-            let decoder = JSONDecoder()
-            saved = data.split(separator: 0x0A).compactMap { try? decoder.decode(SavedAttachment.self, from: Data($0)) }
-        }
-        return ExportRecord(chat: progress.chat, messages: messages, sides: sides, attachments: ExportRecord.matched(saved, to: messages),
-                            unread: progress.unread, capped: progress.capped)
+    /// What a file is made from. Cheap, and on the main actor: the reading itself is
+    /// `ExportRecord.load`, which runs off it.
+    func recordSource() -> ExportRecord.Source {
+        try? stream?.synchronize()
+        // A chat where every message landed on one side can't say who sent what:
+        // its messages are marked Unknown rather than all given to one person.
+        let oneSided = OneSidedExport(mine: mine, theirs: theirs, unknown: unknown) != nil
+        return ExportRecord.Source(chat: progress.chat, sides: sides, sidesKnown: !oneSided,
+                                   messagesURL: Self.recordsURL, attachmentsURL: Self.savedFilesURL,
+                                   unread: progress.unread, capped: progress.capped)
+    }
+
+    /// The finished read, read from disk off the main thread.
+    func record() async throws -> ExportRecord {
+        let source = recordSource()
+        return try await Task.detached(priority: .userInitiated) { try ExportRecord.load(source) }.value
     }
 
     #if DEBUG
@@ -608,7 +708,7 @@ final class ExportEngine {
 
     private func writeTestFiles() {
         Task {
-            guard let record = try? record() else { return }
+            guard let record = try? await record() else { return }
             let target = URL.documentsDirectory.appending(path: "test-files", directoryHint: .isDirectory)
             try? FileManager.default.removeItem(at: target)
             try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)

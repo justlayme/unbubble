@@ -25,8 +25,12 @@ enum Exporter {
         return "Unbubble - \(safe) - \(from) to \(to)"
     }
 
+    /// Created empty with complete-unless-open protection, which the writers keep.
     private static func destination(_ name: String, _ suffix: String) -> URL {
-        URL.temporaryDirectory.appending(path: "\(name).\(suffix)")
+        let url = URL.temporaryDirectory.appending(path: "\(name).\(suffix)")
+        try? FileManager.default.removeItem(at: url)
+        FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+        return url
     }
 
     /// iOS marks an attachment's place in the text with an object-replacement
@@ -48,7 +52,7 @@ enum Exporter {
 
     static func csv(_ record: ExportRecord) throws -> URL {
         let url = destination(base(record), "csv")
-        FileManager.default.createFile(atPath: url.path, contents: Data([0xEF, 0xBB, 0xBF]))
+        FileManager.default.createFile(atPath: url.path, contents: Data([0xEF, 0xBB, 0xBF]), attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         _ = try handle.seekToEnd()
@@ -104,6 +108,7 @@ enum Exporter {
             do { try fileManager.copyItem(at: zipped, to: url) } catch { moved = error }
         }
         if let error = failure ?? moved { throw error }
+        protect(url)
         return url
     }
 
@@ -123,9 +128,17 @@ enum Exporter {
         let size: CGSize
     }
 
-    private enum Row {
-        case day(String)
-        case message(meta: String, text: String, pictures: [Picture], files: String)
+    /// One line of the layout. Only positions and heights are kept for the whole
+    /// chat; each row's words are made again when its page is drawn, so a long chat
+    /// costs a few bytes a message here instead of a copy of every message.
+    private struct Row {
+        /// The message's position in `record.messages`, or -1 for a day heading
+        /// (whose day is that of the message after it).
+        let message: Int32
+        /// Which page-sized piece of a long message this is.
+        let piece: Int32
+        let pieces: Int32
+        let height: Float
     }
 
     /// The size a photo is drawn at, read without decoding it.
@@ -153,6 +166,13 @@ enum Exporter {
     static func pdf(_ record: ExportRecord, progress: @escaping @Sendable (Double) -> Void) throws -> URL {
         let url = destination(base(record), "pdf")
         let width = page.width - margin * 2
+        // Progress goes to the screen in half-percent steps, not once a page.
+        var reported = -1.0
+        func report(_ value: Double) {
+            guard value - reported >= 0.005 else { return }
+            reported = value
+            progress(value)
+        }
         let dayFormat = DateFormatter(); dayFormat.dateStyle = .full
         let timeFormat = DateFormatter(); timeFormat.setLocalizedDateFormatFromTemplate("jmmss")
 
@@ -189,38 +209,45 @@ enum Exporter {
             return out
         }
 
-        var rows: [Row] = []
-        rows.reserveCapacity(record.messages.count + record.messages.count / 20)
-        var lastDay = ""
-        for (index, message) in record.messages.enumerated() {
-            let when = Date(timeIntervalSince1970: message.time)
-            let day = dayFormat.string(from: when)
-            if day != lastDay { rows.append(.day(day)); lastDay = day }
-            let kind = message.isReaction ? " · Reaction" : ""
-            let saved = record.attachments[index] ?? []
-            let pictures = saved.compactMap { item -> Picture? in
+        func pictures(_ index: Int) -> [Picture] {
+            (record.attachments[index] ?? []).compactMap { item -> Picture? in
                 let file = ExportEngine.attachmentsFolder.appending(path: item.file)
                 return pictureSize(file).map { Picture(url: file, size: $0) }
             }
-            let text = shown(message)
-            let meta = "No. \((index + 1).formatted()) · \(timeFormat.string(from: when)) · \(record.sender(of: message))\(kind)"
-            let parts = pieces(text.isEmpty && saved.isEmpty ? noText : text)
-            for (part, piece) in parts.enumerated() {
-                let last = part == parts.count - 1
-                rows.append(.message(meta: part == 0 ? meta : "No. \((index + 1).formatted()) (continued)",
-                                     text: piece,
-                                     pictures: last ? pictures : [],
-                                     files: last ? saved.map { "Attachment: \($0.file)" }.joined(separator: "\n") : ""))
-            }
+        }
+        func files(_ index: Int) -> String {
+            (record.attachments[index] ?? []).map { "Attachment: \($0.file)" }.joined(separator: "\n")
+        }
+        func body(_ index: Int) -> String {
+            let text = shown(record.messages[index])
+            return text.isEmpty && (record.attachments[index] ?? []).isEmpty ? noText : text
+        }
+        func meta(_ index: Int, piece: Int) -> String {
+            let message = record.messages[index]
+            guard piece == 0 else { return "No. \((index + 1).formatted()) (continued)" }
+            let kind = message.isReaction ? " · Reaction" : ""
+            return "No. \((index + 1).formatted()) · \(timeFormat.string(from: Date(timeIntervalSince1970: message.time))) · \(record.sender(of: message))\(kind)"
         }
 
-        func height(_ row: Row) -> CGFloat {
-            switch row {
-            case .day: return 26
-            case .message(_, let text, let pictures, let files):
-                return 13 + textHeight(text) + pictures.reduce(0) { $0 + $1.size.height + pictureGap } + textHeight(files) + 7
+        var rows: [Row] = []
+        rows.reserveCapacity(record.messages.count + record.messages.count / 20)
+        var lastDay = ""
+        for index in record.messages.indices {
+            autoreleasepool {
+                let day = dayFormat.string(from: Date(timeIntervalSince1970: record.messages[index].time))
+                if day != lastDay { rows.append(Row(message: -1, piece: 0, pieces: 1, height: 26)); lastDay = day }
+                let parts = pieces(body(index))
+                let tail = pictures(index).reduce(0) { $0 + $1.size.height + pictureGap } + textHeight(files(index))
+                for (part, piece) in parts.enumerated() {
+                    let last = part == parts.count - 1
+                    let height = 13 + textHeight(piece) + (last ? tail : 0) + 7
+                    rows.append(Row(message: Int32(index), piece: Int32(part), pieces: Int32(parts.count), height: Float(height)))
+                }
             }
+            if index % 500 == 0 { report(0.5 * Double(index) / Double(max(record.messages.count, 1))) }
         }
+
+        func height(_ row: Row) -> CGFloat { CGFloat(row.height) }
 
         // The first pass settles the page breaks, so every page can say "of N".
         let bottom = page.height - margin - 16
@@ -230,7 +257,6 @@ enum Exporter {
             let needed = min(height(row), bottom - margin)
             if y + needed > bottom { breaks.append(index); y = margin }
             y += needed
-            if index % 2000 == 0 { progress(0.5 * Double(index) / Double(max(rows.count, 1))) }
         }
         let total = breaks.count + 1
         let fingerprint = digest(record)
@@ -245,12 +271,20 @@ enum Exporter {
                     context.beginPage()
                     let end = pageIndex + 1 < breaks.count ? breaks[pageIndex + 1] : rows.count
                     var y = margin
-                    for row in rows[start..<end] {
-                        switch row {
-                        case .day(let day):
+                    for (offset, row) in rows[start..<end].enumerated() {
+                        if row.message < 0 {
+                            // A heading names the day of the message that follows it.
+                            let next = rows[(start + offset + 1)...].first { $0.message >= 0 }.map { Int($0.message) } ?? 0
+                            let day = dayFormat.string(from: Date(timeIntervalSince1970: record.messages[next].time))
                             (day as NSString).draw(at: CGPoint(x: margin, y: y + 6), withAttributes: [.font: dayFont, .foregroundColor: UIColor.black])
                             y += 26
-                        case .message(let meta, let text, let pictures, let files):
+                        } else {
+                            let index = Int(row.message)
+                            let last = row.piece == row.pieces - 1
+                            let text = row.pieces == 1 ? body(index) : pieces(body(index))[Int(row.piece)]
+                            let pictures = last ? pictures(index) : []
+                            let files = last ? files(index) : ""
+                            let meta = meta(index, piece: Int(row.piece))
                             (meta as NSString).draw(at: CGPoint(x: margin, y: y), withAttributes: [.font: metaFont, .foregroundColor: UIColor.darkGray])
                             var line = y + 13
                             let attributes: [NSAttributedString.Key: Any] = [.font: bodyFont, .foregroundColor: UIColor.black]
@@ -272,11 +306,17 @@ enum Exporter {
                         }
                     }
                     footer(number: pageIndex + 2, of: total, chat: record.chat)
-                    progress(0.5 + 0.5 * Double(pageIndex) / Double(max(breaks.count, 1)))
+                    report(0.5 + 0.5 * Double(pageIndex) / Double(max(breaks.count, 1)))
                 }
             }
         }
+        protect(url)
         return url
+    }
+
+    /// Readable only while the phone is unlocked or the file is open.
+    private static func protect(_ url: URL) {
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: url.path)
     }
 
     private static func pdfFormat(_ chat: String) -> UIGraphicsPDFRendererFormat {
@@ -305,15 +345,21 @@ enum Exporter {
         }
         let long = DateFormatter(); long.dateStyle = .long; long.timeStyle = .short
         let messages = record.messages
-        let sent = messages.filter { record.side(of: $0) == .me }.count
-        let received = messages.filter { record.side(of: $0) == .them }.count
+        let sent = record.sentCount
+        let received = record.receivedCount
+        let unknown = messages.count - sent - received
         line("Message record", .systemFont(ofSize: 26, weight: .bold), gap: 8)
         line("Conversation with \(record.chat)", .systemFont(ofSize: 15), gap: 28)
         var rows: [(String, String)] = [
             ("First message", messages.first.map { long.string(from: Date(timeIntervalSince1970: $0.time)) } ?? "None"),
             ("Last message", messages.last.map { long.string(from: Date(timeIntervalSince1970: $0.time)) } ?? "None"),
-            ("Messages", "\(messages.count.formatted()) (\(sent.formatted()) sent, \(received.formatted()) received)"),
+            ("Messages", record.sidesKnown
+                ? "\(messages.count.formatted()) (\(sent.formatted()) sent, \(received.formatted()) received\(unknown > 0 ? ", \(unknown.formatted()) unknown" : ""))"
+                : "\(messages.count.formatted()) (iPhone gave both people the same name, so who sent each message is marked unknown)"),
         ]
+        // What iOS handed over that is not in this file, so the count can be checked.
+        if record.unread > 0 { rows.append(("Not included", "\(record.unread.formatted()) messages iOS returned in a form that could not be read")) }
+        if record.capped > 0 { rows.append(("Busy stretches", "\(record.capped.formatted()) stretches reached iOS's limit per search and may be missing messages")) }
         if record.attachmentCount > 0 { rows.append(("Attachments", record.attachmentCount.formatted())) }
         rows += [
             ("Pages", pages.formatted()),
@@ -326,13 +372,12 @@ enum Exporter {
             line(value, bodyFont, gap: 12)
         }
         y += 14
-        var notes = "Exported by the Unbubble app from Messages on this iPhone, through Apple's Shortcuts. It contains the messages iOS made available at the time of export, which may not be every message ever sent."
+        // "Exported by the Unbubble app" is how Grey Mirror recognises this
+        // file (`grey-mirror-unbubble-pdf.js`): keep those words first.
+        var notes = "Exported by the Unbubble app from Messages on this iPhone, through Apple's Shortcuts."
         notes += record.attachmentCount > 0
-            ? " Photos are shown at reduced size and attachments are listed by file name."
-            : " Photos and other attachments are not included, and messages with no text are marked."
-        if record.unread > 0 { notes += " \(record.unread.formatted()) messages returned by iOS could not be read and are not included." }
-        if record.capped > 0 { notes += " In \(record.capped.formatted()) very busy stretches iOS may have returned fewer messages than were sent." }
-        notes += " Unbubble does not certify this record. Ask your attorney or the court what is required to submit it."
+            ? " Photos are shown in place, and every attachment is listed by file name."
+            : " Messages without text are marked."
         line(notes, .systemFont(ofSize: 9.5), gap: 0, color: .darkGray)
     }
 

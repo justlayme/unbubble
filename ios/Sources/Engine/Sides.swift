@@ -88,3 +88,28 @@ struct Sides: Sendable {
         return keys
     }
 }
+
+/// A conversation where every message landed on one side: 3,176 received and none
+/// sent, or the reverse. Two people write in a real chat, so this is the iPhone
+/// giving one name to both of them (one contact card holding both numbers, or a My
+/// Info card that isn't the reader), not a conversation nobody answered. A file made
+/// from it would read as one person talking to nobody, so no file is written.
+struct OneSidedExport: Error, LocalizedError, Equatable, Sendable {
+    /// Under this many messages a one-sided chat is plausible (a short note, a
+    /// verification text), so nothing is raised.
+    static let minimumMessages = 50
+
+    static let message = "Every message in this chat landed on one side. Open Settings > Contacts > My Info and make sure your own card is selected, and that one contact card doesn't hold both your number and theirs. Then export again."
+
+    let count: Int
+
+    /// `unknown` are messages whose side could not be told (a group's other people);
+    /// a chat with many of them is not this problem and raises nothing.
+    init?(mine: Int, theirs: Int, unknown: Int = 0) {
+        let present = max(mine, theirs)
+        guard min(mine, theirs) == 0, present >= Self.minimumMessages, unknown * 10 <= present else { return nil }
+        count = present
+    }
+
+    var errorDescription: String? { Self.message }
+}

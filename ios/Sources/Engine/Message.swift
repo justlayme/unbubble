@@ -115,14 +115,68 @@ struct ExportRecord: Sendable {
     let attachments: [Int: [SavedAttachment]]
     let unread: Int
     let capped: Int
+    /// False when every message landed on one side (see `OneSidedExport`): the
+    /// labels can't tell the two people apart, so no message is given a side.
+    var sidesKnown = true
 
-    func side(of message: ExportedMessage) -> Sides.Side { sides.side(of: message.label) }
+    /// Everything needed to read a record from disk, taken on the main actor.
+    struct Source: Sendable {
+        let chat: String
+        let sides: Sides
+        let sidesKnown: Bool
+        let messagesURL: URL
+        let attachmentsURL: URL
+        let unread: Int
+        let capped: Int
+    }
 
+    /// Reads the stored messages a line at a time, oldest first. Call off the main thread.
+    static func load(_ source: Source) throws -> ExportRecord {
+        let messages = try MessageFile.read(source.messagesURL)
+        var saved: [SavedAttachment] = []
+        let decoder = JSONDecoder()
+        try? MessageFile.lines(in: source.attachmentsURL) { line in
+            if let item = try? decoder.decode(SavedAttachment.self, from: line) { saved.append(item) }
+        }
+        return ExportRecord(chat: source.chat, messages: messages, sides: source.sides, attachments: matched(saved, to: messages),
+                            unread: source.unread, capped: source.capped, sidesKnown: source.sidesKnown)
+    }
+
+    /// Only the messages sent from the start of `from`'s day to the end of `to`'s day,
+    /// in the reader's calendar, with their attachments. Unread and capped counts
+    /// describe the whole read, so they are kept only when nothing is cut away.
+    func within(from: Date, to: Date, calendar: Calendar = .current) -> ExportRecord {
+        let start = calendar.startOfDay(for: min(from, to)).timeIntervalSince1970
+        let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: max(from, to)))!.timeIntervalSince1970
+        var kept: [ExportedMessage] = []
+        var files: [Int: [SavedAttachment]] = [:]
+        for (index, message) in messages.enumerated() where message.time >= start && message.time < end {
+            if let saved = attachments[index] { files[kept.count] = saved }
+            kept.append(message)
+        }
+        let whole = kept.count == messages.count
+        return ExportRecord(chat: chat, messages: kept, sides: sides, attachments: files,
+                            unread: whole ? unread : 0, capped: whole ? capped : 0, sidesKnown: sidesKnown)
+    }
+
+    func side(of message: ExportedMessage) -> Sides.Side {
+        sidesKnown ? sides.side(of: message.label) : .unknown
+    }
+
+    /// The name on the message. A blank label is filled in only when its side is
+    /// known: an unknown sender is never written down as the reader or the contact.
     func sender(of message: ExportedMessage) -> String {
         let name = message.label.trimmingCharacters(in: .whitespacesAndNewlines)
         if !name.isEmpty { return name }
-        return side(of: message) == .them ? chat : "Me"
+        switch side(of: message) {
+        case .them: return chat
+        case .me: return "Me"
+        case .unknown: return "Unknown"
+        }
     }
+
+    var sentCount: Int { messages.reduce(0) { $0 + (side(of: $1) == .me ? 1 : 0) } }
+    var receivedCount: Int { messages.reduce(0) { $0 + (side(of: $1) == .them ? 1 : 0) } }
 
     var attachmentCount: Int { attachments.values.reduce(0) { $0 + $1.count } }
 
@@ -140,5 +194,51 @@ struct ExportRecord: Sendable {
             matched[owner, default: []].append(item)
         }
         return matched
+    }
+}
+
+/// The stored messages file: one JSON object a line, read in 1 MB pieces so a
+/// 500,000-message chat never sits in memory twice.
+enum MessageFile {
+    static func lines(in url: URL, _ body: (Data) throws -> Void) throws {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var carry = Data()
+        while true {
+            let piece = try autoreleasepool { try handle.read(upToCount: 1 << 20) } ?? Data()
+            if piece.isEmpty { break }
+            carry.append(piece)
+            var start = carry.startIndex
+            while let end = carry[start...].firstIndex(of: 0x0A) {
+                if end > start { try body(carry[start..<end]) }
+                start = carry.index(after: end)
+            }
+            carry = Data(carry[start...])
+        }
+        if !carry.isEmpty { try body(carry) }
+    }
+
+    /// Calls `body` with each message in file order. A line that doesn't decode (a
+    /// write cut short when the app was stopped) is passed over.
+    static func forEach(in url: URL, _ body: (ExportedMessage) throws -> Void) throws {
+        let decoder = JSONDecoder()
+        try lines(in: url) { line in
+            if let message = try? decoder.decode(ExportedMessage.self, from: line) { try body(message) }
+        }
+    }
+
+    /// Every message, oldest first. Repeated senders and kinds share one string.
+    static func read(_ url: URL) throws -> [ExportedMessage] {
+        var labels: [String: String] = [:]
+        var kinds: [String: String] = [:]
+        var messages: [ExportedMessage] = []
+        try forEach(in: url) { message in
+            let label = labels[message.label] ?? { labels[message.label] = message.label; return message.label }()
+            let kind = kinds[message.kind] ?? { kinds[message.kind] = message.kind; return message.kind }()
+            messages.append(ExportedMessage(time: message.time, stamp: message.stamp, label: label, text: message.text, kind: kind))
+        }
+        // Stable: messages in the same second keep the order they were stored in.
+        return messages.enumerated().sorted { $0.element.time != $1.element.time ? $0.element.time < $1.element.time : $0.offset < $1.offset }
+            .map(\.element)
     }
 }

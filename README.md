@@ -24,7 +24,7 @@ Exporting is free. Grey Mirror analysis is optional and is not required to creat
 4. Keep the app open and the phone unlocked and connected to power while the available history is collected.
 5. Choose PDF, CSV, or CSV with attachments. Save to Files or share the export wherever you choose.
 
-Check the first and last messages, dates, and both senders in the saved export. Only history and attachments available on the device can be exported; deleted messages cannot be recovered. See the [official page](https://thegreymirror.com/grey-mirror/unbubble#export-iphone-messages-without-mac) for current iOS compatibility and conversation support.
+Check the first and last messages, dates, and both senders in the saved export. See the [official page](https://thegreymirror.com/grey-mirror/unbubble#export-iphone-messages-without-mac) for current iOS compatibility and conversation support.
 
 ## Frequently asked questions
 

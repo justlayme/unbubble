@@ -119,6 +119,9 @@ struct PixelText: View {
     var color = Theme.ink
     /// The last character in the signal colour: the number is still moving.
     var live = false
+    /// Differentiate Without Color: the moving character is also drawn hollow.
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
+    private var shapes: Bool { withoutColor || Theme.testsShapes }
 
     var body: some View {
         Canvas { context, size in
@@ -132,7 +135,12 @@ struct PixelText: View {
                     for (column, bit) in line.enumerated() where bit == "1" {
                         let square = CGRect(x: left + CGFloat(column) * pitch, y: size.height - CGFloat(7 - row) * pitch,
                                             width: pitch * 0.8, height: pitch * 0.8)
-                        context.fill(Path(square), with: .color(tint))
+                        if shapes && live && index == glyphs.count - 1 {
+                            let line = max(1, pitch * 0.18)
+                            context.stroke(Path(square.insetBy(dx: line / 2, dy: line / 2)), with: .color(tint), lineWidth: line)
+                        } else {
+                            context.fill(Path(square), with: .color(tint))
+                        }
                     }
                 }
                 left += CGFloat(glyph[0].count + 1) * pitch
@@ -194,6 +202,9 @@ struct PixelGlyph: View {
 struct SplitBar: View {
     let mine: Int
     let theirs: Int
+    /// Differentiate Without Color: their share is also drawn half height.
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
+    private var shapes: Bool { withoutColor || Theme.testsShapes }
 
     var body: some View {
         Canvas { context, size in
@@ -202,7 +213,9 @@ struct SplitBar: View {
             let total = mine + theirs
             let split = total > 0 ? Int((Double(mine) / Double(total) * Double(cells)).rounded()) : cells / 2
             for cell in 0..<cells where cell != split {
-                let square = CGRect(x: CGFloat(cell) * pitch, y: 0, width: pitch * 0.7, height: size.height)
+                let low = shapes && cell > split
+                let square = CGRect(x: CGFloat(cell) * pitch, y: low ? size.height / 4 : 0, width: pitch * 0.7,
+                                    height: low ? size.height / 2 : size.height)
                 context.fill(Path(square), with: .color(cell < split ? Theme.ink : Theme.dim))
             }
         }
@@ -223,14 +236,22 @@ struct HistoryGrid: View {
     private let years: [Int]
     private let busiest: Int
     private let place: (year: Int, cell: Int)?
+    /// What the squares show, in words, for VoiceOver.
+    private let summary: String
+    /// Differentiate Without Color: where the read has got to is also a hollow square.
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
+    private var shapes: Bool { withoutColor || Theme.testsShapes }
 
     init(days: [String: Int], reached: Date? = nil) {
         var counts: [Int: [Int]] = [:]
+        var months: [DateComponents: Int] = [:]
         for (day, count) in days {
             let parts = day.split(separator: "-").compactMap { Int($0) }
             guard parts.count == 3 else { continue }
             counts[parts[0], default: Array(repeating: 0, count: Self.perYear)][Self.cell(month: parts[1], day: parts[2])] += count
+            months[DateComponents(year: parts[0], month: parts[1]), default: 0] += count
         }
+        self.summary = Self.summary(months: months, reached: reached)
         let place = reached.map { date -> (year: Int, cell: Int) in
             let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
             return (parts.year ?? 0, Self.cell(month: parts.month ?? 1, day: parts.day ?? 1))
@@ -242,6 +263,24 @@ struct HistoryGrid: View {
         self.years = Array(stride(from: newest, through: oldest, by: -1))
         self.busiest = counts.values.joined().max() ?? 0
         self.place = place
+    }
+
+    private static func summary(months: [DateComponents: Int], reached: Date?) -> String {
+        func name(_ month: DateComponents) -> String {
+            Calendar.current.date(from: month).map { $0.formatted(.dateTime.month(.wide).year()) } ?? ""
+        }
+        var lines: [String] = []
+        if let busiest = months.max(by: { $0.value < $1.value }),
+           let first = months.keys.compactMap({ Calendar.current.date(from: $0) }).min(),
+           let last = months.keys.compactMap({ Calendar.current.date(from: $0) }).max() {
+            let total = months.values.reduce(0, +)
+            let span = (Calendar.current.dateComponents([.month], from: first, to: last).month ?? 0) + 1
+            lines.append("\(total.formatted()) \(total == 1 ? "message" : "messages")")
+            lines.append("busiest month \(name(busiest.key)), \(busiest.value.formatted())")
+            lines.append("messages in \(months.count.formatted()) of \(span.formatted()) months")
+        }
+        if let reached { lines.append("read back to \(reached.formatted(.dateTime.month(.wide).year()))") }
+        return lines.joined(separator: "; ")
     }
 
     private static func cell(month: Int, day: Int) -> Int {
@@ -263,7 +302,15 @@ struct HistoryGrid: View {
                     let count = cells?[cell] ?? 0
                     let share = busiest > 0 ? (Double(count) / Double(busiest)).squareRoot() : 0
                     var color = count > 0 ? Theme.ink.opacity(0.22 + 0.78 * share) : Color.white.opacity(0.06)
-                    if let place, place.year == year, place.cell == cell { color = Theme.signal }
+                    if let place, place.year == year, place.cell == cell {
+                        color = Theme.signal
+                        if shapes {
+                            let line = max(1, pitch * 0.2)
+                            context.fill(Path(box), with: .color(Theme.ground))
+                            context.stroke(Path(box.insetBy(dx: -line / 2, dy: -line / 2)), with: .color(color), lineWidth: line)
+                            continue
+                        }
+                    }
                     context.fill(Path(box), with: .color(color))
                 }
             }
@@ -271,5 +318,6 @@ struct HistoryGrid: View {
         .aspectRatio(CGFloat(Self.perYear + Self.labelCells) / CGFloat(max(years.count, 1)), contentMode: .fit)
         .accessibilityElement()
         .accessibilityLabel("History from \(years.last.map(String.init) ?? "") to \(years.first.map(String.init) ?? "")")
+        .accessibilityValue(summary)
     }
 }

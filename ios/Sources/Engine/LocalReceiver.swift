@@ -23,6 +23,18 @@ final class LocalReceiver: @unchecked Sendable {
     private let queue = DispatchQueue(label: "me.justlay.unbubble.receiver")
     private var listener: NWListener?
     private var handler: Handler?
+    /// The current export's token. A file upload is refused before a byte of it
+    /// is written unless it carries this token.
+    private let tokenLock = NSLock()
+    private var allowedToken = ""
+
+    func allow(token: String) {
+        tokenLock.withLock { allowedToken = token }
+    }
+
+    func accepts(_ token: String?) -> Bool {
+        tokenLock.withLock { !allowedToken.isEmpty && token == allowedToken }
+    }
 
     func start(handler: @escaping Handler) {
         queue.async { [self] in
@@ -63,7 +75,7 @@ final class LocalReceiver: @unchecked Sendable {
 
     private func accept(_ connection: NWConnection) {
         connection.start(queue: queue)
-        read(connection, Incoming())
+        read(connection, Incoming(receiver: self))
     }
 
     private func read(_ connection: NWConnection, _ incoming: Incoming) {
@@ -97,6 +109,9 @@ final class LocalReceiver: @unchecked Sendable {
     /// One request as it arrives. A file's body goes straight to disk, so a
     /// long video never sits in memory.
     private final class Incoming {
+        private weak var receiver: LocalReceiver?
+        init(receiver: LocalReceiver) { self.receiver = receiver }
+
         private var buffer = Data()
         private var path: String?
         private var headers: [String: String] = [:]
@@ -111,6 +126,13 @@ final class LocalReceiver: @unchecked Sendable {
         private var complete = false
         private(set) var isBroken = false
 
+        /// A batch of 500 messages is well under this; anything bigger isn't the
+        /// Shortcut and is dropped before it can fill memory. Files go to disk.
+        static let maxHead = 64 << 10
+        static let maxBody = 32 << 20
+        static let maxFile = 4 << 30
+        private var received = 0
+
         var request: Request? {
             guard complete, let path else { return nil }
             try? sink?.close()
@@ -124,6 +146,12 @@ final class LocalReceiver: @unchecked Sendable {
         }
 
         func add(_ data: Data) {
+            received += data.count
+            guard !isBroken else { return }
+            if received > (sink == nil ? Self.maxHead + Self.maxBody : Self.maxHead + Self.maxFile) {
+                isBroken = true
+                return
+            }
             buffer.append(data)
             if path == nil { readHead() }
             guard path != nil, !complete else { return }
@@ -137,7 +165,10 @@ final class LocalReceiver: @unchecked Sendable {
         }
 
         private func readHead() {
-            guard let end = buffer.range(of: Data("\r\n\r\n".utf8)) else { return }
+            guard let end = buffer.range(of: Data("\r\n\r\n".utf8)) else {
+                if buffer.count > Self.maxHead { isBroken = true }
+                return
+            }
             guard let head = String(data: buffer[buffer.startIndex..<end.lowerBound], encoding: .utf8) else { isBroken = true; return }
             let lines = head.components(separatedBy: "\r\n")
             let parts = lines.first?.components(separatedBy: " ") ?? []
@@ -146,13 +177,16 @@ final class LocalReceiver: @unchecked Sendable {
                 let pair = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
                 if pair.count == 2 { headers[pair[0].lowercased()] = pair[1] }
             }
-            left = Int(headers["content-length"] ?? "") ?? 0
+            left = max(0, Int(headers["content-length"] ?? "") ?? 0)
+            if !parts[1].hasSuffix("/file"), left > Self.maxBody { isBroken = true; return }
             chunked = headers["transfer-encoding"]?.lowercased().contains("chunked") == true
             wantsContinue = headers["expect"]?.lowercased().contains("100-continue") == true
             buffer = Data(buffer[end.upperBound...])
             if parts[1].hasSuffix("/file") {
+                // Not this export's Shortcut: nothing is written.
+                guard receiver?.accepts(headers["x-unbubble-token"]) == true else { isBroken = true; return }
                 let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-                FileManager.default.createFile(atPath: url.path, contents: nil)
+                FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
                 file = url
                 sink = try? FileHandle(forWritingTo: url)
             }
