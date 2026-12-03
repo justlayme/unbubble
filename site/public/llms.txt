@@ -1,0 +1,28 @@
+# Unbubble
+
+> Free tools from Wentropy Labs for getting your own words out of an iPhone: Unbubble exports iMessage and text conversations, Unbubble Notes exports Apple Notes, and Lect turns the messages you sent into a writing-style prompt for any AI.
+
+## Unbubble (messages)
+- [Unbubble: export iMessage and texts to PDF or CSV](https://unbubble.my/messages): free, open-source (GPL-3.0) iPhone app; exports a one-to-one conversation on the phone itself through an Apple Shortcut you approve. No Mac, PC, backup or account. Formats: numbered PDF with dates, times and senders; CSV (one message per row); CSV with attachments (ZIP). Optional date range. App Store id 6829522001. A Windows app is also available.
+- [How to export text messages from iPhone](https://unbubble.my/export-text-messages-from-iphone)
+- [Export iMessage to PDF](https://unbubble.my/export-imessage-to-pdf)
+- [Export text messages to CSV or Excel](https://unbubble.my/export-text-messages-to-csv)
+- [Export iMessages without a computer](https://unbubble.my/export-imessage-without-computer)
+- [Print text messages from iPhone](https://unbubble.my/print-text-messages-from-iphone)
+- [Save text messages for court](https://unbubble.my/text-messages-for-court)
+
+## Unbubble Notes
+- [Unbubble Notes: export Apple Notes](https://unbubble.my/notes): exports every Apple Note from an iPhone at once, from Safari, to Markdown (ZIP, folders kept), PDF, CSV, JSON or text. Notes go to a private workspace opened by a key in the browser (no account), deleted after 60 idle days. Optional AI summary, themes, to-dos and questions.
+- [Export all Apple Notes](https://unbubble.my/export-apple-notes)
+- [Apple Notes to Markdown](https://unbubble.my/export-apple-notes-to-markdown)
+- [Apple Notes to PDF](https://unbubble.my/export-apple-notes-to-pdf)
+- [Apple Notes to Obsidian](https://unbubble.my/apple-notes-to-obsidian)
+
+## Lect
+- [Lect by Unbubble](https://unbubble.my/AI): learns how you write from messages you sent (never the other person's), one register per person you text, and gives a style prompt for ChatGPT, Claude or any assistant. Also Voice Report, Sound check, Blend, Code-switching map and Time machine. Free on the web; no account.
+- [ChatGPT writing-style prompt from your texts](https://unbubble.my/chatgpt-writing-style-prompt)
+- [Make AI write like you](https://unbubble.my/make-ai-write-like-you)
+
+## Related
+- [The Grey Mirror](https://thegreymirror.com): relationship text-message analysis, same company.
+- [Textimony](https://textimony.io): text-message evidence reports, same company.

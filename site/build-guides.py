@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Builds unbubble.my's guide pages (site/public/<slug>.html), the /guides hub and
+sitemap.xml. Run from unbubble-publish/site:  python3 build-guides.py
+Every claim here is something the apps actually do (see messages.html, notes.html, AI.html)."""
+import html, json, datetime, pathlib
+
+SITE = "https://unbubble.my"
+STORE = "https://apps.apple.com/us/app/unbubble-imessage-exporter/id6829522001"
+TODAY = datetime.date.today().isoformat()
+OUT = pathlib.Path("public")
+
+PAGES = [
+  dict(slug="export-imessage-to-pdf",
+    title="How to Export iMessage to PDF on iPhone (Free, No Computer)",
+    desc="Export a whole iMessage conversation to a readable PDF on your iPhone with Unbubble: dates, times, sender labels, numbered messages and photos. Free, no Mac or PC.",
+    h1="Export iMessage to PDF, <em>right on your iPhone.</em>",
+    lede="Unbubble turns a one-to-one conversation into a readable PDF with dates, times, sender labels, numbered messages and pages, plus the photos that are still available.",
+    steps=["Install Unbubble free from the App Store.",
+           "Open it and add the Unbubble Export shortcut when it asks. That Apple Shortcut reads the conversation, only after you approve it.",
+           "Pick a one-to-one conversation and approve the Messages access prompts.",
+           "Keep the app open, the phone unlocked and plugged in while it collects the history. Long threads take a while.",
+           "Choose PDF, then save it to Files or share it."],
+    body=[("What the PDF looks like", "Every message is numbered, with its date, time and who sent it, and the pages are numbered too, so you can point someone to message #412 on page 9. Photos that are still on the phone appear in place."),
+          ("Why not screenshots?", "Screenshots of a long thread mean hundreds of images with no dates on most of them. One PDF holds the whole conversation in order and is easy to print, search and send.")],
+    faq=[("Is exporting iMessage to PDF free?", "Yes. Unbubble's PDF, CSV and attachment exports are free, with no subscription, account or purchase."),
+         ("Do I need a Mac or PC?", "No. The export is made on your iPhone through an Apple Shortcut you approve."),
+         ("Does it work with group chats?", "Exports work on one-to-one conversations.")],
+    cta=("Get Unbubble free", STORE), related=["export-text-messages-to-csv", "text-messages-for-court", "export-imessage-without-computer"]),
+
+  dict(slug="export-text-messages-to-csv",
+    title="Export Text Messages to CSV or Excel from iPhone | Unbubble",
+    desc="Save an iPhone text conversation as a CSV that opens in Excel, Numbers or Google Sheets: one message per row with timestamp, sender, direction and text. Free.",
+    h1="Text messages to CSV, <em>one row per message.</em>",
+    lede="Unbubble saves a conversation as a CSV with a timestamp, sender, direction and text for every message, ready for Excel, Numbers or Google Sheets.",
+    steps=["Install Unbubble free and add its export shortcut.",
+           "Pick a one-to-one conversation and let Unbubble collect it.",
+           "Choose CSV, or CSV with attachments for a ZIP that also holds the photos and files.",
+           "Open the file in Excel, Numbers or Google Sheets."],
+    body=[("What's in each row", "timestamp, sender, direction (in or out), the message text, and the path of any attachment. Sort by date, filter by sender, count messages per month, or search for a word."),
+          ("CSV with attachments", "A ZIP holding messages.csv and an attachments folder with the conversation's available photos and files, each linked from its row.")],
+    faq=[("Can I open it in Excel?", "Yes. CSV opens in Excel, Numbers and Google Sheets."),
+         ("Is it free?", "Yes. No subscription, account or paid unlock."),
+         ("Where does the file go?", "It stays on your iPhone until you save or share it.")],
+    cta=("Get Unbubble free", STORE), related=["export-imessage-to-pdf", "export-imessage-without-computer", "make-ai-write-like-you"]),
+
+  dict(slug="export-imessage-without-computer",
+    title="Export iMessages Without a Mac or PC (iPhone Only) | Unbubble",
+    desc="Most iMessage exporters need a computer and a backup. Unbubble exports a conversation from the iPhone itself: no Mac, no PC, no cable, no account.",
+    h1="No Mac. No PC. <em>No cable.</em>",
+    lede="Desktop exporters read an iPhone backup on a computer. Unbubble works on the iPhone: an Apple Shortcut you approve reads the conversation, and the app builds the file on the phone.",
+    steps=["Install Unbubble on your iPhone.",
+           "Add the Unbubble Export shortcut when the app asks.",
+           "Pick a conversation and approve the Messages prompts.",
+           "Save the PDF or CSV to Files, or share it."],
+    body=[("How it works without a computer", "iPhone apps can't read Messages directly. Apple's Shortcuts app can, with your permission, so Unbubble's shortcut hands the conversation to the app over the phone itself. Nothing needs a backup or a cable."),
+          ("Open source", "Every line of the app is public under GPL-3.0, so anyone can check what it does with your messages.")],
+    faq=[("Do I need iCloud or a backup?", "No backup is needed. The shortcut reads the conversation from Messages on the iPhone."),
+         ("How long does it take?", "Long threads take a while. Keep the app open, the phone unlocked and plugged in."),
+         ("Is there an account?", "No.")],
+    cta=("Get Unbubble free", STORE), related=["export-imessage-to-pdf", "export-text-messages-to-csv", "text-messages-for-court"]),
+
+  dict(slug="text-messages-for-court",
+    title="How to Save Text Messages for Court from Your iPhone",
+    desc="Export a text conversation to a numbered PDF with dates and senders for your lawyer, free with Unbubble. For custody, divorce and harassment cases, Textimony ranks messages as exhibits.",
+    h1="Saving texts <em>for your case.</em>",
+    lede="Lawyers ask for the whole conversation with dates and who said what. Unbubble's PDF numbers every message and page, so you can point to exactly the one that matters.",
+    steps=["Export the conversation to PDF with Unbubble (free).",
+           "Check the first and last messages to be sure the range you need is there.",
+           "Save the PDF to Files and send it to your lawyer.",
+           "For a custody, divorce or harassment case, Textimony can rank every message by its impact and number it as an exhibit."],
+    body=[("What to give your lawyer", "The full conversation, not cropped screenshots: dated, with the sender on every message, numbered so both sides can cite the same line. The CSV version lets them sort and filter."),
+          ("Textimony", "Textimony, from the makers of Unbubble, brings messages in straight from your iPhone the same way, then finds the ones that matter most to your case, ranked and numbered as exhibits.")],
+    faq=[("Will a court accept an exported PDF?", "That depends on your court and case. Ask your lawyer what format they need."),
+         ("Can I export just part of a conversation?", "Unbubble can export a date range."),
+         ("Is Unbubble free?", "Yes.")],
+    cta=("Get Unbubble free", STORE), related=["export-imessage-to-pdf", "export-text-messages-to-csv", "export-imessage-without-computer"],
+    extra_link=("Textimony", "https://textimony.io")),
+
+  dict(slug="export-apple-notes-to-markdown",
+    title="Export All Apple Notes to Markdown (with Folders) from iPhone",
+    desc="Export every Apple Note to Markdown files sorted into your Notes folders, with titles and dates, straight from your iPhone. Also PDF, CSV, JSON or text. No Mac.",
+    h1="Every Apple Note, <em>as Markdown.</em>",
+    lede="Apple Notes has no export-all button. Unbubble Notes exports the whole library from your iPhone as a ZIP of Markdown files, one per note, in your Notes folders.",
+    steps=["Open unbubble.my/notes/app in Safari on your iPhone.",
+           "Add the Unbubble Notes Export shortcut.",
+           "Tap Export my notes and approve the prompts.",
+           "Download Markdown, PDF, CSV, JSON or text."],
+    body=[("What you get", "One .md file per note, sorted into the same folders as in Notes, with the title and the created and modified dates at the top. Drop the folder into Obsidian, a Git repo, or any Markdown editor."),
+          ("What doesn't come over", "Shortcuts skips locked notes, and formatting and attachments aren't carried into the text export.")],
+    faq=[("Do I need a Mac?", "No. Everything runs from your iPhone."),
+         ("Can I import it into Obsidian?", "Yes. The export is a folder of plain Markdown files."),
+         ("Where do my notes go?", "To your private Unbubble Notes workspace so you can download them. Idle workspaces are deleted after 60 days, and you can delete it any time.")],
+    cta=("Export my notes", "/notes/app"), related=["make-ai-write-like-you", "export-text-messages-to-csv", "export-imessage-without-computer"]),
+  dict(slug="export-text-messages-from-iphone",
+    title="How to Export Text Messages from iPhone (Free, 2026 Guide)",
+    desc="Export a whole iPhone text or iMessage conversation to PDF or CSV for free, on the phone itself: no Mac, no PC, no backup. Every way compared, step by step.",
+    h1="Export text messages <em>from your iPhone.</em>",
+    lede="iOS has no Export button for a conversation. These are the ways to get one out with dates, times and both sides, starting with the free one that needs nothing but the phone.",
+    steps=["Install Unbubble free from the App Store.",
+           "Open it and add the Unbubble Export shortcut when it asks. It is an Apple Shortcut you can open and read before it runs.",
+           "Pick the one-to-one conversation and, if you want, a date range.",
+           "Approve the Messages prompts and keep the phone unlocked while it collects the thread.",
+           "Choose PDF, CSV, or CSV with attachments, then save to Files or share it."],
+    body=[("Every way to export iPhone texts", "Screenshots work for a few messages but lose most dates and break up long threads. Mac Messages can print a thread if your Mac syncs iMessage, but only what has synced. Desktop tools such as iMazing read an iPhone backup on a computer and usually cost money. Unbubble exports on the iPhone itself, free, as a PDF or a CSV."),
+          ("Which format to choose", "PDF is for reading, printing and sending to someone: every message numbered with its date, time and sender, pages numbered too. CSV is for sorting and counting in Excel, Numbers or Google Sheets: one message per row. CSV with attachments adds a ZIP of the photos and files that are still on the phone."),
+          ("Texts and iMessages both work", "Green-bubble SMS and blue-bubble iMessages in the same one-to-one conversation export together, in order.")],
+    faq=[("Can you export text messages from an iPhone for free?", "Yes. Unbubble exports a conversation to PDF or CSV for free, with no subscription, account or paid unlock."),
+         ("Do I need a computer to export iPhone messages?", "No. Unbubble works on the iPhone through an Apple Shortcut you approve. No Mac, PC, cable or backup is needed."),
+         ("Can I export only part of a conversation?", "Yes. You can pick a date range instead of the whole history."),
+         ("Does the other person know I exported our texts?", "No. Exporting reads the conversation on your own phone and sends nothing to the other person."),
+         ("Can I export a group chat?", "Unbubble exports one-to-one conversations."),
+         ("Is Unbubble safe?", "Its source code is public under GPL-3.0, the export is made on your iPhone, and it needs no account.")],
+    cta=("Get Unbubble free", STORE), related=["export-imessage-to-pdf", "export-text-messages-to-csv", "print-text-messages-from-iphone"]),
+
+  dict(slug="print-text-messages-from-iphone",
+    title="How to Print Text Messages from iPhone (Whole Thread, Free)",
+    desc="Print a whole iPhone text conversation with dates and times: export it to a numbered PDF with Unbubble, then print from Files or AirDrop it to a computer. Free.",
+    h1="Print a whole conversation, <em>not screenshots.</em>",
+    lede="The clean way to print iPhone texts is to turn the conversation into one PDF first. Every message keeps its date, time and sender, and the pages are numbered.",
+    steps=["Install Unbubble free and add its export shortcut.",
+           "Pick the conversation, and a date range if you only need part of it.",
+           "Choose PDF and save it to Files.",
+           "Open the PDF in Files, tap Share, then Print, and pick your AirPrint printer.",
+           "No AirPrint printer? AirDrop or email the PDF to a computer and print it there."],
+    body=[("Why a PDF prints better than screenshots", "Screenshots show a few bubbles each, most without a date, and a long thread becomes hundreds of images. The PDF holds the conversation in order on numbered pages, with a number on every message, so a printed copy can be checked against the phone."),
+          ("Printing for court or a lawyer", "Keep the phone and the original thread too. A printout is a copy; the phone holds the record it came from. Our guide to saving texts for court covers what else to keep.")],
+    faq=[("How do I print text messages from my iPhone?", "Export the conversation to PDF with Unbubble, open the PDF in Files, tap Share and then Print."),
+         ("Will the printout show dates and times?", "Yes. Every message in the PDF has its date, time and sender."),
+         ("Can I print just one month of messages?", "Yes. Choose a date range before you export."),
+         ("Is there a fee?", "No. Unbubble's PDF export is free.")],
+    cta=("Get Unbubble free", STORE), related=["export-imessage-to-pdf", "text-messages-for-court", "export-text-messages-from-iphone"]),
+
+  dict(slug="export-apple-notes",
+    title="How to Export All Apple Notes from iPhone at Once (Free)",
+    desc="Export every Apple Note on your iPhone at once to Markdown, PDF, CSV, JSON or text, with folders and dates kept. Works in Safari, no Mac or PC needed.",
+    h1="Export every Apple Note, <em>all at once.</em>",
+    lede="Apple Notes can share one note at a time. Unbubble Notes exports the whole library from your iPhone in one go, in the format you choose, with folders and dates kept.",
+    steps=["Open unbubble.my/notes/app in Safari on your iPhone.",
+           "Add the Unbubble Notes Export Shortcut once. You can open and read it before it runs.",
+           "Tap Export my notes and allow the Shortcut to read your notes.",
+           "Keep Shortcuts open while a long library sends. It takes a few minutes.",
+           "Back in Safari, download Markdown, PDF, CSV, JSON or plain text."],
+    body=[("Formats", "Markdown is a ZIP with one file per note, in your Notes folders, with the title and dates at the top. PDF puts every note on its own page. CSV gives one row per note with title, folder, created, modified and text. JSON is for scripts. Text puts everything in one searchable file."),
+          ("Where the notes go", "The Shortcut sends your notes to a private Unbubble Notes workspace so you can download and analyze them. There is no account; a private key in your browser opens it. Notes stay until you delete them, and idle workspaces are deleted after 60 days."),
+          ("Then read them", "Optional AI analysis summarizes the library, groups notes into themes, pulls out open to-dos and answers questions with the note it came from. It runs only when you ask, and codes, addresses and card numbers are stripped first.")],
+    faq=[("How do I export all my Apple Notes at once?", "Open unbubble.my/notes/app in Safari on your iPhone, add the Unbubble Notes Export Shortcut and tap Export my notes. Then download the format you want."),
+         ("Can I export Apple Notes without a Mac?", "Yes. It runs from the iPhone: the Shortcut reads the notes and Safari downloads the export."),
+         ("Are folders kept?", "Yes. The Markdown ZIP is sorted into your Notes folders, and the CSV has a folder column."),
+         ("Do locked notes export?", "Shortcuts may not be able to read a locked note, so unlock the ones you want first."),
+         ("Is it free?", "Yes, exporting is free and needs no account.")],
+    cta=("Export my notes", "/notes/app"), related=["export-apple-notes-to-markdown", "export-apple-notes-to-pdf", "apple-notes-to-obsidian"]),
+
+  dict(slug="export-apple-notes-to-pdf",
+    title="Export Apple Notes to PDF on iPhone (All Notes, One File)",
+    desc="Turn every Apple Note on your iPhone into one printable PDF, each note on its own page with its title and dates. No Mac needed, free, from Safari.",
+    h1="All your notes <em>in one PDF.</em>",
+    lede="Apple Notes makes a PDF of one note at a time. Unbubble Notes builds a single PDF of the whole library, every note on its own page.",
+    steps=["Open unbubble.my/notes/app in Safari on your iPhone.",
+           "Add the Unbubble Notes Export Shortcut and tap Export my notes.",
+           "When the notes arrive, choose PDF.",
+           "Save it to Files, print it, or share it."],
+    body=[("What the PDF holds", "Each note starts a new page with its title, folder and dates, followed by its text. It is made to be printed or archived."),
+          ("Need editable files instead?", "Choose Markdown for one file per note in folders, or CSV for a spreadsheet of every note.")],
+    faq=[("Can I export all Apple Notes to PDF at once?", "Yes. Unbubble Notes puts every note in one PDF, each on its own page."),
+         ("Do I need a computer?", "No. It works from Safari on your iPhone."),
+         ("Are images in notes included?", "The export carries each note's text, title, folder and dates.")],
+    cta=("Export my notes", "/notes/app"), related=["export-apple-notes", "export-apple-notes-to-markdown", "apple-notes-to-obsidian"]),
+
+  dict(slug="apple-notes-to-obsidian",
+    title="Move Apple Notes to Obsidian from iPhone (Markdown, Folders Kept)",
+    desc="Export Apple Notes as Markdown files sorted into your Notes folders, then drop the folder into an Obsidian vault. Works from an iPhone, no Mac importer needed.",
+    h1="Apple Notes to Obsidian, <em>folders and all.</em>",
+    lede="Obsidian reads plain Markdown files. Unbubble Notes exports your Apple Notes as exactly that: one .md file per note, in your Notes folders, with dates at the top.",
+    steps=["Export your notes as Markdown from unbubble.my/notes/app on your iPhone.",
+           "Save the ZIP to Files and unzip it (tap it once in Files).",
+           "Move the folder into your Obsidian vault, in iCloud Drive or wherever the vault lives.",
+           "Open Obsidian: the notes appear with their folders."],
+    body=[("Why Markdown", "A Markdown file is plain text with light formatting, so it opens in Obsidian, Bear, Logseq, VS Code or any editor, and it stays readable without any app."),
+          ("Bear, Logseq and others", "The same ZIP works for any Markdown app that imports a folder of .md files.")],
+    faq=[("How do I move Apple Notes to Obsidian?", "Export them as Markdown with Unbubble Notes, unzip the file, and put the folder in your Obsidian vault."),
+         ("Do I need the Mac Obsidian importer?", "No. The export runs from your iPhone and produces ordinary Markdown files."),
+         ("Are dates kept?", "Each file starts with the note's title and its created and modified dates.")],
+    cta=("Export my notes", "/notes/app"), related=["export-apple-notes-to-markdown", "export-apple-notes", "make-ai-write-like-you"]),
+]
+
+CSS = """:root{--ink:#050607;--line:#1c1f22;--paper:#e4dfd2;--paper-dim:#b9b5ab;--mute:#8d8a82;--signal:#ff5b2e;--serif:"Instrument Serif",ui-serif,Georgia,serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;--sans:"Hanken Grotesk",ui-sans-serif,sans-serif;--wrap:min(820px,100% - 2.5rem)}
+*{box-sizing:border-box}html{background:var(--ink);color:var(--paper);-webkit-text-size-adjust:100%}body{margin:0;font:400 1.0625rem/1.65 var(--sans)}
+a{color:inherit}a:focus-visible{outline:2px solid var(--signal);outline-offset:3px}.wrap{width:var(--wrap);margin-inline:auto}
+.mono{font-family:var(--mono);font-size:.78rem;letter-spacing:.06em;text-transform:uppercase}
+header{padding:1.4rem 0}header .wrap{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.brand{display:flex;align-items:center;gap:.6rem;text-decoration:none;font-family:var(--serif);font-size:1.5rem}.brand img{width:30px;height:30px}
+header nav{display:flex;gap:1.2rem;flex-wrap:wrap}header nav a{text-decoration:none;color:var(--paper-dim)}
+.crumbs{color:var(--mute);margin:1rem 0 0}.crumbs a{text-decoration:none}
+h1{font:400 clamp(2.6rem,7vw,4.6rem)/.95 var(--serif);letter-spacing:-.02em;margin:1.2rem 0 1.2rem}h1 em{color:var(--paper-dim)}
+h2{font:400 clamp(1.7rem,4vw,2.3rem)/1.1 var(--serif);margin:2.8rem 0 .8rem}
+.lede{font-size:1.2rem;color:var(--paper-dim)}p{color:var(--paper-dim)}
+ol.steps{counter-reset:s;list-style:none;padding:0;margin:0}ol.steps li{counter-increment:s;padding:.9rem 0 .9rem 3rem;border-top:1px solid var(--line);position:relative;color:var(--paper-dim)}
+ol.steps li::before{content:counter(s,decimal-leading-zero);position:absolute;left:0;font-family:var(--mono);color:var(--signal)}
+.btn{display:inline-flex;padding:.95rem 1.4rem;text-decoration:none;font-weight:600;background:var(--paper);color:var(--ink);margin:1rem 0}.btn:hover{background:var(--signal)}
+details{border-top:1px solid var(--line);padding:.9rem 0}summary{cursor:pointer;font-weight:500}
+.related{display:grid;gap:.6rem;padding:0;list-style:none}.related a{display:block;padding:.9rem 1rem;border:1px solid var(--line);text-decoration:none}.related a:hover{border-color:var(--signal)}
+footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var(--mute)}footer .wrap{display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between}footer a{margin-left:1rem}"""
+
+def esc(s): return html.escape(s, quote=True)
+
+def shell(slug, title, desc, body, ld):
+    url = f"{SITE}/{slug}"
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{esc(title)}</title>
+<meta name="description" content="{esc(desc)}">
+<link rel="canonical" href="{url}">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#050607">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Unbubble">
+<meta property="og:url" content="{url}">
+<meta property="og:title" content="{esc(title)}">
+<meta property="og:description" content="{esc(desc)}">
+<meta name="twitter:card" content="summary">
+<link rel="preconnect" href="https://fonts.bunny.net">
+<link href="https://fonts.bunny.net/css?family=instrument-serif:400,400i|ibm-plex-mono:400,500|hanken-grotesk:400,500,600&display=swap" rel="stylesheet">
+<script type="application/ld+json">{json.dumps(ld, ensure_ascii=False)}</script>
+<style>{CSS}</style>
+</head>
+<body>
+<header><div class="wrap"><a class="brand" href="/messages"><img src="/favicon.svg" alt="" width="30" height="30">Unbubble</a>
+<nav class="mono" aria-label="Site"><a href="/messages">Messages</a><a href="/notes">Notes</a><a href="/AI">Lect</a><a href="/guides">Guides</a></nav></div></header>
+<main class="wrap">
+{body}
+</main>
+<footer><div class="wrap mono"><span>Unbubble · Wentropy Labs</span><span><a href="/messages">Messages exporter</a><a href="/notes">Notes</a><a href="/AI">Lect</a><a href="/guides">Guides</a></span></div></footer>
+</body>
+</html>
+"""
+
+def crumbs(name):
+    return {"@type": "BreadcrumbList", "itemListElement": [
+        {"@type": "ListItem", "position": 1, "name": "Unbubble", "item": f"{SITE}/messages"},
+        {"@type": "ListItem", "position": 2, "name": "Guides", "item": f"{SITE}/guides"},
+        {"@type": "ListItem", "position": 3, "name": name}]}
+
+# Lect lives in a private repository; its guides join only when linked here.
+try:
+    import lect_guides
+    PAGES = PAGES + lect_guides.PAGES
+except ImportError:
+    pass
+by_slug = {p["slug"]: p for p in PAGES}
+for p in PAGES:
+    p["related"] = [r for r in p["related"] if r in by_slug]
+for p in PAGES:
+    steps = "".join(f"<li>{esc(s)}</li>" for s in p["steps"])
+    body = "".join(f"<h2>{esc(h)}</h2><p>{esc(t)}</p>" for h, t in p["body"])
+    if "extra_link" in p:
+        n, u = p["extra_link"]; body += f'<p><a href="{u}">Learn about {esc(n)}</a></p>'
+    faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in p["faq"])
+    rel = "".join(f'<li><a href="/{r}">{esc(by_slug[r]["title"].split(" | ")[0])}</a></li>' for r in p["related"])
+    label, href = p["cta"]
+    name = p["title"].split(" | ")[0]
+    main = f"""<p class="crumbs mono"><a href="/guides">Guides</a> / {esc(name)}</p>
+<h1>{p['h1']}</h1>
+<p class="lede">{esc(p['lede'])}</p>
+<a class="btn" href="{href}">{esc(label)}</a>
+<h2>Step by step</h2><ol class="steps">{steps}</ol>
+{body}
+<h2>Questions</h2>{faq}
+<a class="btn" href="{href}">{esc(label)}</a>
+<h2>Related guides</h2><ul class="related">{rel}</ul>"""
+    ld = {"@context": "https://schema.org", "@graph": [
+        {"@type": "HowTo", "name": name, "description": p["desc"], "step": [{"@type": "HowToStep", "position": i + 1, "text": s} for i, s in enumerate(p["steps"])]},
+        {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in p["faq"]]},
+        crumbs(name)]}
+    (OUT / f"{p['slug']}.html").write_text(shell(p["slug"], p["title"], p["desc"], main, ld))
+
+items = "".join(f'<li><a href="/{p["slug"]}"><strong>{esc(p["title"].split(" | ")[0])}</strong><br><span>{esc(p["desc"])}</span></a></li>' for p in PAGES)
+hub = f"""<h1>Guides: <em>get your words out.</em></h1>
+<p class="lede">How to export iPhone messages and Apple Notes, save texts for a case, and make AI write like you, with Unbubble and Lect.</p>
+<ul class="related">{items}</ul>"""
+ld = {"@context": "https://schema.org", "@type": "CollectionPage", "name": "Unbubble guides", "url": f"{SITE}/guides",
+      "hasPart": [{"@type": "WebPage", "url": f"{SITE}/{p['slug']}", "name": p["title"]} for p in PAGES]}
+(OUT / "guides.html").write_text(shell("guides", "Guides: Export iMessage, Texts & Apple Notes from iPhone | Unbubble",
+    "Step-by-step guides to export iMessage to PDF or CSV, save texts for court, export Apple Notes to Markdown, and make ChatGPT write like you.", hub, ld))
+
+# The app pages (AI/app, notes/app) are noindex, so they stay out of the sitemap.
+urls = ["messages", "notes", "AI", "guides"] + [p["slug"] for p in PAGES]
+(OUT / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+    + "".join(f"  <url><loc>{SITE}/{u}</loc><lastmod>{TODAY}</lastmod></url>\n" for u in urls) + "</urlset>\n")
+print("built", len(PAGES) + 1, "pages;", len(urls), "sitemap urls")

@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="preload" href="/fonts/VT323.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unbubble Notes — export and analyze your Apple Notes</title>
+<meta name="description" content="Export your Apple Notes from iPhone to Markdown, PDF, CSV, JSON or text, and summarize, search and ask them with AI.">
+<link rel="canonical" href="https://unbubble.my/notes/app">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#050607">
+<link rel="preconnect" href="https://fonts.bunny.net">
+<link href="https://fonts.bunny.net/css?family=instrument-serif:400,400i|ibm-plex-mono:400,500|hanken-grotesk:400,500,600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#050607;--ink-2:#0d0f11;--ink-3:#15181b;--line:#1f2326;--paper:#e4dfd2;--paper-dim:#b9b5ab;--mute:#7d7a72;--signal:#ff5b2e;--bad:#ff8a6b;
+  --serif:"Instrument Serif",ui-serif,Georgia,serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;--sans:"Hanken Grotesk",ui-sans-serif,sans-serif}
+*,*::before,*::after{box-sizing:border-box}
+html{background:var(--ink);color:var(--paper)}
+body{margin:0;font:400 1rem/1.55 var(--sans)}
+a{color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
+h1,h2,h3,p{margin:0}
+.wrap{width:min(1120px,100% - 2.5rem);margin-inline:auto}
+.mono{font-family:var(--mono);font-size:.74rem;letter-spacing:.06em;text-transform:uppercase}
+header{padding:1.3rem 0;border-bottom:1px solid var(--line)}
+header .wrap{display:flex;align-items:center;justify-content:space-between}
+.brand{display:flex;align-items:center;gap:.6rem;text-decoration:none;font:400 1.5rem/1 var(--serif)}
+.brand img{width:30px;height:30px}
+.brand em{color:var(--paper-dim)}
+h1{font:400 clamp(2.4rem,5.5vw,4rem)/.95 var(--serif);letter-spacing:-.02em}
+h1 em{color:var(--paper-dim)}
+h2{font:400 clamp(1.7rem,3vw,2.3rem)/1.05 var(--serif)}
+.sub{color:var(--mute);font-size:.9rem}
+.btn{display:inline-flex;align-items:center;gap:.5rem;padding:.8rem 1.2rem;border:1px solid var(--paper);background:var(--paper);color:var(--ink);font-weight:600;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--signal);border-color:var(--signal)}
+.btn.ghost{background:transparent;color:var(--paper);border-color:var(--line)}
+.btn.ghost:hover{border-color:var(--paper);background:transparent}
+.btn.sm{padding:.45rem .8rem;font-size:.85rem}
+.btn[disabled]{opacity:.45;cursor:default}
+.x{border:0;background:none;color:var(--mute);cursor:pointer;font-size:.85rem;padding:0}
+.x:hover{color:var(--bad)}
+section{padding:2.6rem 0;border-bottom:1px solid var(--line)}
+.row{display:flex;flex-wrap:wrap;gap:.7rem;align-items:center}
+.status{display:none;margin-top:1rem;padding:.8rem 1rem;border:1px solid var(--line);background:var(--ink-2);font-size:.92rem}
+.status.on{display:block}
+.status.err{border-color:#5a2a1e;color:var(--bad)}
+.steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-top:1.4rem}
+.card{border:1px solid var(--line);background:var(--ink-2);padding:1.3rem}
+.card h3{font:400 1.5rem/1.1 var(--serif);margin-bottom:.4rem}
+.card p{color:var(--paper-dim);font-size:.92rem;margin-bottom:1rem}
+input[type=search],input[type=text],select,textarea{background:var(--ink-2);border:1px solid var(--line);padding:.6rem .8rem;width:100%}
+.lib{display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);gap:1.2rem;margin-top:1.2rem}
+.list{border:1px solid var(--line);max-height:620px;overflow:auto}
+.item{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:.8rem 1rem;cursor:pointer}
+.item:hover,.item[aria-current=true]{background:var(--ink-3)}
+.item b{display:block;font-weight:600;font-size:.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item span{display:block;color:var(--mute);font-size:.82rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item small{font-family:var(--mono);font-size:.66rem;color:var(--mute);text-transform:uppercase}
+.view{border:1px solid var(--line);background:var(--ink-2);padding:1.4rem;min-height:300px}
+.view h3{font:400 1.9rem/1.1 var(--serif);margin-bottom:.3rem}
+.view pre{white-space:pre-wrap;word-wrap:break-word;font:400 .98rem/1.6 var(--sans);color:var(--paper);margin:1.2rem 0 0}
+.sum{margin-top:1rem;padding:1rem;border-left:2px solid var(--signal);background:var(--ink);font-size:.95rem;color:var(--paper-dim)}
+.exp{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
+.ana{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-top:1.2rem}
+.ana .card ul{margin:0;padding-left:1.1rem;color:var(--paper-dim);font-size:.93rem}
+.ana .card li{margin:.35rem 0}
+.ana .card li a{color:var(--paper);cursor:pointer}
+.answer{margin-top:1rem;font:400 1.35rem/1.35 var(--serif)}
+.ws{padding:2rem 0 4rem;color:var(--mute);font-size:.85rem;display:flex;flex-wrap:wrap;gap:1rem;align-items:center}
+.ws code{background:var(--ink-2);border:1px solid var(--line);padding:.15rem .4rem;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:middle;font-size:.78rem}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:s .8s linear infinite;vertical-align:-1px}
+@keyframes s{to{transform:rotate(360deg)}}
+#printArea{display:none}
+@media print{body>*:not(#printArea){display:none!important}#printArea{display:block;color:#000;background:#fff;font:12pt/1.5 Georgia,serif}#printArea article{page-break-after:always}#printArea h2{font-size:18pt;margin:0 0 4pt}#printArea small{color:#555}#printArea pre{white-space:pre-wrap;font:11pt/1.5 Georgia,serif}html{background:#fff}}
+@media (max-width:820px){.steps,.lib,.ana{grid-template-columns:minmax(0,1fr)}.list{max-height:360px}}
+
+/* Hero type: VT323, as on thegreymirror.com */
+@font-face{font-family:"VT323";src:url("/fonts/VT323.woff2") format("woff2");font-display:swap}
+h1{font-family:"VT323",ui-monospace,monospace;font-weight:400;letter-spacing:0}
+h1{font-size:clamp(2.9rem,6.4vw,4.8rem);line-height:.88}
+h1 em{font-style:normal}
+</style>
+</head>
+<body>
+<header><div class="wrap"><a class="brand" href="/notes"><img src="/favicon.svg" alt="" width="30" height="30">Unbubble <em>Notes</em></a><span class="mono sub" id="count"></span></div></header>
+
+<main class="wrap">
+  <section>
+    <h1>Your Apple Notes, <em>out.</em></h1>
+    <p class="sub" style="margin-top:.8rem;max-width:60ch">Bring your notes in from your iPhone, then download them or let the AI read them for you.</p>
+    <div class="steps">
+      <div class="card">
+        <h3>From your iPhone</h3>
+        <p>Run the Unbubble Notes Export Shortcut. It reads every note and sends it here.</p>
+        <div class="row"><button class="btn" id="go">Export my notes</button><a class="btn ghost sm" id="install" hidden target="_blank" rel="noopener">Add the Shortcut</a></div>
+        <p class="sub" id="installNote" style="margin-top:.7rem"></p>
+      </div>
+      <div class="card">
+        <h3>Or upload files</h3>
+        <p>Notes you've already saved as .txt, .md or .html files.</p>
+        <label class="btn ghost" for="files">Choose files</label>
+        <input type="file" id="files" multiple accept=".txt,.md,.markdown,.html,.htm,text/plain,text/markdown,text/html" hidden>
+      </div>
+    </div>
+    <div class="status" id="importStatus" role="status" aria-live="polite"></div>
+  </section>
+
+  <section id="library">
+    <div class="row" style="justify-content:space-between">
+      <h2>Your notes</h2>
+      <div class="exp" aria-label="Download">
+        <button class="btn sm" data-fmt="zip">Markdown .zip</button>
+        <button class="btn ghost sm" data-fmt="pdf">PDF</button>
+        <button class="btn ghost sm" data-fmt="csv">CSV</button>
+        <button class="btn ghost sm" data-fmt="json">JSON</button>
+        <button class="btn ghost sm" data-fmt="txt">Text</button>
+      </div>
+    </div>
+    <div class="row" style="margin-top:1rem">
+      <input type="search" id="q" placeholder="Search your notes" style="flex:1;min-width:200px" aria-label="Search">
+      <select id="folder" style="width:auto" aria-label="Folder"><option value="">All folders</option></select>
+    </div>
+    <div class="lib">
+      <div class="list" id="list"><p class="sub" style="padding:1rem">No notes yet.</p></div>
+      <div class="view" id="view"><p class="sub">Pick a note.</p></div>
+    </div>
+  </section>
+
+  <section id="ai">
+    <h2>Read by AI</h2>
+    <p class="sub" style="margin-top:.5rem">Runs only when you tap. Codes, addresses and card numbers are stripped first.</p>
+    <div class="row" style="margin-top:1rem"><button class="btn" id="analyze">Analyze my notes</button></div>
+    <div class="status" id="anaStatus"></div>
+    <div id="anaOut"></div>
+    <div class="row" style="margin-top:1.6rem">
+      <input type="text" id="ask" placeholder="Ask your notes, e.g. what was the wifi password at the cabin?" style="flex:1;min-width:220px" aria-label="Question">
+      <button class="btn" id="askGo">Ask</button>
+    </div>
+    <div class="status" id="askStatus"></div>
+    <div id="askOut"></div>
+  </section>
+
+  <div class="ws">
+    <span>Workspace key (opens these notes on another device): <code id="wsKey">none yet</code></span>
+    <button class="btn ghost sm" id="wsCopy">Copy key</button>
+    <button class="btn ghost sm" id="wsOpen">Use a key</button>
+    <button class="x" id="wsDelete">Delete all my notes</button>
+    <span style="flex-basis:100%">Notes stay in your workspace until you delete them; idle workspaces are deleted after 60 days.</span>
+  </div>
+</main>
+<div id="printArea"></div>
+
+<script>
+(() => {
+  const API = localStorage.getItem('unbubble-api') || 'https://api.unbubble.my';
+  const KEY = 'unbubble-notes-workspace';
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const day = (iso) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? String(iso).slice(0, 10) : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }); };
+  let notes = [], current = null;
+
+  function say(el, msg, kind) { el = $(el); el.className = 'status' + (msg ? ' on' : '') + (kind === 'err' ? ' err' : ''); el.innerHTML = msg || ''; }
+  async function ensureWs() {
+    let ws = localStorage.getItem(KEY);
+    if (ws) return ws;
+    const r = await call('POST', '/v1/workspaces', { product: 'notes' }, true);
+    localStorage.setItem(KEY, r.workspace); showKey(); return r.workspace;
+  }
+  async function call(method, path, body, anon, raw) {
+    const headers = { 'content-type': 'application/json' };
+    if (!anon) headers.authorization = 'Bearer ' + await ensureWs();
+    const res = await fetch(API + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    if (raw && res.ok) return res;
+    const data = await res.json().catch(() => ({ ok: false, error: 'Something went wrong. Try again.' }));
+    if (!res.ok || data.ok === false) { if (res.status === 401 && !anon) { localStorage.removeItem(KEY); showKey(); } throw new Error(data.error || 'Something went wrong.'); }
+    return data;
+  }
+  const busy = (btn, on, label) => { btn.disabled = on; if (on) { btn.dataset.l = btn.innerHTML; btn.innerHTML = '<span class="spin"></span> ' + (label || 'Working'); } else if (btn.dataset.l) btn.innerHTML = btn.dataset.l; };
+  const showKey = () => { $('#wsKey').textContent = localStorage.getItem(KEY) || 'none yet'; };
+
+  /* ---------- import ---------- */
+  $('#go').addEventListener('click', async (e) => {
+    const btn0 = e.currentTarget;
+    busy(btn0, true, 'Starting');
+    try {
+      const r = await call('POST', '/v1/imports', { source: 'notes' });
+      sessionStorage.setItem('notes-import', r.import_id);
+      say('#importStatus', `Opening <b>${esc(r.shortcut_name)}</b> in Shortcuts. If nothing happens, add the Shortcut first.`);
+      location.href = r.run_url;
+      poll(r.import_id);
+    } catch (err) { say('#importStatus', esc(err.message), 'err'); }
+    busy(btn0, false);
+  });
+  let timer = 0;
+  async function poll(id) {
+    clearTimeout(timer);
+    try {
+      const s = await call('GET', '/v1/imports/' + id);
+      if (s.status === 'done') { say('#importStatus', `Done: ${s.received.toLocaleString()} notes received.`); sessionStorage.removeItem('notes-import'); return load(); }
+      if (s.status === 'failed') return say('#importStatus', 'That export ended before it finished. Start a new one.', 'err');
+      say('#importStatus', `<span class="spin"></span> Receiving notes… ${s.received.toLocaleString()} so far. Keep Shortcuts open until it finishes.`);
+      if (s.received) load();
+    } catch (err) { return say('#importStatus', esc(err.message), 'err'); }
+    timer = setTimeout(() => poll(id), 2500);
+  }
+  $('#files').addEventListener('change', async (e) => {
+    const list = [...e.target.files];
+    if (!list.length) return;
+    say('#importStatus', `<span class="spin"></span> Reading ${list.length} file(s)`);
+    try {
+      const files = await Promise.all(list.map(async (f) => ({ name: f.name, text: await f.text(), modified: new Date(f.lastModified).toISOString() })));
+      const r = await call('POST', '/v1/notes/upload', { files });
+      say('#importStatus', `Added ${r.added} note(s).`); load();
+    } catch (err) { say('#importStatus', esc(err.message), 'err'); }
+    e.target.value = '';
+  });
+
+  /* ---------- library ---------- */
+  async function load() {
+    if (!localStorage.getItem(KEY)) return;
+    const q = encodeURIComponent($('#q').value.trim()), folder = encodeURIComponent($('#folder').value);
+    try {
+      const r = await call('GET', `/v1/notes?q=${q}&folder=${folder}`);
+      notes = r.notes;
+      $('#count').textContent = r.total ? `${r.total.toLocaleString()} notes` : '';
+      const sel = $('#folder'), keep = sel.value;
+      sel.innerHTML = '<option value="">All folders</option>' + r.folders.map((f) => `<option>${esc(f)}</option>`).join('');
+      sel.value = keep;
+      $('#list').innerHTML = notes.length ? notes.map((n) => `<button class="item" data-id="${n.id}"${n.id === current ? ' aria-current="true"' : ''}><b>${esc(n.title)}</b><span>${esc(n.snippet.replace(/\s+/g, ' ').slice(0, 120))}</span><small>${esc(n.folder || 'Notes')} · ${day(n.modified || n.created)}</small></button>`).join('')
+        : `<p class="sub" style="padding:1rem">${r.total ? 'No notes match.' : 'No notes yet.'}</p>`;
+      $('#list').querySelectorAll('.item').forEach((b) => b.addEventListener('click', () => open(b.dataset.id)));
+    } catch (err) { say('#importStatus', esc(err.message), 'err'); }
+  }
+  let qt = 0;
+  $('#q').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(load, 250); });
+  $('#folder').addEventListener('change', load);
+
+  async function open(id) {
+    current = id;
+    document.querySelectorAll('.item').forEach((b) => b.setAttribute('aria-current', String(b.dataset.id === id)));
+    const { note } = await call('GET', '/v1/notes/' + id);
+    $('#view').innerHTML = `<h3>${esc(note.title)}</h3><p class="sub">${esc(note.folder || 'Notes')}${note.created ? ' · created ' + day(note.created) : ''}${note.modified ? ' · edited ' + day(note.modified) : ''}</p>
+      <div class="row" style="margin-top:.8rem"><button class="btn sm" id="sumGo">Summarize</button><button class="btn ghost sm" id="cpNote">Copy text</button><button class="x" id="delNote">Delete</button></div>
+      <div id="sumOut"></div><pre>${esc(note.body)}</pre>`;
+    $('#cpNote').addEventListener('click', () => navigator.clipboard.writeText(note.body));
+    $('#delNote').addEventListener('click', async () => { if (!confirm('Delete this note from your workspace? (It stays in Apple Notes.)')) return; await call('DELETE', '/v1/notes/' + id); $('#view').innerHTML = '<p class="sub">Deleted.</p>'; load(); });
+    $('#sumGo').addEventListener('click', async (e) => {
+      const btn0 = e.currentTarget;
+      busy(btn0, true, 'Reading');
+      try {
+        const s = await call('POST', `/v1/notes/${id}/summarize`);
+        $('#sumOut').innerHTML = `<div class="sum">${esc(s.summary)}${s.tasks.length ? '<ul>' + s.tasks.map((t) => `<li>${esc(t)}</li>`).join('') + '</ul>' : ''}${s.tags.length ? `<p class="mono" style="margin-top:.5rem">${s.tags.map(esc).join(' · ')}</p>` : ''}</div>`;
+      } catch (err) { $('#sumOut').innerHTML = `<div class="sum">${esc(err.message)}</div>`; }
+      busy(btn0, false);
+    });
+  }
+
+  /* ---------- export ---------- */
+  document.querySelectorAll('[data-fmt]').forEach((b) => b.addEventListener('click', async () => {
+    const fmt = b.dataset.fmt;
+    busy(b, true, 'Preparing');
+    try {
+      if (fmt === 'pdf') {
+        const res = await call('GET', '/v1/notes/export?format=json', null, false, true);
+        const all = await res.json();
+        $('#printArea').innerHTML = all.map((n) => `<article><h2>${esc(n.title)}</h2><small>${esc(n.folder || 'Notes')}${n.modified ? ' · ' + day(n.modified) : ''}</small><pre>${esc(n.body)}</pre></article>`).join('');
+        busy(b, false);
+        window.print();
+        return;
+      }
+      const res = await call('GET', '/v1/notes/export?format=' + fmt, null, false, true);
+      const blob = await res.blob();
+      const name = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || `apple-notes.${fmt}`;
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    } catch (err) { say('#importStatus', esc(err.message), 'err'); }
+    busy(b, false);
+  }));
+
+  /* ---------- AI ---------- */
+  const noteLink = (id) => { const n = notes.find((x) => x.id === id); return id ? ` <a data-open="${id}">${esc(n ? n.title : 'open note')}</a>` : ''; };
+  const wireLinks = (root) => root.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', () => { open(a.dataset.open); $('#library').scrollIntoView({ behavior: 'smooth' }); }));
+  $('#analyze').addEventListener('click', async (e) => {
+    const btn0 = e.currentTarget;
+    busy(btn0, true, 'Reading your notes (up to a minute)'); say('#anaStatus', '');
+    try {
+      const r = await call('POST', '/v1/notes/analyze');
+      $('#anaOut').innerHTML = `<p class="answer">${esc(r.summary)}</p><div class="ana">
+        <div class="card"><h3>Themes</h3><ul>${r.themes.map((t) => `<li><b>${esc(t.name)}</b>: ${esc(t.description)}${t.note_ids.slice(0, 3).map(noteLink).join(',')}</li>`).join('')}</ul></div>
+        <div class="card"><h3>Open to-dos</h3><ul>${r.tasks.map((t) => `<li>${esc(t.text)}${noteLink(t.note_id)}</li>`).join('') || '<li>None found.</li>'}</ul></div>
+        <div class="card"><h3>Worth resurfacing</h3><ul>${r.highlights.map((t) => `<li>${esc(t.text)}${noteLink(t.note_id)}</li>`).join('') || '<li>Nothing stood out.</li>'}</ul></div>
+        <div class="card"><h3>People who come up</h3><ul>${r.people.map((p) => `<li>${esc(p)}</li>`).join('') || '<li>No one in particular.</li>'}</ul></div></div>`;
+      wireLinks($('#anaOut'));
+    } catch (err) { say('#anaStatus', esc(err.message), 'err'); }
+    busy(btn0, false);
+  });
+  const ask = async () => {
+    const btn = $('#askGo'); busy(btn, true, 'Looking'); say('#askStatus', '');
+    try {
+      const r = await call('POST', '/v1/notes/ask', { question: $('#ask').value });
+      $('#askOut').innerHTML = `<p class="answer">${esc(r.answer)}</p>${r.note_ids.length ? `<p class="sub" style="margin-top:.5rem">From:${r.note_ids.map(noteLink).join(',')}</p>` : ''}`;
+      wireLinks($('#askOut'));
+    } catch (err) { say('#askStatus', esc(err.message), 'err'); }
+    busy(btn, false);
+  };
+  $('#askGo').addEventListener('click', ask);
+  $('#ask').addEventListener('keydown', (e) => { if (e.key === 'Enter') ask(); });
+
+  /* ---------- workspace ---------- */
+  $('#wsCopy').addEventListener('click', () => { const k = localStorage.getItem(KEY); if (k) navigator.clipboard.writeText(k); });
+  $('#wsOpen').addEventListener('click', () => { const k = prompt('Paste an Unbubble Notes workspace key'); if (k && /^[a-z0-9]{24}\.[A-Za-z0-9_-]{20,80}$/.test(k.trim())) { localStorage.setItem(KEY, k.trim()); showKey(); load(); } else if (k) alert("That doesn't look like a workspace key."); });
+  $('#wsDelete').addEventListener('click', async () => {
+    if (!localStorage.getItem(KEY) || !confirm('Delete every note in this workspace? Your Apple Notes are not touched.')) return;
+    await call('DELETE', '/v1/workspace').catch(() => {});
+    localStorage.removeItem(KEY); notes = []; showKey(); $('#list').innerHTML = '<p class="sub" style="padding:1rem">No notes yet.</p>'; $('#view').innerHTML = '<p class="sub">Pick a note.</p>'; $('#count').textContent = '';
+  });
+
+  /* ---------- start ---------- */
+  showKey();
+  fetch(API + '/v1/config').then((r) => r.json()).then((c) => {
+    const url = c.notes_shortcut?.install_url;
+    if (url) { $('#install').href = url; $('#install').hidden = false; }
+    else $('#installNote').textContent = "The Shortcut's install link is being published. Upload files meanwhile.";
+  }).catch(() => { $('#installNote').textContent = "Can't reach Unbubble Notes right now."; });
+  load();
+  const pending = new URLSearchParams(location.search).get('import') || sessionStorage.getItem('notes-import');
+  if (pending && /^[a-z0-9]{8,40}$/.test(pending) && localStorage.getItem(KEY)) poll(pending);
+})();
+</script>
+</body>
+</html>

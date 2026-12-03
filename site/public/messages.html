@@ -2,10 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<link rel="preload" href="/fonts/VT323.woff2" as="font" type="font/woff2" crossorigin>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Unbubble — Export iMessage to PDF or CSV Free, on Your iPhone</title>
 <meta name="description" content="Unbubble is a free, open-source iPhone app that exports iMessage conversations to PDF or CSV. No Mac, no PC, no account, no subscription.">
-<link rel="canonical" href="https://thegreymirror.com/grey-mirror/unbubble">
+<link rel="canonical" href="https://unbubble.my/messages">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#050607">
 <meta name="apple-itunes-app" content="app-id=6829522001">
@@ -192,6 +193,12 @@ footer a:hover{color:var(--paper)}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition:none!important}
 }
+
+/* Hero type: VT323, as on thegreymirror.com */
+@font-face{font-family:"VT323";src:url("/fonts/VT323.woff2") format("woff2");font-display:swap}
+h1{font-family:"VT323",ui-monospace,monospace;font-weight:400;letter-spacing:0}
+h1{font-size:clamp(3.6rem,9.6vw,7.8rem);line-height:.86}
+h1 em{font-style:normal}
 </style>
 </head>
 <body>
@@ -334,7 +341,7 @@ footer a:hover{color:var(--paper)}
 <footer>
   <div class="wrap mono">
     <span>Unbubble · GPL-3.0</span>
-    <span><a href="https://github.com/justlayme/unbubble">GitHub</a><a href="https://github.com/justlayme/unbubble/blob/main/ios/PRIVACY.md">Privacy</a><a href="https://github.com/justlayme/unbubble/blob/main/SECURITY.md">Security</a></span>
+    <span><a href="https://github.com/justlayme/unbubble">GitHub</a><a href="https://github.com/justlayme/unbubble/blob/main/ios/PRIVACY.md">Privacy</a><a href="https://github.com/justlayme/unbubble/blob/main/SECURITY.md">Security</a><a href="/guides">Guides</a></span>
   </div>
 </footer>
 </body>

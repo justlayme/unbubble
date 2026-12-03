@@ -9,3 +9,17 @@ helper/unbubble/ui/
 *.pyc
 .DS_Store
 *.tsbuildinfo
+
+# Lect lives in the private repo justlayme/lect; these are local symlinks into it.
+site/src/
+site/build-ai.mjs
+site/lect_guides.py
+site/public/AI.html
+site/public/AI
+site/public/make-ai-write-like-you.html
+site/public/chatgpt-writing-style-prompt.html
+site/public/fonts/InstrumentSans-*.woff2
+site/public/fonts/InstrumentSerif-*.woff2
+site/public/fonts/OFL-InstrumentSans.txt
+site/public/fonts/OFL-InstrumentSerif.txt
+__pycache__/

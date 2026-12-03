@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="preload" href="/fonts/VT323.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Export Apple Notes from iPhone — Markdown, PDF, CSV | Unbubble Notes</title>
+<meta name="description" content="Export all your Apple Notes from your iPhone to Markdown, PDF, CSV, JSON or text in one go, with folders and dates. No Mac or PC. Then summarize, search and ask your notes with AI.">
+<link rel="canonical" href="https://unbubble.my/notes">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#050607">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://unbubble.my/notes">
+<meta property="og:title" content="Unbubble Notes — get your Apple Notes out">
+<meta property="og:description" content="Export every Apple Note from your iPhone to Markdown, PDF, CSV or JSON. No Mac, no PC.">
+<meta name="twitter:card" content="summary">
+<link rel="preconnect" href="https://fonts.bunny.net">
+<link href="https://fonts.bunny.net/css?family=instrument-serif:400,400i|ibm-plex-mono:400,500|hanken-grotesk:400,500,600&display=swap" rel="stylesheet">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebApplication",
+      "name": "Unbubble Notes",
+      "url": "https://unbubble.my/notes",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "iOS, Web",
+      "description": "Export Apple Notes from iPhone to Markdown, PDF, CSV, JSON or text, then summarize and search them with AI.",
+      "publisher": { "@type": "Organization", "@id": "https://thegreymirror.com/#wentropy-labs", "name": "Wentropy Labs", "url": "https://wentropylabs.com/" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        { "@type": "Question", "name": "How do I export all my Apple Notes from iPhone?", "acceptedAnswer": { "@type": "Answer", "text": "Open unbubble.my/notes/app in Safari, add the Unbubble Notes Export Shortcut, and tap Export my notes. The Shortcut reads every note on your iPhone and sends it to your Unbubble Notes workspace, where you download Markdown, PDF, CSV, JSON or text." } },
+        { "@type": "Question", "name": "Do I need a Mac or PC?", "acceptedAnswer": { "@type": "Answer", "text": "No. Everything runs from your iPhone: an Apple Shortcut reads the notes and Safari downloads the export." } },
+        { "@type": "Question", "name": "Can I export Apple Notes to Markdown with folders?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. The Markdown download is a ZIP with one file per note, sorted into your Notes folders, with the title and created and modified dates at the top of each file." } },
+        { "@type": "Question", "name": "Where do my notes go?", "acceptedAnswer": { "@type": "Answer", "text": "The Shortcut sends your notes to your private Unbubble Notes workspace so you can download and analyze them. They stay there until you delete them, and idle workspaces are deleted after 60 days. AI analysis runs only when you ask for it, with codes, addresses and card numbers stripped first." } }
+      ]
+    }
+  ]
+}
+</script>
+<style>
+:root{--ink:#050607;--ink-2:#0d0f11;--line:#1c1f22;--paper:#e4dfd2;--paper-dim:#b9b5ab;--mute:#7d7a72;--signal:#ff5b2e;
+  --serif:"Instrument Serif",ui-serif,Georgia,serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;--sans:"Hanken Grotesk",ui-sans-serif,sans-serif;--wrap:min(1120px,100% - 2.5rem)}
+*,*::before,*::after{box-sizing:border-box}
+html{background:var(--ink);color:var(--paper);-webkit-text-size-adjust:100%}
+body{margin:0;font:400 1.0625rem/1.6 var(--sans);overflow-x:hidden}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;background-image:radial-gradient(rgba(228,223,210,.07) 1px,transparent 1.2px);background-size:22px 22px;mask-image:linear-gradient(to bottom,#000 0,#000 40%,transparent 95%)}
+a{color:inherit}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--signal);outline-offset:3px}
+.wrap{width:var(--wrap);margin-inline:auto;position:relative;z-index:1}
+.mono{font-family:var(--mono);font-size:.78rem;letter-spacing:.06em;text-transform:uppercase}
+header{padding:1.4rem 0}
+header .wrap{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.brand{display:flex;align-items:center;gap:.7rem;text-decoration:none;font-family:var(--serif);font-size:1.6rem;line-height:1}
+.brand img{width:34px;height:34px}
+.brand em{font-style:italic;color:var(--paper-dim)}
+header nav{display:flex;gap:1.6rem}
+header nav a{text-decoration:none;color:var(--paper-dim)}
+.hero{padding:clamp(2.5rem,7vw,6rem) 0 clamp(3rem,8vw,6rem)}
+.hero .wrap{display:grid;grid-template-columns:1.1fr .9fr;gap:clamp(2rem,5vw,5rem);align-items:center}
+.kicker{color:var(--signal);display:flex;gap:.6rem;align-items:center;margin:0 0 1.4rem}
+.kicker::before{content:"";width:9px;height:9px;background:var(--signal)}
+h1{font:400 clamp(3rem,8vw,6.4rem)/.92 var(--serif);letter-spacing:-.02em;margin:0 0 1.6rem}
+h1 em{color:var(--paper-dim)}
+.lede{font-size:clamp(1.1rem,1.6vw,1.3rem);color:var(--paper-dim);max-width:36ch;margin:0 0 2.2rem}
+.lede strong{color:var(--paper);font-weight:500}
+.btn{display:inline-flex;align-items:center;gap:.6rem;padding:.95rem 1.4rem;text-decoration:none;font-weight:600;border:1px solid var(--paper);background:var(--paper);color:var(--ink);transition:transform .15s,background .15s,box-shadow .15s}
+.btn:hover{background:var(--signal);border-color:var(--signal);transform:translate(-2px,-2px);box-shadow:4px 4px 0 var(--paper)}
+.facts{display:flex;flex-wrap:wrap;gap:.4rem 1.4rem;margin:2rem 0 0;padding:0;list-style:none;color:var(--mute)}
+.facts li::before{content:"■ ";color:var(--paper-dim);font-size:.6em;vertical-align:.25em}
+.stack{position:relative;height:360px}
+.note{position:absolute;width:78%;background:#f3eedb;color:#2a2620;padding:1.1rem 1.2rem 1.3rem;box-shadow:0 20px 40px rgba(0,0,0,.45);font-family:var(--sans);animation:fly 1s cubic-bezier(.2,.7,.2,1) both}
+.note b{display:block;font-weight:600;margin-bottom:.35rem}
+.note p{margin:0;font-size:.9rem;line-height:1.45;color:#4a453c}
+.note small{display:block;margin-top:.6rem;font-family:var(--mono);font-size:.65rem;color:#8a8273;text-transform:uppercase;letter-spacing:.06em}
+.n1{top:0;left:0;transform:rotate(-3deg)}
+.n2{top:90px;left:16%;transform:rotate(2deg);animation-delay:.12s}
+.n3{top:190px;left:6%;transform:rotate(-1deg);animation-delay:.24s}
+.out{position:absolute;right:0;bottom:0;display:flex;gap:.4rem;animation:fly .8s .5s both}
+.chip{font-family:var(--mono);font-size:.72rem;border:1px solid var(--paper-dim);padding:.2rem .5rem;background:var(--ink)}
+.chip.on{background:var(--signal);border-color:var(--signal);color:var(--ink)}
+@keyframes fly{from{opacity:0;translate:0 18px}to{opacity:1;translate:0 0}}
+section{padding:clamp(3.5rem,8vw,6rem) 0;border-top:1px solid var(--line);position:relative;z-index:1}
+.sec-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:2rem;margin-bottom:2.6rem;align-items:end}
+.sec-head .mono{color:var(--signal)}
+h2{font:400 clamp(2.2rem,5vw,3.6rem)/1 var(--serif);margin:0}
+h2 em{color:var(--paper-dim)}
+h3{font:600 1.1rem/1.3 var(--sans);margin:0 0 .5rem}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border:1px solid var(--line)}
+.cell{background:var(--ink);padding:1.7rem 1.5rem}
+.cell .ext{font:400 3rem/1 var(--serif);display:block;margin-bottom:1rem}
+.cell p{margin:0;color:var(--paper-dim)}
+.steps{list-style:none;margin:0;padding:0;counter-reset:s}
+.steps li{display:grid;grid-template-columns:5rem 1fr;gap:1.5rem;padding:1.4rem 0;border-bottom:1px solid var(--line);counter-increment:s}
+.steps li::before{content:counter(s,decimal-leading-zero);font:400 2.6rem/1 var(--serif);color:var(--paper-dim)}
+.steps p{margin:0;color:var(--paper-dim);max-width:60ch}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:clamp(2rem,5vw,5rem)}
+.big{font:400 clamp(1.8rem,3.4vw,2.5rem)/1.15 var(--serif);margin:0}
+.big em{color:var(--signal);font-style:normal}
+.no-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.no-list li{display:flex;justify-content:space-between;gap:1rem;padding:1rem 0;border-bottom:1px solid var(--line)}
+.no-list li span:last-child{font-family:var(--mono);font-size:.8rem;color:var(--mute);text-align:right}
+details{border-bottom:1px solid var(--line)}
+details:first-of-type{border-top:1px solid var(--line)}
+summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;gap:1rem;padding:1.3rem 0;font:400 clamp(1.3rem,2.2vw,1.6rem)/1.2 var(--serif)}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-family:var(--mono);color:var(--signal)}
+details[open] summary::after{content:"–"}
+details p{margin:0 0 1.4rem;color:var(--paper-dim);max-width:68ch}
+.closer{text-align:center}
+.closer h2{font-size:clamp(2.8rem,8vw,5.6rem);margin-bottom:2rem}
+footer{border-top:1px solid var(--line);padding:2rem 0 3rem;color:var(--mute);position:relative;z-index:1}
+footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:1rem}
+footer a{color:var(--paper-dim);text-decoration:none;margin-left:1.2rem}
+@media (max-width:860px){.hero .wrap,.split,.sec-head{grid-template-columns:1fr}.grid{grid-template-columns:1fr}header nav{display:none}.steps li{grid-template-columns:3.5rem 1fr;gap:1rem}.stack{height:330px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* Hero type: VT323, as on thegreymirror.com */
+@font-face{font-family:"VT323";src:url("/fonts/VT323.woff2") format("woff2");font-display:swap}
+h1{font-family:"VT323",ui-monospace,monospace;font-weight:400;letter-spacing:0}
+h1{font-size:clamp(3.6rem,9.4vw,7.6rem);line-height:.86}
+h1 em{font-style:normal}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <a class="brand" href="/notes"><img src="/favicon.svg" alt="" width="34" height="34">Unbubble <em>Notes</em></a>
+    <nav class="mono" aria-label="Sections"><a href="#formats">Formats</a><a href="#how">How it works</a><a href="#ai">AI</a><a href="#privacy">Privacy</a><a href="#faq">FAQ</a></nav>
+  </div>
+</header>
+
+<main>
+<div class="hero">
+  <div class="wrap">
+    <div>
+      <p class="kicker mono">Apple Notes · iPhone · No computer</p>
+      <h1>Get your notes <em>out of the app.</em></h1>
+      <p class="lede">Export <strong>every Apple Note</strong> on your iPhone to Markdown, PDF, CSV, JSON or text, with folders and dates kept. Then summarize, search and ask them anything.</p>
+      <a class="btn" href="/notes/app">Export my notes &rarr;</a>
+      <ul class="facts mono"><li>All notes at once</li><li>Folders kept</li><li>No Mac or PC</li></ul>
+    </div>
+    <div class="stack" aria-hidden="true">
+      <div class="note n1"><b>Groceries</b><p>oat milk, lemons, the good bread</p><small>Home · Nov 29</small></div>
+      <div class="note n2"><b>Book ideas</b><p>A lighthouse keeper who answers letters nobody sent.</p><small>Writing · Oct 3</small></div>
+      <div class="note n3"><b>Trip — Lisbon</b><p>Pack adapters. Ask Rui about the tram.</p><small>Travel · Sep 12</small></div>
+      <div class="out"><span class="chip on">.md</span><span class="chip">.pdf</span><span class="chip">.csv</span><span class="chip">.json</span></div>
+    </div>
+  </div>
+</div>
+
+<section id="formats">
+  <div class="wrap">
+    <div class="sec-head"><span class="mono">01 — What you get</span><h2>Every note. <em>Any format.</em></h2></div>
+    <div class="grid">
+      <article class="cell"><span class="ext">.md</span><h3>Markdown, in folders</h3><p>A ZIP with one file per note, sorted into your Notes folders, with title and dates at the top. Drops straight into Obsidian, Bear or any editor.</p></article>
+      <article class="cell"><span class="ext">.pdf</span><h3>One printable PDF</h3><p>Every note on its own page, ready to save or print from Safari.</p></article>
+      <article class="cell"><span class="ext">.csv</span><h3>A spreadsheet</h3><p>One row per note: title, folder, created, modified and the full text.</p></article>
+      <article class="cell"><span class="ext">.json</span><h3>For developers</h3><p>Everything in one structured file, for scripts and imports.</p></article>
+      <article class="cell"><span class="ext">.txt</span><h3>One plain text file</h3><p>All your notes in one long, searchable file.</p></article>
+      <article class="cell"><span class="ext">AI</span><h3>Analysis</h3><p>A summary of your whole library, its themes, open to-dos, and answers to your questions.</p></article>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <div class="sec-head"><span class="mono">02 — How it works</span><h2>No Mac. No PC. <em>No cable.</em></h2></div>
+    <ol class="steps">
+      <li><div><h3>Open Unbubble Notes in Safari</h3><p>Go to <a href="/notes/app">unbubble.my/notes/app</a> on your iPhone.</p></div></li>
+      <li><div><h3>Add the export Shortcut</h3><p>Add the Unbubble Notes Export Shortcut once. It's an Apple Shortcut you can open and read before it runs.</p></div></li>
+      <li><div><h3>Tap Export my notes</h3><p>The Shortcut reads your notes, asks your permission, and sends them to your workspace. Long libraries take a few minutes; keep Shortcuts open.</p></div></li>
+      <li><div><h3>Download, or ask</h3><p>Back in Safari, download the format you want, or let the AI summarize your library and answer questions about it.</p></div></li>
+    </ol>
+  </div>
+</section>
+
+<section id="ai">
+  <div class="wrap split">
+    <div>
+      <span class="mono" style="color:var(--signal)">03 — AI</span>
+      <p class="big" style="margin-top:1.2rem">Years of notes, <em>finally read.</em></p>
+    </div>
+    <ul class="no-list">
+      <li><span>Library summary</span><span>What your notes are about</span></li>
+      <li><span>Themes</span><span>Your notes, grouped</span></li>
+      <li><span>Open to-dos</span><span>Pulled from every note</span></li>
+      <li><span>Ask your notes</span><span>Answers that cite the note</span></li>
+      <li><span>One-note summary</span><span>On any note</span></li>
+    </ul>
+  </div>
+</section>
+
+<section id="privacy">
+  <div class="wrap split">
+    <div>
+      <span class="mono" style="color:var(--signal)">04 — Privacy</span>
+      <p class="big" style="margin-top:1.2rem">Plain about <em>where notes go.</em></p>
+      <p style="color:var(--paper-dim);margin-top:1.4rem;max-width:46ch">Unlike the Unbubble messages exporter, which works only on your phone, Unbubble Notes saves your notes to a private online workspace so you can download and analyze them. They stay there until you delete them.</p>
+    </div>
+    <ul class="no-list">
+      <li><span>Account</span><span>None. A private key in your browser</span></li>
+      <li><span>Storage</span><span>Private workspace, until you delete</span></li>
+      <li><span>Idle workspaces</span><span>Deleted after 60 days</span></li>
+      <li><span>AI</span><span>Only when you ask</span></li>
+      <li><span>Before AI sees a note</span><span>Codes, addresses, card numbers stripped</span></li>
+    </ul>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <div class="sec-head"><span class="mono">05 — Questions</span><h2>Asked <em>often.</em></h2></div>
+    <details><summary>How do I export all my Apple Notes from iPhone?</summary><p>Open unbubble.my/notes/app in Safari, add the Unbubble Notes Export Shortcut, and tap Export my notes. The Shortcut reads every note on your iPhone and sends it to your workspace, where you download Markdown, PDF, CSV, JSON or text.</p></details>
+    <details><summary>Do I need a Mac or PC?</summary><p>No. Everything runs from your iPhone: an Apple Shortcut reads the notes and Safari downloads the export.</p></details>
+    <details><summary>Can I export Apple Notes to Markdown with folders?</summary><p>Yes. The Markdown download is a ZIP with one file per note, sorted into your Notes folders, with the title and created and modified dates at the top of each file.</p></details>
+    <details><summary>Do locked notes export?</summary><p>Shortcuts may not be able to read a locked note's text, so unlock any you want to include before you export.</p></details>
+    <details><summary>Where do my notes go?</summary><p>The Shortcut sends your notes to your private Unbubble Notes workspace so you can download and analyze them. They stay there until you delete them, and idle workspaces are deleted after 60 days. AI analysis runs only when you ask for it, with codes, addresses and card numbers stripped first.</p></details>
+  </div>
+</section>
+
+<section class="closer">
+  <div class="wrap">
+    <h2>Unbubble your notes.</h2>
+    <a class="btn" href="/notes/app">Export my notes &rarr;</a>
+    <p style="margin:3rem auto 0;max-width:58ch;color:var(--mute);font-size:.95rem">From the makers of <a href="/messages">Unbubble</a>, the iMessage exporter, and <a href="/AI">Lect</a>, which learns how you write.</p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap mono">
+    <span>Unbubble Notes · Wentropy Labs</span>
+    <span><a href="/messages">Messages exporter</a><a href="/AI">Lect</a><a href="https://wentropylabs.com/">Wentropy Labs</a><a href="/guides">Guides</a></span>
+  </div>
+</footer>
+</body>
+</html>
