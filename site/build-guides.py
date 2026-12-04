@@ -12,7 +12,7 @@ OUT = pathlib.Path("public")
 PAGES = [
   dict(slug="export-imessage-to-pdf",
     title="How to Export iMessage to PDF on iPhone (Free, No Computer)",
-    desc="Export a whole iMessage conversation to a readable PDF on your iPhone with Unbubble: dates, times, sender labels, numbered messages and photos. Free, no Mac or PC.",
+    desc="Export a whole iMessage conversation to a readable PDF on your iPhone with Unbubble: dates, times, senders, numbered messages and photos. Free, no computer.",
     h1="Export iMessage to PDF, <em>right on your iPhone.</em>",
     lede="Unbubble turns a one-to-one conversation into a readable PDF with dates, times, sender labels, numbered messages and pages, plus the photos that are still available.",
     steps=["Install Unbubble free from the App Store.",
@@ -61,7 +61,7 @@ PAGES = [
 
   dict(slug="text-messages-for-court",
     title="How to Save Text Messages for Court from Your iPhone",
-    desc="Export a text conversation to a numbered PDF with dates and senders for your lawyer, free with Unbubble. For custody, divorce and harassment cases, Textimony ranks messages as exhibits.",
+    desc="Export a text conversation to a numbered PDF with dates and senders for your lawyer, free with Unbubble. Textimony turns it into a court-ready review.",
     h1="Saving texts <em>for your case.</em>",
     lede="Lawyers ask for the whole conversation with dates and who said what. Unbubble's PDF numbers every message and page, so you can point to exactly the one that matters.",
     steps=["Export the conversation to PDF with Unbubble (free).",
@@ -167,7 +167,7 @@ PAGES = [
     cta=("Export my notes", "/notes/app"), related=["export-apple-notes", "export-apple-notes-to-markdown", "apple-notes-to-obsidian"]),
 
   dict(slug="apple-notes-to-obsidian",
-    title="Move Apple Notes to Obsidian from iPhone (Markdown, Folders Kept)",
+    title="Move Apple Notes to Obsidian from iPhone (Folders Kept)",
     desc="Export Apple Notes as Markdown files sorted into your Notes folders, then drop the folder into an Obsidian vault. Works from an iPhone, no Mac importer needed.",
     h1="Apple Notes to Obsidian, <em>folders and all.</em>",
     lede="Obsidian reads plain Markdown files. Unbubble Notes exports your Apple Notes as exactly that: one .md file per note, in your Notes folders, with dates at the top.",
@@ -203,8 +203,18 @@ footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var
 
 def esc(s): return html.escape(s, quote=True)
 
+LECT_SLUGS = set()
+
+def og_card(slug):
+    if slug in LECT_SLUGS:
+        return '/AI/og-lect.png'
+    if slug == 'guides':
+        return '/og/unbubble-guides.png'
+    return '/og/unbubble-notes.png' if ('notes' in slug or 'obsidian' in slug) else '/og/unbubble-messages.png'
+
 def shell(slug, title, desc, body, ld):
     url = f"{SITE}/{slug}"
+    card = f"{SITE}{og_card(slug)}"
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -220,7 +230,12 @@ def shell(slug, title, desc, body, ld):
 <meta property="og:url" content="{url}">
 <meta property="og:title" content="{esc(title)}">
 <meta property="og:description" content="{esc(desc)}">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="{card}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{esc(title)}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="{card}">
 <link rel="preconnect" href="https://fonts.bunny.net">
 <link href="https://fonts.bunny.net/css?family=instrument-serif:400,400i|ibm-plex-mono:400,500|hanken-grotesk:400,500,600&display=swap" rel="stylesheet">
 <script type="application/ld+json">{json.dumps(ld, ensure_ascii=False)}</script>
@@ -247,6 +262,7 @@ def crumbs(name):
 try:
     import lect_guides
     PAGES = PAGES + lect_guides.PAGES
+    LECT_SLUGS.update(page['slug'] for page in lect_guides.PAGES)
 except ImportError:
     pass
 by_slug = {p["slug"]: p for p in PAGES}
@@ -282,7 +298,7 @@ hub = f"""<h1>Guides: <em>get your words out.</em></h1>
 <ul class="related">{items}</ul>"""
 ld = {"@context": "https://schema.org", "@type": "CollectionPage", "name": "Unbubble guides", "url": f"{SITE}/guides",
       "hasPart": [{"@type": "WebPage", "url": f"{SITE}/{p['slug']}", "name": p["title"]} for p in PAGES]}
-(OUT / "guides.html").write_text(shell("guides", "Guides: Export iMessage, Texts & Apple Notes from iPhone | Unbubble",
+(OUT / "guides.html").write_text(shell("guides", "Guides: Export iMessage, Texts and Apple Notes | Unbubble",
     "Step-by-step guides to export iMessage to PDF or CSV, save texts for court, export Apple Notes to Markdown, and make ChatGPT write like you.", hub, ld))
 
 # The app pages (AI/app, notes/app) are noindex, so they stay out of the sitemap.
