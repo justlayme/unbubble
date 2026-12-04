@@ -258,9 +258,22 @@ def crumbs(name):
         {"@type": "ListItem", "position": 2, "name": "Guides", "item": f"{SITE}/guides"},
         {"@type": "ListItem", "position": 3, "name": name}]}
 
+# 2026-12-03 audit: fuller guides (facts from /messages and /notes) and a real
+# updated date on every guide page.
+UPDATED = "2026-12-03"
+EXPANSIONS = {'export-imessage-to-pdf': {'body': [('Where the PDF goes', 'The PDF is made on your iPhone and stays there until you save it to Files, AirDrop it or share it. The conversation is processed on the phone; nothing is uploaded to make the export.')], 'faq': [('Can I include photos in the PDF?', 'Photos that are still on your phone appear in place in the PDF. To get every available attachment as separate files, choose CSV with attachments, which puts them in a ZIP.'), ('How long does a long conversation take?', 'Long threads take a while to collect. Keep Unbubble open and the phone unlocked and plugged in until it finishes.')]}, 'export-text-messages-to-csv': {'body': [('What each row holds', 'One message per row with its timestamp, sender, direction and text, in conversation order. Choose CSV with attachments to get the available photos and files in the same ZIP.')], 'faq': [('Is the CSV export free?', 'Yes. PDF, CSV and attachment exports are free, with no subscription, account or purchase.'), ('Where is the CSV saved?', 'On your iPhone. Save it to Files, AirDrop it or share it to another app; it leaves the phone only when you choose.')]}, 'export-imessage-without-computer': {'body': [('How it works without a computer', 'Unbubble uses an Apple Shortcut you approve to read the one conversation you pick, then builds the PDF or CSV inside the app. There is no backup to make, no cable and no desktop software.')], 'faq': [('Is Unbubble open source?', 'Yes. Unbubble is free and open source under the GPL-3.0 license, and its source code is public.'), ('Where do my messages go?', 'The iPhone app processes the conversation locally, and the exported file stays on your phone until you save or share it.')]}, 'text-messages-for-court': {'body': [('What the export keeps for your case', 'Every message is numbered with its date, time and sender, the pages are numbered too, and the whole conversation stays in order, so you can point to a specific message instead of a cropped screenshot.')], 'faq': [('Should I delete anything before exporting?', 'No. Keep the conversation on your phone as it is and export the whole thread; your lawyer can decide what is relevant.'), ('Can the messages be reviewed as evidence?', 'Yes. Textimony, from the same company, imports a conversation directly on the iPhone and turns it into a dated, source-linked review and report, starting with a free preview.')]}, 'export-apple-notes-to-markdown': {'body': [('What the Markdown export looks like', "A ZIP with one Markdown file per note, sorted into your Notes folders, with the note's title and its created and modified dates at the top of each file.")], 'faq': [('Where do my notes go?', 'To your private Unbubble Notes workspace, where you download the export. Notes stay there until you delete them, and idle workspaces are deleted after 60 days.'), ('Can I summarize or search my notes?', 'Yes. Unbubble Notes can summarize your library, group notes by theme, pull out open to-dos and answer questions with the note each answer came from. AI analysis runs only when you ask for it.')]}, 'export-apple-notes-to-pdf': {'body': [('How the PDF is laid out', 'Every note gets its own page with its title and dates, all in one file you can print, search or share from your iPhone.')], 'faq': [('Can I also get Markdown or CSV?', 'Yes. The same export offers Markdown, CSV, JSON and plain text as well as PDF.'), ('What happens to my notes after the export?', 'They stay in your private Unbubble Notes workspace until you delete them; idle workspaces are removed after 60 days.')]}, 'apple-notes-to-obsidian': {'body': [('Folders and dates carry over', 'Each note becomes its own Markdown file inside the folder it had in Apple Notes, with its title and created and modified dates at the top, so the vault keeps your structure.')], 'faq': [('Do I need the Obsidian importer or a Mac?', 'No. The export runs from your iPhone in Safari; unzip the Markdown download and put the folder in your vault.'), ('Which formats can I download besides Markdown?', 'PDF, CSV, JSON and plain text, from the same export.')]}, 'export-text-messages-from-iphone': {'body': [], 'faq': [('Can I export iPhone texts with photos?', 'Yes. Choose CSV with attachments to get the available photos and files in a ZIP, or PDF to see the photos that are still on the phone in place.')]}, 'print-text-messages-from-iphone': {'body': [], 'faq': [('Can I print only part of a conversation?', 'Export the whole conversation to PDF first, then choose the page range in the print dialog, so the pages you print keep their message numbers and dates.')]}, 'export-apple-notes': {'body': [], 'faq': [('Do my notes stay private?', 'They go to your private Unbubble Notes workspace and stay until you delete them. AI analysis runs only when you ask, with codes, addresses and card numbers stripped first.')]}}
+for _page in PAGES:
+    _more = EXPANSIONS.get(_page["slug"], {})
+    _page["body"] = list(_page["body"]) + list(_more.get("body", []))
+    _page["faq"] = list(_page["faq"]) + list(_more.get("faq", []))
+
 # Lect lives in a private repository; its guides join only when linked here.
 try:
     import lect_guides
+    for _page in lect_guides.PAGES:
+        _more = getattr(lect_guides, 'EXPANSIONS', {}).get(_page['slug'], {})
+        _page['body'] = list(_page['body']) + list(_more.get('body', []))
+        _page['faq'] = list(_page['faq']) + list(_more.get('faq', []))
     PAGES = PAGES + lect_guides.PAGES
     LECT_SLUGS.update(page['slug'] for page in lect_guides.PAGES)
 except ImportError:
@@ -280,6 +293,7 @@ for p in PAGES:
     main = f"""<p class="crumbs mono"><a href="/guides">Guides</a> / {esc(name)}</p>
 <h1>{p['h1']}</h1>
 <p class="lede">{esc(p['lede'])}</p>
+<p class="crumbs mono">Updated <time datetime="{UPDATED}">{datetime.date.fromisoformat(UPDATED).strftime('%B %-d, %Y')}</time></p>
 <a class="btn" href="{href}">{esc(label)}</a>
 <h2>Step by step</h2><ol class="steps">{steps}</ol>
 {body}
@@ -287,7 +301,7 @@ for p in PAGES:
 <a class="btn" href="{href}">{esc(label)}</a>
 <h2>Related guides</h2><ul class="related">{rel}</ul>"""
     ld = {"@context": "https://schema.org", "@graph": [
-        {"@type": "HowTo", "name": name, "description": p["desc"], "step": [{"@type": "HowToStep", "position": i + 1, "text": s} for i, s in enumerate(p["steps"])]},
+        {"@type": "HowTo", "name": name, "description": p["desc"], "dateModified": UPDATED, "step": [{"@type": "HowToStep", "position": i + 1, "text": s} for i, s in enumerate(p["steps"])]},
         {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in p["faq"]]},
         crumbs(name)]}
     (OUT / f"{p['slug']}.html").write_text(shell(p["slug"], p["title"], p["desc"], main, ld))
@@ -295,8 +309,9 @@ for p in PAGES:
 items = "".join(f'<li><a href="/{p["slug"]}"><strong>{esc(p["title"].split(" | ")[0])}</strong><br><span>{esc(p["desc"])}</span></a></li>' for p in PAGES)
 hub = f"""<h1>Guides: <em>get your words out.</em></h1>
 <p class="lede">How to export iPhone messages and Apple Notes, save texts for a case, and make AI write like you, with Unbubble and Lect.</p>
+<p class="crumbs mono">Updated <time datetime="{UPDATED}">{datetime.date.fromisoformat(UPDATED).strftime('%B %-d, %Y')}</time></p>
 <ul class="related">{items}</ul>"""
-ld = {"@context": "https://schema.org", "@type": "CollectionPage", "name": "Unbubble guides", "url": f"{SITE}/guides",
+ld = {"@context": "https://schema.org", "@type": "CollectionPage", "name": "Unbubble guides", "url": f"{SITE}/guides", "dateModified": UPDATED,
       "hasPart": [{"@type": "WebPage", "url": f"{SITE}/{p['slug']}", "name": p["title"]} for p in PAGES]}
 (OUT / "guides.html").write_text(shell("guides", "Guides: Export iMessage, Texts and Apple Notes | Unbubble",
     "Step-by-step guides to export iMessage to PDF or CSV, save texts for court, export Apple Notes to Markdown, and make ChatGPT write like you.", hub, ld))
