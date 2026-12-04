@@ -44,7 +44,7 @@ PAGES = [
     cta=("Get Unbubble free", STORE), related=["export-imessage-to-pdf", "export-imessage-without-computer", "make-ai-write-like-you"]),
 
   dict(slug="export-imessage-without-computer",
-    title="Export iMessages Without a Mac or PC (iPhone Only) | Unbubble",
+    title="Export iMessages Without a Mac or PC | Unbubble",
     desc="Most iMessage exporters need a computer and a backup. Unbubble exports a conversation from the iPhone itself: no Mac, no PC, no cable, no account.",
     h1="No Mac. No PC. <em>No cable.</em>",
     lede="Desktop exporters read an iPhone backup on a computer. Unbubble works on the iPhone: an Apple Shortcut you approve reads the conversation, and the app builds the file on the phone.",
@@ -77,7 +77,7 @@ PAGES = [
     extra_link=("Textimony", "https://textimony.io")),
 
   dict(slug="export-apple-notes-to-markdown",
-    title="Export All Apple Notes to Markdown (with Folders) from iPhone",
+    title="Export Apple Notes to Markdown with Folders from iPhone",
     desc="Export every Apple Note to Markdown files sorted into your Notes folders, with titles and dates, straight from your iPhone. Also PDF, CSV, JSON or text. No Mac.",
     h1="Every Apple Note, <em>as Markdown.</em>",
     lede="Apple Notes has no export-all button. Unbubble Notes exports the whole library from your iPhone as a ZIP of Markdown files, one per note, in your Notes folders.",
@@ -306,13 +306,20 @@ for p in PAGES:
         crumbs(name)]}
     (OUT / f"{p['slug']}.html").write_text(shell(p["slug"], p["title"], p["desc"], main, ld))
 
+HUB_FAQ = [("Which guide should I start with?", "If your messages are on an iPhone, start with how to export text messages from iPhone. For Apple Notes, start with how to export all Apple Notes at once."),
+           ("Are the tools in these guides free?", "Yes. Unbubble exports iMessage and SMS conversations to PDF or CSV for free, and Unbubble Notes exports Apple Notes from Safari on your iPhone."),
+           ("Do I need a Mac or PC?", "No. Every guide here works from the iPhone itself.")]
+hub_faq_html = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in HUB_FAQ)
 items = "".join(f'<li><a href="/{p["slug"]}"><strong>{esc(p["title"].split(" | ")[0])}</strong><br><span>{esc(p["desc"])}</span></a></li>' for p in PAGES)
 hub = f"""<h1>Guides: <em>get your words out.</em></h1>
 <p class="lede">How to export iPhone messages and Apple Notes, save texts for a case, and make AI write like you, with Unbubble and Lect.</p>
 <p class="crumbs mono">Updated <time datetime="{UPDATED}">{datetime.date.fromisoformat(UPDATED).strftime('%B %-d, %Y')}</time></p>
-<ul class="related">{items}</ul>"""
+<ul class="related">{items}</ul>
+<h2>Questions</h2>{hub_faq_html}"""
 ld = {"@context": "https://schema.org", "@type": "CollectionPage", "name": "Unbubble guides", "url": f"{SITE}/guides", "dateModified": UPDATED,
       "hasPart": [{"@type": "WebPage", "url": f"{SITE}/{p['slug']}", "name": p["title"]} for p in PAGES]}
+ld = {"@context": "https://schema.org", "@graph": [{k: v for k, v in ld.items() if k != "@context"},
+      {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in HUB_FAQ]}]}
 (OUT / "guides.html").write_text(shell("guides", "Guides: Export iMessage, Texts and Apple Notes | Unbubble",
     "Step-by-step guides to export iMessage to PDF or CSV, save texts for court, export Apple Notes to Markdown, and make ChatGPT write like you.", hub, ld))
 
