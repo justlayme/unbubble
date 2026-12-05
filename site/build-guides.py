@@ -74,7 +74,7 @@ PAGES = [
          ("Can I export just part of a conversation?", "Unbubble can export a date range."),
          ("Is Unbubble free?", "Yes.")],
     cta=("Get Unbubble free", STORE), related=["export-imessage-to-pdf", "export-text-messages-to-csv", "export-imessage-without-computer"],
-    extra_link=("Textimony", "https://textimony.io")),
+    extra_link=("Textimony", "https://textimony.io/?utm_source=unbubble&utm_medium=site&utm_campaign=texts_for_court")),
 
   dict(slug="export-apple-notes-to-markdown",
     title="Export Apple Notes to Markdown with Folders from iPhone",
@@ -292,7 +292,7 @@ for p in PAGES:
     steps = "".join(f"<li>{esc(s)}</li>" for s in p["steps"])
     body = "".join(f"<h2>{esc(h)}</h2><p>{esc(t)}</p>" for h, t in p["body"])
     if "extra_link" in p:
-        n, u = p["extra_link"]; body += f'<p><a href="{u}">Learn about {esc(n)}</a></p>'
+        n, u = p["extra_link"]; body += f'<p><a href="{esc(u)}">Learn about {esc(n)}</a></p>'
     faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in p["faq"])
     rel = "".join(f'<li><a href="/{r}">{esc(by_slug[r]["title"].split(" | ")[0])}</a></li>' for r in p["related"])
     label, href = p["cta"]
