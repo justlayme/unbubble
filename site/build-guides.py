@@ -199,9 +199,37 @@ ol.steps li::before{content:counter(s,decimal-leading-zero);position:absolute;le
 .btn{display:inline-flex;padding:.95rem 1.4rem;text-decoration:none;font-weight:600;background:var(--paper);color:var(--ink);margin:1rem 0}.btn:hover{background:var(--signal)}
 details{border-top:1px solid var(--line);padding:.9rem 0}summary{cursor:pointer;font-weight:500}
 .related{display:grid;gap:.6rem;padding:0;list-style:none}.related a{display:block;padding:.9rem 1rem;border:1px solid var(--line);text-decoration:none}.related a:hover{border-color:var(--signal)}
-footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var(--mute)}footer .wrap{display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between}footer a{margin-left:1rem}"""
+footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var(--mute)}footer .wrap{display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between}footer a{margin-left:1rem}footer .wrap+.wrap{margin-top:1rem}"""
 
 def esc(s): return html.escape(s, quote=True)
+
+# Wentropy Labs family (2026-12-08, owner: every site advertises the others).
+# One list feeds the footer of every generated page and the "after the export"
+# section, so the links and their attribution never drift. Product links carry
+# utm_source=unbubble&utm_medium=site; utm_campaign names the placement and
+# utm_content the page, so the receiving site's analytics can tell them apart.
+COMPANY = {"@type": "Organization", "@id": "https://thegreymirror.com/#wentropy-labs", "name": "Wentropy Labs", "url": "https://wentropylabs.com/"}
+FAMILY = [("The Grey Mirror", "https://thegreymirror.com/", "relationship text analysis"),
+          ("Textimony", "https://textimony.io/", "text message evidence for family law")]
+
+def utm(url, campaign, slug):
+    return f"{url}?utm_source=unbubble&utm_medium=site&utm_campaign={campaign}&utm_content={slug}"
+
+def family_footer(slug):
+    links = "".join(f'<a href="{esc(utm(u, "wentropy_family", slug))}">{esc(n)}: {esc(d)}</a>' for n, u, d in FAMILY)
+    return f'<div class="wrap mono"><span>More from Wentropy Labs</span><span>{links}<a href="{COMPANY["url"]}">Wentropy Labs</a></span></div>'
+
+# Message guides end with what else the export can be used for. Optional, and
+# said to be optional: the export never needs either product.
+AFTER_EXPORT_SLUGS = {"export-text-messages-from-iphone", "export-imessage-to-pdf", "export-text-messages-to-csv", "print-text-messages-from-iphone"}
+
+def after_export(slug):
+    gm = utm("https://thegreymirror.com/", "after_export", slug)
+    tx = utm("https://textimony.io/", "after_export", slug)
+    return (f'<h2>After the export</h2><p>The file is yours to keep, and you never need anything else to make or use it. '
+            f'Two optional tools from the same company start where an export ends: '
+            f'<a href="{esc(gm)}">The Grey Mirror</a> reads a whole message history and shows who reaches out first, how reply times changed and where conflict and repair happened; '
+            f'<a href="{esc(tx)}">Textimony</a> organizes messages for a custody, divorce or harassment case into a dated, source-linked timeline for review.</p>')
 
 LECT_SLUGS = set()
 
@@ -254,7 +282,7 @@ def shell(slug, title, desc, body, ld):
 <main class="wrap">
 {body}
 </main>
-<footer><div class="wrap mono"><span>Unbubble · Wentropy Labs</span><span><a href="/messages">Messages exporter</a><a href="/notes">Notes</a><a href="/AI">Lect</a><a href="/guides">Guides</a></span></div></footer>
+<footer><div class="wrap mono"><span>Unbubble · Wentropy Labs</span><span><a href="/messages">Messages exporter</a><a href="/notes">Notes</a><a href="/AI">Lect</a><a href="/guides">Guides</a></span></div>{family_footer(slug)}</footer>
 </body>
 </html>
 """
@@ -293,6 +321,8 @@ for p in PAGES:
     body = "".join(f"<h2>{esc(h)}</h2><p>{esc(t)}</p>" for h, t in p["body"])
     if "extra_link" in p:
         n, u = p["extra_link"]; body += f'<p><a href="{esc(u)}">Learn about {esc(n)}</a></p>'
+    if p["slug"] in AFTER_EXPORT_SLUGS:
+        body += after_export(p["slug"])
     faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in p["faq"])
     rel = "".join(f'<li><a href="/{r}">{esc(by_slug[r]["title"].split(" | ")[0])}</a></li>' for r in p["related"])
     label, href = p["cta"]
@@ -308,7 +338,7 @@ for p in PAGES:
 <a class="btn" href="{href}">{esc(label)}</a>
 <h2>Related guides</h2><ul class="related">{rel}</ul>"""
     ld = {"@context": "https://schema.org", "@graph": [
-        {"@type": "HowTo", "name": name, "description": p["desc"], "dateModified": UPDATED, "step": [{"@type": "HowToStep", "position": i + 1, "text": s} for i, s in enumerate(p["steps"])]},
+        {"@type": "HowTo", "name": name, "description": p["desc"], "dateModified": UPDATED, "publisher": COMPANY, "step": [{"@type": "HowToStep", "position": i + 1, "text": s} for i, s in enumerate(p["steps"])]},
         {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in p["faq"]]},
         crumbs(name)]}
     (OUT / f"{p['slug']}.html").write_text(shell(p["slug"], p["title"], p["desc"], main, ld))

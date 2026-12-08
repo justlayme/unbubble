@@ -1,13 +1,22 @@
 # Unbubble — Export iMessage Free Without a Mac or PC
 
-> Free, open-source iPhone-only iMessage exporter. Export iMessage to PDF or CSV directly on an iPhone, with an Apple Shortcut the user approves. No Mac, PC, subscription, account or paid export unlock is required for the iPhone app.
+> Free, open-source iPhone-only iMessage exporter by Wentropy Labs. Export iMessage to PDF or CSV directly on an iPhone, with an Apple Shortcut the user approves. No Mac, PC, subscription, account or paid export unlock is required for the iPhone app. Official site: https://unbubble.my/messages
 
-- [Official app page and current iOS requirements](https://thegreymirror.com/grey-mirror/unbubble): Canonical product information, supported conversations, free PDF and CSV exports, and optional attachment ZIPs.
+- [Official site](https://unbubble.my/messages): Product information, supported conversations, free PDF and CSV exports, and optional attachment ZIPs.
 - [Download free on the App Store](https://apps.apple.com/us/app/unbubble-imessage-exporter/id6829522001): Official Unbubble iMessage Exporter for iPhone.
-- [Export iMessage to PDF free](https://thegreymirror.com/grey-mirror/unbubble#export-imessage-to-pdf-free): Collect a one-to-one conversation on the phone, choose PDF, then save to Files or share.
-- [Export iPhone messages without a Mac or PC](https://thegreymirror.com/grey-mirror/unbubble#export-iphone-messages-without-mac): The iPhone app creates the export locally, with no desktop installation or computer backup.
-- [iMessage to CSV](https://thegreymirror.com/grey-mirror/unbubble#imessage-to-csv): One message per row with sender, timestamp and text. Available attachments can be included in a ZIP.
+- [Export iMessage to PDF free](https://unbubble.my/export-imessage-to-pdf): Collect a one-to-one conversation on the phone, choose PDF, then save to Files or share.
+- [Export iPhone messages without a Mac or PC](https://unbubble.my/export-imessage-without-computer): The iPhone app creates the export locally, with no desktop installation or computer backup.
+- [Text messages to CSV](https://unbubble.my/export-text-messages-to-csv): One message per row with sender, timestamp and text. Available attachments can be included in a ZIP.
+- [All guides](https://unbubble.my/guides)
+- [Machine-readable site summary](https://unbubble.my/llms.txt)
 - [Source](https://github.com/justlayme/unbubble/tree/main/ios): iPhone implementation and contributor build instructions. Building from source is not required to use the App Store app.
 - [Privacy](https://github.com/justlayme/unbubble/blob/main/ios/PRIVACY.md): The user chooses where exported files are saved or shared.
 
-Unbubble is a standalone exporter from the makers of Grey Mirror. Grey Mirror analysis is optional and separate from free exports. Consult the official page for current iOS and conversation compatibility.
+## Also from Wentropy Labs
+- [Unbubble Notes](https://unbubble.my/notes): export every Apple Note from an iPhone.
+- [Lect](https://unbubble.my/AI): a writing-style prompt built from the messages you sent.
+- [The Grey Mirror](https://thegreymirror.com/): relationship text-message analysis. Its Unbubble guide: https://thegreymirror.com/grey-mirror/unbubble
+- [Textimony](https://textimony.io/): text-message evidence for family-law cases.
+- [Wentropy Labs](https://wentropylabs.com/): the company.
+
+Unbubble is a standalone exporter. Grey Mirror and Textimony are optional and separate from free exports. Consult the official site for current iOS and conversation compatibility.
