@@ -45,10 +45,13 @@ ol.steps li::before{content:counter(s,decimal-leading-zero);position:absolute;le
 .btn{display:inline-flex;padding:.95rem 1.4rem;text-decoration:none;font-weight:600;background:var(--paper);color:var(--ink);margin:1rem 0}.btn:hover{background:var(--signal)}
 details{border-top:1px solid var(--line);padding:.9rem 0}summary{cursor:pointer;font-weight:500}
 .related{display:grid;gap:.6rem;padding:0;list-style:none}.related a{display:block;padding:.9rem 1rem;border:1px solid var(--line);text-decoration:none}.related a:hover{border-color:var(--signal)}
-footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var(--mute)}footer .wrap{display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between}footer a{margin-left:1rem}</style>
+footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var(--mute)}footer .wrap{display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between}footer a{margin-left:1rem}
+.family{display:grid;gap:.5rem;margin-top:1.4rem}.family a{margin:0;text-decoration:none;color:var(--paper-dim)}.family strong{color:var(--paper);font-weight:500}
+table.cmp{width:100%;border-collapse:collapse;margin:1rem 0;font-size:.97rem}table.cmp th,table.cmp td{text-align:left;vertical-align:top;padding:.75rem .6rem;border-top:1px solid var(--line)}table.cmp thead th{font-family:var(--mono);font-size:.74rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}table.cmp td{color:var(--paper-dim)}table.cmp th[scope=row]{font-weight:500;width:22%}
+.tablewrap{overflow-x:auto}.sources{font-size:.92rem}.sources li{color:var(--mute)}.cross{border:1px solid var(--line);padding:1rem 1.2rem;margin:2rem 0}</style>
 </head>
 <body>
-<header><div class="wrap"><a class="brand" href="/messages"><img src="/favicon.svg" alt="" width="30" height="30">Unbubble</a>
+<header><div class="wrap"><a class="brand" href="/"><img src="/favicon.svg" alt="" width="30" height="30">Unbubble</a>
 <nav class="mono" aria-label="Site"><a href="/messages">Messages</a><a href="/notes">Notes</a><a href="/AI">Lect</a><a href="/guides">Guides</a></nav></div></header>
 <main class="wrap">
 <p class="crumbs mono"><a href="/guides">Guides</a> / Export Apple Notes to PDF on iPhone (All Notes, One File)</p>
@@ -62,6 +65,10 @@ footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var
 <a class="btn" href="/notes/app">Export my notes</a>
 <h2>Related guides</h2><ul class="related"><li><a href="/export-apple-notes">How to Export All Apple Notes from iPhone at Once (Free)</a></li><li><a href="/export-apple-notes-to-markdown">Export Apple Notes to Markdown with Folders from iPhone</a></li><li><a href="/apple-notes-to-obsidian">Move Apple Notes to Obsidian from iPhone (Folders Kept)</a></li></ul>
 </main>
-<footer><div class="wrap mono"><span>Unbubble · Wentropy Labs</span><span><a href="/messages">Messages exporter</a><a href="/notes">Notes</a><a href="/AI">Lect</a><a href="/guides">Guides</a></span></div></footer>
+<footer><div class="wrap mono"><span>Unbubble · Wentropy Labs</span><span><a href="/messages">Messages exporter</a><a href="/notes">Notes</a><a href="/AI">Lect</a><a href="/guides">Guides</a></span></div>
+<div class="wrap family"><span class="mono">More from Wentropy Labs</span>
+<a href="https://thegreymirror.com/?utm_source=unbubble&utm_medium=site&utm_campaign=footer_export-apple-notes-to-pdf"><strong>The Grey Mirror</strong> reads a whole conversation and shows the patterns in it.</a>
+<a href="https://textimony.io/?utm_source=unbubble&utm_medium=site&utm_campaign=footer_export-apple-notes-to-pdf"><strong>Textimony</strong> turns text messages into dated, numbered evidence for a case.</a>
+<a href="https://wentropylabs.com/"><strong>Wentropy Labs</strong> makes Unbubble, The Grey Mirror and Textimony.</a></div></footer>
 </body>
 </html>

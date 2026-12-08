@@ -2,6 +2,8 @@
 
 > Free tools from Wentropy Labs for getting your own words out of an iPhone: Unbubble exports iMessage and text conversations, Unbubble Notes exports Apple Notes, and Lect turns the messages you sent into a writing-style prompt for any AI.
 
+Home: https://unbubble.my/ (all three tools, guides and comparisons)
+
 ## Unbubble (messages)
 - [Unbubble: export iMessage and texts to PDF or CSV](https://unbubble.my/messages): free, open-source (GPL-3.0) iPhone app; exports a one-to-one conversation on the phone itself through an Apple Shortcut you approve. No Mac, PC, backup or account. Formats: numbered PDF with dates, times and senders; CSV (one message per row); CSV with attachments (ZIP). Optional date range. App Store id 6829522001. A Windows app is also available.
 - [How to export text messages from iPhone](https://unbubble.my/export-text-messages-from-iphone)
@@ -10,6 +12,13 @@
 - [Export iMessages without a computer](https://unbubble.my/export-imessage-without-computer)
 - [Print text messages from iPhone](https://unbubble.my/print-text-messages-from-iphone)
 - [Save text messages for court](https://unbubble.my/text-messages-for-court)
+
+## Comparisons (checked 2026-12-08; each page cites its sources and says when another tool fits better)
+- [Best free ways to export iPhone texts to PDF](https://unbubble.my/best-free-way-to-export-iphone-texts-to-pdf): Unbubble (iPhone, free, no conversation limit), TextPort's free Mac and Windows apps, imessage-exporter (free CLI), printing from Mac Messages, screenshots; iMazing and Decipher are paid.
+- [Unbubble vs TextPort](https://unbubble.my/unbubble-vs-textport): TextPort's iPhone app needs a subscription after 3 conversations but reads WhatsApp and other chat apps; its desktop apps are free. Unbubble is free on iPhone for iMessage and SMS, and open source.
+- [Unbubble vs iMazing](https://unbubble.my/unbubble-vs-imazing): iMazing reads a backup on a Mac or PC, yearly subscription, trial exports 25 messages. Unbubble runs on the iPhone, free.
+- [Unbubble vs Decipher TextMessage](https://unbubble.my/unbubble-vs-decipher-textmessage): Decipher is $29.99 one time, Mac or PC only, reads a backup. Unbubble is free on the iPhone.
+- [Unbubble vs imessage-exporter](https://unbubble.my/unbubble-vs-imessage-exporter): both free and GPL-3.0; imessage-exporter is a command-line tool for every conversation (HTML or text), Unbubble an iPhone app for one conversation (PDF or CSV).
 
 ## Unbubble Notes
 - [Unbubble Notes: export Apple Notes](https://unbubble.my/notes): exports every Apple Note from an iPhone at once, from Safari, to Markdown (ZIP, folders kept), PDF, CSV, JSON or text. Notes go to a private workspace opened by a key in the browser (no account), deleted after 60 idle days. Optional AI summary, themes, to-dos and questions.
@@ -24,5 +33,6 @@
 - [Make AI write like you](https://unbubble.my/make-ai-write-like-you)
 
 ## Related
-- [The Grey Mirror](https://thegreymirror.com): relationship text-message analysis, same company.
-- [Textimony](https://textimony.io): text-message evidence reports, same company.
+- [The Grey Mirror](https://thegreymirror.com/): reads a whole conversation (for example an Unbubble export) and shows its patterns; same company, optional.
+- [Textimony](https://textimony.io/): turns text messages into dated, numbered evidence for a case; same company, optional.
+- [Wentropy Labs](https://wentropylabs.com/): the company behind Unbubble, The Grey Mirror and Textimony.
