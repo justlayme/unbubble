@@ -32,7 +32,9 @@ Home: https://unbubble.my/ (all three tools, guides and comparisons)
 - [ChatGPT writing-style prompt from your texts](https://unbubble.my/chatgpt-writing-style-prompt)
 - [Make AI write like you](https://unbubble.my/make-ai-write-like-you)
 
-## Related
-- [The Grey Mirror](https://thegreymirror.com/): reads a whole conversation (for example an Unbubble export) and shows its patterns; same company, optional.
-- [Textimony](https://textimony.io/): turns text messages into dated, numbered evidence for a case; same company, optional.
-- [Wentropy Labs](https://wentropylabs.com/): the company behind Unbubble, The Grey Mirror and Textimony.
+## Related (also from Wentropy Labs)
+- [The Grey Mirror](https://thegreymirror.com/): relationship text-message analysis of a whole message history, same company. Optional; an Unbubble export never needs it.
+- [Textimony](https://textimony.io/): text-message evidence for custody, divorce and harassment cases, same company.
+- [Wentropy Labs](https://wentropylabs.com/): the company behind Unbubble, Lect, The Grey Mirror and Textimony.
+
+unbubble.my is the official Unbubble site. thegreymirror.com/grey-mirror/unbubble is The Grey Mirror's guide to Unbubble, not a second home for it.
