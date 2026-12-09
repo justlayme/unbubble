@@ -3,6 +3,7 @@
 sitemap.xml. Run from unbubble-publish/site:  python3 build-guides.py
 Every claim here is something the apps actually do (see messages.html, notes.html, AI.html)."""
 import html, json, datetime, pathlib
+import compare_pages as cmp
 
 SITE = "https://unbubble.my"
 STORE = "https://apps.apple.com/us/app/unbubble-imessage-exporter/id6829522001"
@@ -199,7 +200,9 @@ ol.steps li::before{content:counter(s,decimal-leading-zero);position:absolute;le
 .btn{display:inline-flex;padding:.95rem 1.4rem;text-decoration:none;font-weight:600;background:var(--paper);color:var(--ink);margin:1rem 0}.btn:hover{background:var(--signal)}
 details{border-top:1px solid var(--line);padding:.9rem 0}summary{cursor:pointer;font-weight:500}
 .related{display:grid;gap:.6rem;padding:0;list-style:none}.related a{display:block;padding:.9rem 1rem;border:1px solid var(--line);text-decoration:none}.related a:hover{border-color:var(--signal)}
-footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var(--mute)}footer .wrap{display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between}footer a{margin-left:1rem}footer .wrap+.wrap{margin-top:1rem}"""
+footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var(--mute)}footer .wrap{display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between}footer a{margin-left:1rem}footer .wrap+.wrap{margin-top:1rem}
+table.cmp{width:100%;border-collapse:collapse;margin:1rem 0;font-size:.97rem}table.cmp th,table.cmp td{text-align:left;vertical-align:top;padding:.75rem .6rem;border-top:1px solid var(--line)}table.cmp thead th{font-family:var(--mono);font-size:.74rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}table.cmp td{color:var(--paper-dim)}table.cmp th[scope=row]{font-weight:500;width:22%}
+.tablewrap{overflow-x:auto}.sources{font-size:.92rem}.sources li{color:var(--mute)}.cross{border:1px solid var(--line);padding:1rem 1.2rem;margin:2rem 0}"""
 
 def esc(s): return html.escape(s, quote=True)
 
@@ -240,8 +243,8 @@ def og_card(slug):
         return '/og/unbubble-guides.png'
     return '/og/unbubble-notes.png' if ('notes' in slug or 'obsidian' in slug) else '/og/unbubble-messages.png'
 
-def shell(slug, title, desc, body, ld):
-    url = f"{SITE}/{slug}"
+def shell(slug, title, desc, body, ld, og_type="article"):
+    url = f"{SITE}/{slug}" if slug else f"{SITE}/"
     card = f"{SITE}{og_card(slug)}"
     return f"""<!doctype html>
 <html lang="en">
@@ -253,7 +256,7 @@ def shell(slug, title, desc, body, ld):
 <link rel="canonical" href="{url}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#050607">
-<meta property="og:type" content="article">
+<meta property="og:type" content="{og_type}">
 <meta property="og:site_name" content="Unbubble">
 <meta property="og:url" content="{url}">
 <meta property="og:title" content="{esc(title)}">
@@ -277,7 +280,7 @@ def shell(slug, title, desc, body, ld):
 <style>{CSS}</style>
 </head>
 <body>
-<header><div class="wrap"><a class="brand" href="/messages"><img src="/favicon.svg" alt="" width="30" height="30">Unbubble</a>
+<header><div class="wrap"><a class="brand" href="/"><img src="/favicon.svg" alt="" width="30" height="30">Unbubble</a>
 <nav class="mono" aria-label="Site"><a href="/messages">Messages</a><a href="/notes">Notes</a><a href="/AI">Lect</a><a href="/guides">Guides</a></nav></div></header>
 <main class="wrap">
 {body}
@@ -296,7 +299,7 @@ def crumbs(name):
 # 2026-12-03 audit: fuller guides (facts from /messages and /notes) and a real
 # updated date on every guide page.
 UPDATED = "2026-12-03"
-EXPANSIONS = {'export-imessage-to-pdf': {'body': [('Where the PDF goes', 'The PDF is made on your iPhone and stays there until you save it to Files, AirDrop it or share it. The conversation is processed on the phone; nothing is uploaded to make the export.')], 'faq': [('Can I include photos in the PDF?', 'Photos that are still on your phone appear in place in the PDF. To get every available attachment as separate files, choose CSV with attachments, which puts them in a ZIP.'), ('How long does a long conversation take?', 'Long threads take a while to collect. Keep Unbubble open and the phone unlocked and plugged in until it finishes.')]}, 'export-text-messages-to-csv': {'body': [('What each row holds', 'One message per row with its timestamp, sender, direction and text, in conversation order. Choose CSV with attachments to get the available photos and files in the same ZIP.')], 'faq': [('Is the CSV export free?', 'Yes. PDF, CSV and attachment exports are free, with no subscription, account or purchase.'), ('Where is the CSV saved?', 'On your iPhone. Save it to Files, AirDrop it or share it to another app; it leaves the phone only when you choose.')]}, 'export-imessage-without-computer': {'body': [('How it works without a computer', 'Unbubble uses an Apple Shortcut you approve to read the one conversation you pick, then builds the PDF or CSV inside the app. There is no backup to make, no cable and no desktop software.')], 'faq': [('Is Unbubble open source?', 'Yes. Unbubble is free and open source under the GPL-3.0 license, and its source code is public.'), ('Where do my messages go?', 'The iPhone app processes the conversation locally, and the exported file stays on your phone until you save or share it.')]}, 'text-messages-for-court': {'body': [('What the export keeps for your case', 'Every message is numbered with its date, time and sender, the pages are numbered too, and the whole conversation stays in order, so you can point to a specific message instead of a cropped screenshot.')], 'faq': [('Should I delete anything before exporting?', 'No. Keep the conversation on your phone as it is and export the whole thread; your lawyer can decide what is relevant.'), ('Can the messages be reviewed as evidence?', 'Yes. Textimony, from the same company, imports a conversation directly on the iPhone and turns it into a dated, source-linked review and report, starting with a free preview.')]}, 'export-apple-notes-to-markdown': {'body': [('What the Markdown export looks like', "A ZIP with one Markdown file per note, sorted into your Notes folders, with the note's title and its created and modified dates at the top of each file.")], 'faq': [('Where do my notes go?', 'To your private Unbubble Notes workspace, where you download the export. Notes stay there until you delete them, and idle workspaces are deleted after 60 days.'), ('Can I summarize or search my notes?', 'Yes. Unbubble Notes can summarize your library, group notes by theme, pull out open to-dos and answer questions with the note each answer came from. AI analysis runs only when you ask for it.')]}, 'export-apple-notes-to-pdf': {'body': [('How the PDF is laid out', 'Every note gets its own page with its title and dates, all in one file you can print, search or share from your iPhone.')], 'faq': [('Can I also get Markdown or CSV?', 'Yes. The same export offers Markdown, CSV, JSON and plain text as well as PDF.'), ('What happens to my notes after the export?', 'They stay in your private Unbubble Notes workspace until you delete them; idle workspaces are removed after 60 days.')]}, 'apple-notes-to-obsidian': {'body': [('Folders and dates carry over', 'Each note becomes its own Markdown file inside the folder it had in Apple Notes, with its title and created and modified dates at the top, so the vault keeps your structure.')], 'faq': [('Do I need the Obsidian importer or a Mac?', 'No. The export runs from your iPhone in Safari; unzip the Markdown download and put the folder in your vault.'), ('Which formats can I download besides Markdown?', 'PDF, CSV, JSON and plain text, from the same export.')]}, 'export-text-messages-from-iphone': {'body': [], 'faq': [('Can I export iPhone texts with photos?', 'Yes. Choose CSV with attachments to get the available photos and files in a ZIP, or PDF to see the photos that are still on the phone in place.')]}, 'print-text-messages-from-iphone': {'body': [], 'faq': [('Can I print only part of a conversation?', 'Export the whole conversation to PDF first, then choose the page range in the print dialog, so the pages you print keep their message numbers and dates.')]}, 'export-apple-notes': {'body': [], 'faq': [('Do my notes stay private?', 'They go to your private Unbubble Notes workspace and stay until you delete them. AI analysis runs only when you ask, with codes, addresses and card numbers stripped first.')]}}
+EXPANSIONS = {'export-imessage-to-pdf': {'body': [('Where the PDF goes', 'The PDF is made on your iPhone and stays there until you save it to Files, AirDrop it or share it. The conversation is processed on the phone; nothing is uploaded to make the export.')], 'faq': [('Can I include photos in the PDF?', 'Photos that are still on your phone appear in place in the PDF. To get every available attachment as separate files, choose CSV with attachments, which puts them in a ZIP.'), ('How long does a long conversation take?', 'Long threads take a while to collect. Keep Unbubble open and the phone unlocked and plugged in until it finishes.')]}, 'export-text-messages-to-csv': {'body': [('What each row holds', 'One message per row with its timestamp, sender, direction and text, in conversation order. Choose CSV with attachments to get the available photos and files in the same ZIP.')], 'faq': [('Is the CSV export free?', 'Yes. PDF, CSV and attachment exports are free, with no subscription, account or purchase.'), ('Where is the CSV saved?', 'On your iPhone. Save it to Files, AirDrop it or share it to another app; it leaves the phone only when you choose.')]}, 'export-imessage-without-computer': {'body': [('No backup, no cable, no desktop software', 'Unbubble uses an Apple Shortcut you approve to read the one conversation you pick, then builds the PDF or CSV inside the app. There is no backup to make, no cable and no desktop software.')], 'faq': [('Is Unbubble open source?', 'Yes. Unbubble is free and open source under the GPL-3.0 license, and its source code is public.'), ('Where do my messages go?', 'The iPhone app processes the conversation locally, and the exported file stays on your phone until you save or share it.')]}, 'text-messages-for-court': {'body': [('What the export keeps for your case', 'Every message is numbered with its date, time and sender, the pages are numbered too, and the whole conversation stays in order, so you can point to a specific message instead of a cropped screenshot.')], 'faq': [('Should I delete anything before exporting?', 'No. Keep the conversation on your phone as it is and export the whole thread; your lawyer can decide what is relevant.'), ('Can the messages be reviewed as evidence?', 'Yes. Textimony, from the same company, imports a conversation directly on the iPhone and turns it into a dated, source-linked review and report, starting with a free preview.')]}, 'export-apple-notes-to-markdown': {'body': [('What the Markdown export looks like', "A ZIP with one Markdown file per note, sorted into your Notes folders, with the note's title and its created and modified dates at the top of each file.")], 'faq': [('Where do my notes go?', 'To your private Unbubble Notes workspace, where you download the export. Notes stay there until you delete them, and idle workspaces are deleted after 60 days.'), ('Can I summarize or search my notes?', 'Yes. Unbubble Notes can summarize your library, group notes by theme, pull out open to-dos and answer questions with the note each answer came from. AI analysis runs only when you ask for it.')]}, 'export-apple-notes-to-pdf': {'body': [('How the PDF is laid out', 'Every note gets its own page with its title and dates, all in one file you can print, search or share from your iPhone.')], 'faq': [('Can I also get Markdown or CSV?', 'Yes. The same export offers Markdown, CSV, JSON and plain text as well as PDF.'), ('What happens to my notes after the export?', 'They stay in your private Unbubble Notes workspace until you delete them; idle workspaces are removed after 60 days.')]}, 'apple-notes-to-obsidian': {'body': [('Folders and dates carry over', 'Each note becomes its own Markdown file inside the folder it had in Apple Notes, with its title and created and modified dates at the top, so the vault keeps your structure.')], 'faq': [('Do I need the Obsidian importer or a Mac?', 'No. The export runs from your iPhone in Safari; unzip the Markdown download and put the folder in your vault.'), ('Which formats can I download besides Markdown?', 'PDF, CSV, JSON and plain text, from the same export.')]}, 'export-text-messages-from-iphone': {'body': [], 'faq': [('Can I export iPhone texts with photos?', 'Yes. Choose CSV with attachments to get the available photos and files in a ZIP, or PDF to see the photos that are still on the phone in place.')]}, 'print-text-messages-from-iphone': {'body': [], 'faq': [('Can I print only part of a conversation?', 'Export the whole conversation to PDF first, then choose the page range in the print dialog, so the pages you print keep their message numbers and dates.')]}, 'export-apple-notes': {'body': [], 'faq': [('Do my notes stay private?', 'They go to your private Unbubble Notes workspace and stay until you delete them. AI analysis runs only when you ask, with codes, addresses and card numbers stripped first.')]}}
 for _page in PAGES:
     _more = EXPANSIONS.get(_page["slug"], {})
     _page["body"] = list(_page["body"]) + list(_more.get("body", []))
@@ -343,25 +346,138 @@ for p in PAGES:
         crumbs(name)]}
     (OUT / f"{p['slug']}.html").write_text(shell(p["slug"], p["title"], p["desc"], main, ld))
 
+# 2026-12-08: comparison pages and a free-PDF buyer's guide (compare_pages.py).
+ORG = {"@type": "Organization", "name": "Wentropy Labs", "url": "https://wentropylabs.com/"}
+APP = {"@type": "SoftwareApplication", "name": "Unbubble", "url": f"{SITE}/messages", "operatingSystem": "iOS",
+       "applicationCategory": "UtilitiesApplication", "downloadUrl": STORE, "isAccessibleForFree": True,
+       "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}
+CHECKED_TXT = datetime.date.fromisoformat(cmp.CHECKED).strftime('%B %-d, %Y')
+
+def compare_crumbs(name):
+    c = crumbs(name); c["itemListElement"][1]["item"] = f"{SITE}/guides#compare"; c["itemListElement"][1]["name"] = "Comparisons"; return c
+
+def faq_ld(faq):
+    return {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faq]}
+
+def sources_html(sources):
+    li = "".join(f'<li><a href="{esc(u)}" rel="nofollow noopener">{esc(n)}</a></li>' for n, u in sources)
+    return f'<h2>Sources</h2><p class="crumbs mono">Checked {CHECKED_TXT}</p><ul class="sources">{li}</ul><p class="sources">Prices and plans change. If something here is out of date, open an issue on <a href="https://github.com/justlayme/unbubble/issues">GitHub</a> and we will correct it.</p>'
+
+def article_ld(slug, title, desc, about):
+    return {"@type": "Article", "headline": title, "description": desc, "url": f"{SITE}/{slug}", "datePublished": cmp.CHECKED,
+            "dateModified": cmp.CHECKED, "author": ORG, "publisher": ORG, "about": about, "mentions": APP}
+
+for c in cmp.COMPARE:
+    name = c["title"].split(": ")[0]
+    head = f'<tr><th scope="col"></th><th scope="col">Unbubble</th><th scope="col">{esc(c["competitor"])}</th></tr>'
+    rows = "".join(f'<tr><th scope="row">{esc(k)}</th><td>{esc(u)}</td><td>{esc(t)}</td></tr>' for k, u, t in c["rows"])
+    body = "".join(f"<h2>{esc(h)}</h2><p>{esc(t)}</p>" for h, t in c["body"])
+    faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in c["faq"])
+    others = [o for o in cmp.COMPARE if o is not c]
+    rel = "".join(f'<li><a href="/{o["slug"]}">{esc(o["title"].split(": ")[0])}</a></li>' for o in others)
+    rel += f'<li><a href="/{cmp.BEST_PDF["slug"]}">{esc(cmp.BEST_PDF["title"])}</a></li>'
+    xn, xu, xt = c["cross"]
+    main = f"""<p class="crumbs mono"><a href="/guides#compare">Comparisons</a> / {esc(name)}</p>
+<h1>{c['h1']}</h1>
+<p class="lede">{esc(c['lede'])}</p>
+<p class="crumbs mono">Checked <time datetime="{cmp.CHECKED}">{CHECKED_TXT}</time></p>
+<a class="btn" href="{STORE}">Get Unbubble free</a>
+<h2>At a glance</h2><div class="tablewrap"><table class="cmp"><thead>{head}</thead><tbody>{rows}</tbody></table></div>
+<h2>Choose {esc(c['competitor'])} if</h2><p>{esc(c['pick_them'])}</p>
+<h2>Choose Unbubble if</h2><p>{esc(c['pick_us'])}</p>
+{body}
+<h2>Questions</h2>{faq}
+<a class="btn" href="{STORE}">Get Unbubble free</a>
+<p class="cross">{esc(xt)} <a href="{esc(xu)}">Learn about {esc(xn)}</a></p>
+{sources_html(c['sources'])}
+<h2>More comparisons</h2><ul class="related">{rel}</ul>"""
+    ld = {"@context": "https://schema.org", "@graph": [
+        article_ld(c["slug"], c["title"], c["desc"], [APP, {"@type": "SoftwareApplication", "name": c["competitor"]}]),
+        faq_ld(c["faq"]), compare_crumbs(name)]}
+    (OUT / f"{c['slug']}.html").write_text(shell(c["slug"], c["title"], c["desc"], main, ld))
+
+b = cmp.BEST_PDF
+opts = "".join(f'<li><strong>{esc(n)}</strong><br>{esc(t)}' + (f' <a href="{esc(u)}"' + ('' if u.startswith('/') else ' rel="nofollow noopener"') + '>More</a>' if u else '') + '</li>' for n, t, u in b["options"])
+paid = "".join(f'<li><a href="{u}">{esc(n)}</a>: {esc(t)}</li>' for n, t, u in b["not_free"])
+faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in b["faq"])
+rel = "".join(f'<li><a href="/{o["slug"]}">{esc(o["title"].split(": ")[0])}</a></li>' for o in cmp.COMPARE)
+rel += '<li><a href="/export-imessage-to-pdf">How to export iMessage to PDF</a></li><li><a href="/print-text-messages-from-iphone">How to print text messages from iPhone</a></li>'
+main = f"""<p class="crumbs mono"><a href="/guides">Guides</a> / Free iPhone texts to PDF</p>
+<h1>{b['h1']}</h1>
+<p class="lede">{esc(b['lede'])}</p>
+<p class="crumbs mono">Checked <time datetime="{cmp.CHECKED}">{CHECKED_TXT}</time></p>
+<h2>Actually free</h2><ol class="steps">{opts}</ol>
+<h2>Free to try, paid to finish</h2><ul class="sources">{paid}</ul>
+<h2>Questions</h2>{faq}
+<a class="btn" href="{STORE}">Get Unbubble free</a>
+<p class="cross">Have the whole conversation as a file? <a href="{esc(cmp.utm(cmp.GM, 'best_free_pdf'))}">The Grey Mirror</a> reads it end to end and shows the patterns in it, and <a href="{esc(cmp.utm(cmp.TX, 'best_free_pdf'))}">Textimony</a> turns it into numbered evidence for a case. Both are from the makers of Unbubble, and both are optional.</p>
+{sources_html(b['sources'])}
+<h2>Related</h2><ul class="related">{rel}</ul>"""
+ld = {"@context": "https://schema.org", "@graph": [
+    article_ld(b["slug"], b["title"], b["desc"], {"@type": "Thing", "name": "Exporting iPhone text messages to PDF"}),
+    {"@type": "ItemList", "name": "Free ways to export iPhone texts to PDF", "itemListElement": [
+        {"@type": "ListItem", "position": i + 1, "name": n} for i, (n, _, _) in enumerate(b["options"])]},
+    faq_ld(b["faq"]), crumbs("Free iPhone texts to PDF")]}
+(OUT / f"{b['slug']}.html").write_text(shell(b["slug"], b["title"], b["desc"], main, ld))
+
 HUB_FAQ = [("Which guide should I start with?", "If your messages are on an iPhone, start with how to export text messages from iPhone. For Apple Notes, start with how to export all Apple Notes at once."),
            ("Are the tools in these guides free?", "Yes. Unbubble exports iMessage and SMS conversations to PDF or CSV for free, and Unbubble Notes exports Apple Notes from Safari on your iPhone."),
            ("Do I need a Mac or PC?", "No. Every guide here works from the iPhone itself.")]
 hub_faq_html = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in HUB_FAQ)
+CMP_ALL = [cmp.BEST_PDF] + cmp.COMPARE
+cmp_items = "".join(f'<li><a href="/{c["slug"]}"><strong>{esc(c["title"])}</strong><br><span>{esc(c["desc"])}</span></a></li>' for c in CMP_ALL)
 items = "".join(f'<li><a href="/{p["slug"]}"><strong>{esc(p["title"].split(" | ")[0])}</strong><br><span>{esc(p["desc"])}</span></a></li>' for p in PAGES)
 hub = f"""<h1>Guides: <em>get your words out.</em></h1>
 <p class="lede">How to export iPhone messages and Apple Notes, save texts for a case, and make AI write like you, with Unbubble and Lect.</p>
 <p class="crumbs mono">Updated <time datetime="{UPDATED}">{datetime.date.fromisoformat(UPDATED).strftime('%B %-d, %Y')}</time></p>
 <ul class="related">{items}</ul>
+<h2 id="compare">Comparisons</h2>
+<p>How Unbubble stacks up against other ways to get messages off an iPhone, including when another tool is the better choice.</p>
+<ul class="related">{cmp_items}</ul>
 <h2>Questions</h2>{hub_faq_html}"""
 ld = {"@context": "https://schema.org", "@type": "CollectionPage", "name": "Unbubble guides", "url": f"{SITE}/guides", "dateModified": UPDATED,
-      "hasPart": [{"@type": "WebPage", "url": f"{SITE}/{p['slug']}", "name": p["title"]} for p in PAGES]}
+      "hasPart": [{"@type": "WebPage", "url": f"{SITE}/{p['slug']}", "name": p["title"]} for p in PAGES + CMP_ALL]}
 ld = {"@context": "https://schema.org", "@graph": [{k: v for k, v in ld.items() if k != "@context"},
       {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in HUB_FAQ]}]}
 (OUT / "guides.html").write_text(shell("guides", "Guides: Export iMessage, Texts and Apple Notes | Unbubble",
-    "Step-by-step guides to export iMessage to PDF or CSV, save texts for court, export Apple Notes to Markdown, and make ChatGPT write like you.", hub, ld))
+    "Step-by-step guides to export iMessage to PDF or CSV, save texts for court and export Apple Notes, plus Unbubble compared with TextPort, iMazing and others.", hub, ld))
+
+# 2026-12-08: unbubble.my/ is a real home page (it used to 301 to /messages).
+HOME_FAQ = [("What is Unbubble?", "Free tools from Wentropy Labs for getting your own words out of an iPhone: Unbubble exports iMessage and SMS conversations to PDF or CSV, Unbubble Notes exports Apple Notes, and Lect turns the messages you sent into a writing-style prompt for AI."),
+            ("Is Unbubble free?", "Yes. The iPhone app and its PDF, CSV and attachment exports are free, with no subscription, account or paid unlock."),
+            ("Do I need a computer?", "No. Unbubble works on the iPhone through an Apple Shortcut you approve, and Unbubble Notes runs from Safari on the iPhone."),
+            ("Is it open source?", "Yes. Unbubble's source code is public under GPL-3.0.")]
+tools = [("Unbubble", "Export an iMessage or SMS conversation to a numbered PDF, a CSV, or a ZIP with the photos. On the iPhone, free, open source.", "/messages", "Export messages"),
+         ("Unbubble Notes", "Export every Apple Note at once to Markdown with folders, PDF, CSV, JSON or text, from Safari on the iPhone.", "/notes", "Export notes"),
+         ("Lect", "Learns how you write from the messages you sent and gives you a style prompt for ChatGPT, Claude or any assistant.", "/AI", "Write like you")]
+tool_html = "".join(f'<li><a href="{u}"><strong>{esc(n)}</strong><br><span>{esc(t)}</span><br><span class="mono">{esc(c)} →</span></a></li>' for n, t, u, c in tools)
+start = ["export-text-messages-from-iphone", "export-imessage-to-pdf", "text-messages-for-court", "export-apple-notes"]
+start_html = "".join(f'<li><a href="/{sl}">{esc(by_slug[sl]["title"].split(" | ")[0])}</a></li>' for sl in start if sl in by_slug)
+start_html += f'<li><a href="/{cmp.BEST_PDF["slug"]}">{esc(cmp.BEST_PDF["title"])}</a></li>'
+cmp_html = "".join(f'<li><a href="/{c["slug"]}">{esc(c["title"].split(": ")[0])}</a></li>' for c in cmp.COMPARE)
+home_faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in HOME_FAQ)
+home = f"""<h1>Your words, <em>out of the bubble.</em></h1>
+<p class="lede">Free tools for getting your messages and notes off an iPhone, in files you keep. No Mac, no PC, no account, no subscription.</p>
+<a class="btn" href="{STORE}">Get Unbubble free on the App Store</a>
+<h2>The tools</h2><ul class="related">{tool_html}</ul>
+<h2>Start here</h2><ul class="related">{start_html}</ul>
+<h2>How Unbubble compares</h2><p>Side by side with the other ways to export iPhone messages, including when another tool fits better.</p><ul class="related">{cmp_html}</ul>
+<p><a href="/guides">All guides and comparisons</a></p>
+<h2>After the export</h2>
+<p>Unbubble is free and stays free. If you want more from a conversation, the same company makes two optional products:</p>
+<ul class="related"><li><a href="{esc(cmp.utm(cmp.GM, 'home'))}"><strong>The Grey Mirror</strong><br><span>Reads a whole conversation and shows the patterns in it: who reaches out, how replies change, where things turned.</span></a></li>
+<li><a href="{esc(cmp.utm(cmp.TX, 'home'))}"><strong>Textimony</strong><br><span>For a custody, divorce or harassment case: finds the messages that matter and numbers them as exhibits.</span></a></li></ul>
+<h2>Questions</h2>{home_faq}"""
+ld = {"@context": "https://schema.org", "@graph": [
+    {"@type": "WebSite", "name": "Unbubble", "url": f"{SITE}/", "publisher": ORG},
+    dict(ORG, **{"sameAs": ["https://github.com/justlayme/unbubble"]}),
+    dict(APP, **{"license": "https://www.gnu.org/licenses/gpl-3.0.html", "publisher": ORG}),
+    faq_ld(HOME_FAQ)]}
+(OUT / "index.html").write_text(shell("", "Unbubble: Free iPhone Message and Apple Notes Exporter",
+    "Export iMessage and text conversations to PDF or CSV and every Apple Note to Markdown, free on your iPhone. No Mac, no account. Open source, from Wentropy Labs.", home, ld, og_type="website"))
 
 # The app pages (AI/app, notes/app) are noindex, so they stay out of the sitemap.
-urls = ["messages", "notes", "AI", "guides"] + [p["slug"] for p in PAGES]
+urls = ["", "messages", "notes", "AI", "guides"] + [p["slug"] for p in PAGES] + [c["slug"] for c in CMP_ALL]
 (OUT / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
     + "".join(f"  <url><loc>{SITE}/{u}</loc><lastmod>{TODAY}</lastmod></url>\n" for u in urls) + "</urlset>\n")
 print("built", len(PAGES) + 1, "pages;", len(urls), "sitemap urls")

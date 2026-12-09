@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unbubble: Free iPhone Message and Apple Notes Exporter</title>
+<meta name="description" content="Export iMessage and text conversations to PDF or CSV and every Apple Note to Markdown, free on your iPhone. No Mac, no account. Open source, from Wentropy Labs.">
+<link rel="canonical" href="https://unbubble.my/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#050607">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Unbubble">
+<meta property="og:url" content="https://unbubble.my/">
+<meta property="og:title" content="Unbubble: Free iPhone Message and Apple Notes Exporter">
+<meta property="og:description" content="Export iMessage and text conversations to PDF or CSV and every Apple Note to Markdown, free on your iPhone. No Mac, no account. Open source, from Wentropy Labs.">
+<meta property="og:image" content="https://unbubble.my/og/unbubble-messages.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Unbubble: Free iPhone Message and Apple Notes Exporter">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://unbubble.my/og/unbubble-messages.png">
+<link rel="preconnect" href="https://fonts.bunny.net">
+<!-- Fonts render with display=optional (no swap, no layout shift); preloading the
+     first-screen faces gets them in before first paint. -->
+<link rel="preload" href="https://fonts.bunny.net/instrument-serif/files/instrument-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="https://fonts.bunny.net/hanken-grotesk/files/hanken-grotesk-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="https://fonts.bunny.net/hanken-grotesk/files/hanken-grotesk-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="https://fonts.bunny.net/hanken-grotesk/files/hanken-grotesk-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="https://fonts.bunny.net/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link href="https://fonts.bunny.net/css?family=instrument-serif:400,400i|ibm-plex-mono:400,500|hanken-grotesk:400,500,600&display=optional" rel="stylesheet">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "name": "Unbubble", "url": "https://unbubble.my/", "publisher": {"@type": "Organization", "name": "Wentropy Labs", "url": "https://wentropylabs.com/"}}, {"@type": "Organization", "name": "Wentropy Labs", "url": "https://wentropylabs.com/", "sameAs": ["https://github.com/justlayme/unbubble"]}, {"@type": "SoftwareApplication", "name": "Unbubble", "url": "https://unbubble.my/messages", "operatingSystem": "iOS", "applicationCategory": "UtilitiesApplication", "downloadUrl": "https://apps.apple.com/us/app/unbubble-imessage-exporter/id6829522001", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "license": "https://www.gnu.org/licenses/gpl-3.0.html", "publisher": {"@type": "Organization", "name": "Wentropy Labs", "url": "https://wentropylabs.com/"}}, {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is Unbubble?", "acceptedAnswer": {"@type": "Answer", "text": "Free tools from Wentropy Labs for getting your own words out of an iPhone: Unbubble exports iMessage and SMS conversations to PDF or CSV, Unbubble Notes exports Apple Notes, and Lect turns the messages you sent into a writing-style prompt for AI."}}, {"@type": "Question", "name": "Is Unbubble free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. The iPhone app and its PDF, CSV and attachment exports are free, with no subscription, account or paid unlock."}}, {"@type": "Question", "name": "Do I need a computer?", "acceptedAnswer": {"@type": "Answer", "text": "No. Unbubble works on the iPhone through an Apple Shortcut you approve, and Unbubble Notes runs from Safari on the iPhone."}}, {"@type": "Question", "name": "Is it open source?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Unbubble's source code is public under GPL-3.0."}}]}]}</script>
+<style>:root{--ink:#050607;--line:#1c1f22;--paper:#e4dfd2;--paper-dim:#b9b5ab;--mute:#8d8a82;--signal:#ff5b2e;--serif:"Instrument Serif",ui-serif,Georgia,serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;--sans:"Hanken Grotesk",ui-sans-serif,sans-serif;--wrap:min(820px,100% - 2.5rem)}
+*{box-sizing:border-box}html{background:var(--ink);color:var(--paper);-webkit-text-size-adjust:100%}body{margin:0;font:400 1.0625rem/1.65 var(--sans)}
+a{color:inherit}a:focus-visible{outline:2px solid var(--signal);outline-offset:3px}.wrap{width:var(--wrap);margin-inline:auto}
+.mono{font-family:var(--mono);font-size:.78rem;letter-spacing:.06em;text-transform:uppercase}
+header{padding:1.4rem 0}header .wrap{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.brand{display:flex;align-items:center;gap:.6rem;text-decoration:none;font-family:var(--serif);font-size:1.5rem}.brand img{width:30px;height:30px}
+header nav{display:flex;gap:1.2rem;flex-wrap:wrap}header nav a{text-decoration:none;color:var(--paper-dim)}
+.crumbs{color:var(--mute);margin:1rem 0 0}.crumbs a{text-decoration:none}
+h1{font:400 clamp(2.6rem,7vw,4.6rem)/.95 var(--serif);letter-spacing:-.02em;margin:1.2rem 0 1.2rem}h1 em{color:var(--paper-dim)}
+h2{font:400 clamp(1.7rem,4vw,2.3rem)/1.1 var(--serif);margin:2.8rem 0 .8rem}
+.lede{font-size:1.2rem;color:var(--paper-dim)}p{color:var(--paper-dim)}
+ol.steps{counter-reset:s;list-style:none;padding:0;margin:0}ol.steps li{counter-increment:s;padding:.9rem 0 .9rem 3rem;border-top:1px solid var(--line);position:relative;color:var(--paper-dim)}
+ol.steps li::before{content:counter(s,decimal-leading-zero);position:absolute;left:0;font-family:var(--mono);color:var(--signal)}
+.btn{display:inline-flex;padding:.95rem 1.4rem;text-decoration:none;font-weight:600;background:var(--paper);color:var(--ink);margin:1rem 0}.btn:hover{background:var(--signal)}
+details{border-top:1px solid var(--line);padding:.9rem 0}summary{cursor:pointer;font-weight:500}
+.related{display:grid;gap:.6rem;padding:0;list-style:none}.related a{display:block;padding:.9rem 1rem;border:1px solid var(--line);text-decoration:none}.related a:hover{border-color:var(--signal)}
+footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var(--mute)}footer .wrap{display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between}footer a{margin-left:1rem}footer .wrap+.wrap{margin-top:1rem}
+table.cmp{width:100%;border-collapse:collapse;margin:1rem 0;font-size:.97rem}table.cmp th,table.cmp td{text-align:left;vertical-align:top;padding:.75rem .6rem;border-top:1px solid var(--line)}table.cmp thead th{font-family:var(--mono);font-size:.74rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}table.cmp td{color:var(--paper-dim)}table.cmp th[scope=row]{font-weight:500;width:22%}
+.tablewrap{overflow-x:auto}.sources{font-size:.92rem}.sources li{color:var(--mute)}.cross{border:1px solid var(--line);padding:1rem 1.2rem;margin:2rem 0}</style>
+</head>
+<body>
+<header><div class="wrap"><a class="brand" href="/"><img src="/favicon.svg" alt="" width="30" height="30">Unbubble</a>
+<nav class="mono" aria-label="Site"><a href="/messages">Messages</a><a href="/notes">Notes</a><a href="/AI">Lect</a><a href="/guides">Guides</a></nav></div></header>
+<main class="wrap">
+<h1>Your words, <em>out of the bubble.</em></h1>
+<p class="lede">Free tools for getting your messages and notes off an iPhone, in files you keep. No Mac, no PC, no account, no subscription.</p>
+<a class="btn" href="https://apps.apple.com/us/app/unbubble-imessage-exporter/id6829522001">Get Unbubble free on the App Store</a>
+<h2>The tools</h2><ul class="related"><li><a href="/messages"><strong>Unbubble</strong><br><span>Export an iMessage or SMS conversation to a numbered PDF, a CSV, or a ZIP with the photos. On the iPhone, free, open source.</span><br><span class="mono">Export messages →</span></a></li><li><a href="/notes"><strong>Unbubble Notes</strong><br><span>Export every Apple Note at once to Markdown with folders, PDF, CSV, JSON or text, from Safari on the iPhone.</span><br><span class="mono">Export notes →</span></a></li><li><a href="/AI"><strong>Lect</strong><br><span>Learns how you write from the messages you sent and gives you a style prompt for ChatGPT, Claude or any assistant.</span><br><span class="mono">Write like you →</span></a></li></ul>
+<h2>Start here</h2><ul class="related"><li><a href="/export-text-messages-from-iphone">How to Export Text Messages from iPhone (Free, 2026 Guide)</a></li><li><a href="/export-imessage-to-pdf">How to Export iMessage to PDF on iPhone (Free, No Computer)</a></li><li><a href="/text-messages-for-court">How to Save Text Messages for Court from Your iPhone</a></li><li><a href="/export-apple-notes">How to Export All Apple Notes from iPhone at Once (Free)</a></li><li><a href="/best-free-way-to-export-iphone-texts-to-pdf">Best Free Ways to Export iPhone Texts to PDF (2026)</a></li></ul>
+<h2>How Unbubble compares</h2><p>Side by side with the other ways to export iPhone messages, including when another tool fits better.</p><ul class="related"><li><a href="/unbubble-vs-textport">Unbubble vs TextPort</a></li><li><a href="/unbubble-vs-imazing">Unbubble vs iMazing</a></li><li><a href="/unbubble-vs-decipher-textmessage">Unbubble vs Decipher TextMessage</a></li><li><a href="/unbubble-vs-imessage-exporter">Unbubble vs imessage-exporter</a></li></ul>
+<p><a href="/guides">All guides and comparisons</a></p>
+<h2>After the export</h2>
+<p>Unbubble is free and stays free. If you want more from a conversation, the same company makes two optional products:</p>
+<ul class="related"><li><a href="https://thegreymirror.com/?utm_source=unbubble&amp;utm_medium=site&amp;utm_campaign=home"><strong>The Grey Mirror</strong><br><span>Reads a whole conversation and shows the patterns in it: who reaches out, how replies change, where things turned.</span></a></li>
+<li><a href="https://textimony.io/?utm_source=unbubble&amp;utm_medium=site&amp;utm_campaign=home"><strong>Textimony</strong><br><span>For a custody, divorce or harassment case: finds the messages that matter and numbers them as exhibits.</span></a></li></ul>
+<h2>Questions</h2><details><summary>What is Unbubble?</summary><p>Free tools from Wentropy Labs for getting your own words out of an iPhone: Unbubble exports iMessage and SMS conversations to PDF or CSV, Unbubble Notes exports Apple Notes, and Lect turns the messages you sent into a writing-style prompt for AI.</p></details><details><summary>Is Unbubble free?</summary><p>Yes. The iPhone app and its PDF, CSV and attachment exports are free, with no subscription, account or paid unlock.</p></details><details><summary>Do I need a computer?</summary><p>No. Unbubble works on the iPhone through an Apple Shortcut you approve, and Unbubble Notes runs from Safari on the iPhone.</p></details><details><summary>Is it open source?</summary><p>Yes. Unbubble&#x27;s source code is public under GPL-3.0.</p></details>
+</main>
+<footer><div class="wrap mono"><span>Unbubble · Wentropy Labs</span><span><a href="/messages">Messages exporter</a><a href="/notes">Notes</a><a href="/AI">Lect</a><a href="/guides">Guides</a></span></div><div class="wrap mono"><span>More from Wentropy Labs</span><span><a href="https://thegreymirror.com/?utm_source=unbubble&amp;utm_medium=site&amp;utm_campaign=wentropy_family&amp;utm_content=">The Grey Mirror: relationship text analysis</a><a href="https://textimony.io/?utm_source=unbubble&amp;utm_medium=site&amp;utm_campaign=wentropy_family&amp;utm_content=">Textimony: text message evidence for family law</a><a href="https://wentropylabs.com/">Wentropy Labs</a></span></div></footer>
+</body>
+</html>
