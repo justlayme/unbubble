@@ -449,7 +449,7 @@ HOME_FAQ = [("What is Unbubble?", "Free tools from Wentropy Labs for getting you
             ("Is it open source?", "Yes. Unbubble's source code is public under GPL-3.0.")]
 tools = [("Unbubble", "Export an iMessage or SMS conversation to a numbered PDF, a CSV, or a ZIP with the photos. On the iPhone, free, open source.", "/messages", "Export messages"),
          ("Unbubble Notes", "Export every Apple Note at once to Markdown with folders, PDF, CSV, JSON or text, from Safari on the iPhone.", "/notes", "Export notes"),
-         ("Lect", "Learns how you write from the messages you sent and gives you a style prompt for ChatGPT, Claude or any assistant.", "/AI", "Write like you")]
+         ("Lect", "Learns how you write from the messages you sent and gives you a style prompt for ChatGPT, Claude or any assistant. New: Lect for iPhone is on the App Store.", "/AI", "Write like you")]
 tool_html = "".join(f'<li><a href="{u}"><strong>{esc(n)}</strong><br><span>{esc(t)}</span><br><span class="mono">{esc(c)} →</span></a></li>' for n, t, u, c in tools)
 start = ["export-text-messages-from-iphone", "export-imessage-to-pdf", "text-messages-for-court", "export-apple-notes"]
 start_html = "".join(f'<li><a href="/{sl}">{esc(by_slug[sl]["title"].split(" | ")[0])}</a></li>' for sl in start if sl in by_slug)

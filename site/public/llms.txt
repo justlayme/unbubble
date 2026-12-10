@@ -28,7 +28,7 @@ Home: https://unbubble.my/ (all three tools, guides and comparisons)
 - [Apple Notes to Obsidian](https://unbubble.my/apple-notes-to-obsidian)
 
 ## Lect
-- [Lect by Unbubble](https://unbubble.my/AI): learns how you write from messages you sent (never the other person's), one register per person you text, and gives a style prompt for ChatGPT, Claude or any assistant. Also Voice Report, Sound check, Blend, Code-switching map and Time machine. Free on the web; no account.
+- [Lect by Unbubble](https://unbubble.my/AI): learns how you write from messages you sent (never the other person's), one register per person you text, and gives a style prompt for ChatGPT, Claude or any assistant. Also Voice Report, Sound check, Blend, Code-switching map and Time machine. Free on the web; no account. iPhone app on the App Store since 2026-12-10 (free to download, first register free): https://apps.apple.com/us/app/lect/id6842617836
 - [ChatGPT writing-style prompt from your texts](https://unbubble.my/chatgpt-writing-style-prompt)
 - [Make AI write like you](https://unbubble.my/make-ai-write-like-you)
 
