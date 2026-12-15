@@ -6,7 +6,7 @@ import html, json, datetime, pathlib
 import compare_pages as cmp
 
 SITE = "https://unbubble.my"
-STORE = "https://apps.apple.com/us/app/unbubble-imessage-exporter/id6829522001"
+STORE = "https://apps.apple.com/us/app/unbubble-export-text-messages/id6829522001"
 TODAY = datetime.date.today().isoformat()
 OUT = pathlib.Path("public")
 
@@ -278,6 +278,7 @@ def shell(slug, title, desc, body, ld, og_type="article"):
 <link href="https://fonts.bunny.net/css?family=instrument-serif:400,400i|ibm-plex-mono:400,500|hanken-grotesk:400,500,600&display=optional" rel="stylesheet">
 <script type="application/ld+json">{json.dumps(ld, ensure_ascii=False)}</script>
 <style>{CSS}</style>
+<script src="/ga.js" defer></script>
 </head>
 <body>
 <header><div class="wrap"><a class="brand" href="/"><img src="/favicon.svg" alt="" width="30" height="30">Unbubble</a>
@@ -330,10 +331,11 @@ for p in PAGES:
     rel = "".join(f'<li><a href="/{r}">{esc(by_slug[r]["title"].split(" | ")[0])}</a></li>' for r in p["related"])
     label, href = p["cta"]
     name = p["title"].split(" | ")[0]
+    upd = p.get("updated", UPDATED)
     main = f"""<p class="crumbs mono"><a href="/guides">Guides</a> / {esc(name)}</p>
 <h1>{p['h1']}</h1>
 <p class="lede">{esc(p['lede'])}</p>
-<p class="crumbs mono">Updated <time datetime="{UPDATED}">{datetime.date.fromisoformat(UPDATED).strftime('%B %-d, %Y')}</time></p>
+<p class="crumbs mono">Updated <time datetime="{upd}">{datetime.date.fromisoformat(upd).strftime('%B %-d, %Y')}</time></p>
 <a class="btn" href="{href}">{esc(label)}</a>
 <h2>Step by step</h2><ol class="steps">{steps}</ol>
 {body}
@@ -341,16 +343,22 @@ for p in PAGES:
 <a class="btn" href="{href}">{esc(label)}</a>
 <h2>Related guides</h2><ul class="related">{rel}</ul>"""
     ld = {"@context": "https://schema.org", "@graph": [
-        {"@type": "HowTo", "name": name, "description": p["desc"], "dateModified": UPDATED, "publisher": COMPANY, "step": [{"@type": "HowToStep", "position": i + 1, "text": s} for i, s in enumerate(p["steps"])]},
+        {"@type": "HowTo", "name": name, "description": p["desc"], "dateModified": upd, "publisher": COMPANY, "step": [{"@type": "HowToStep", "position": i + 1, "text": s} for i, s in enumerate(p["steps"])]},
         {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in p["faq"]]},
         crumbs(name)]}
     (OUT / f"{p['slug']}.html").write_text(shell(p["slug"], p["title"], p["desc"], main, ld))
 
 # 2026-12-08: comparison pages and a free-PDF buyer's guide (compare_pages.py).
-ORG = {"@type": "Organization", "name": "Wentropy Labs", "url": "https://wentropylabs.com/"}
-APP = {"@type": "SoftwareApplication", "name": "Unbubble", "url": f"{SITE}/messages", "operatingSystem": "iOS",
-       "applicationCategory": "UtilitiesApplication", "downloadUrl": STORE, "isAccessibleForFree": True,
-       "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}
+# One publisher and one app entity across unbubble.my and thegreymirror.com
+# (2026-12-15): unbubble.my/ is the app's home; other pages reference #app.
+ORG = COMPANY
+APP_ID = f"{SITE}/#app"
+APP = {"@type": "MobileApplication", "@id": APP_ID, "name": "Unbubble",
+       "alternateName": ["Unbubble: Export Text Messages", "Unbubble iMessage Exporter"],
+       "url": f"{SITE}/", "operatingSystem": "iOS",
+       "applicationCategory": "UtilitiesApplication", "downloadUrl": STORE, "installUrl": STORE, "isAccessibleForFree": True,
+       "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "publisher": {"@id": COMPANY["@id"]},
+       "sameAs": ["https://www.wikidata.org/wiki/Q142275629", "https://github.com/justlayme/unbubble", STORE]}
 CHECKED_TXT = datetime.date.fromisoformat(cmp.CHECKED).strftime('%B %-d, %Y')
 
 def compare_crumbs(name):
@@ -469,8 +477,8 @@ home = f"""<h1>Your words, <em>out of the bubble.</em></h1>
 <li><a href="{esc(cmp.utm(cmp.TX, 'home'))}"><strong>Textimony</strong><br><span>For a custody, divorce or harassment case: finds the messages that matter and numbers them as exhibits.</span></a></li></ul>
 <h2>Questions</h2>{home_faq}"""
 ld = {"@context": "https://schema.org", "@graph": [
-    {"@type": "WebSite", "name": "Unbubble", "url": f"{SITE}/", "publisher": ORG},
-    dict(ORG, **{"sameAs": ["https://github.com/justlayme/unbubble"]}),
+    {"@type": "WebSite", "@id": f"{SITE}/#website", "name": "Unbubble", "url": f"{SITE}/", "publisher": {"@id": COMPANY["@id"]}, "about": {"@id": APP_ID}},
+    ORG,
     dict(APP, **{"license": "https://www.gnu.org/licenses/gpl-3.0.html", "publisher": ORG}),
     faq_ld(HOME_FAQ)]}
 (OUT / "index.html").write_text(shell("", "Unbubble: Free iPhone Message and Apple Notes Exporter",

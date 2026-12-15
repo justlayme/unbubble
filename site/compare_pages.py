@@ -7,7 +7,7 @@ figure: prices and plans move. Where a competitor is the better choice, the page
 """
 
 CHECKED = "2026-12-08"
-STORE = "https://apps.apple.com/us/app/unbubble-imessage-exporter/id6829522001"
+STORE = "https://apps.apple.com/us/app/unbubble-export-text-messages/id6829522001"
 
 
 def utm(base, campaign):
