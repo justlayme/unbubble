@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.bunny.net">
 <link href="https://fonts.bunny.net/css?family=instrument-serif:400,400i|ibm-plex-mono:400,500|hanken-grotesk:400,500,600&display=swap" rel="stylesheet">
 <style>
-:root{--ink:#050607;--ink-2:#0d0f11;--ink-3:#15181b;--line:#1f2326;--paper:#e4dfd2;--paper-dim:#b9b5ab;--mute:#7d7a72;--signal:#ff5b2e;--bad:#ff8a6b;
+:root{--ink:#050607;--ink-2:#0d0f11;--ink-3:#15181b;--line:#1f2326;--paper:#e4dfd2;--paper-dim:#b9b5ab;--mute:#827f77;--signal:#ff5b2e;--bad:#ff8a6b;
   --serif:"Instrument Serif",ui-serif,Georgia,serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;--sans:"Hanken Grotesk",ui-sans-serif,sans-serif}
 *,*::before,*::after{box-sizing:border-box}
 html{background:var(--ink);color:var(--paper)}
@@ -25,7 +25,7 @@ h1,h2,h3,p{margin:0}
 .mono{font-family:var(--mono);font-size:.74rem;letter-spacing:.06em;text-transform:uppercase}
 header{padding:1.3rem 0;border-bottom:1px solid var(--line)}
 header .wrap{display:flex;align-items:center;justify-content:space-between}
-.brand{display:flex;align-items:center;gap:.6rem;text-decoration:none;font:400 1.5rem/1 var(--serif)}
+.brand{display:flex;align-items:center;gap:.6rem;min-height:44px;text-decoration:none;font:400 1.5rem/1 var(--serif)}
 .brand img{width:30px;height:30px}
 .brand em{color:var(--paper-dim)}
 h1{font:400 clamp(2.4rem,5.5vw,4rem)/.95 var(--serif);letter-spacing:-.02em}
@@ -36,9 +36,9 @@ h2{font:400 clamp(1.7rem,3vw,2.3rem)/1.05 var(--serif)}
 .btn:hover{background:var(--signal);border-color:var(--signal)}
 .btn.ghost{background:transparent;color:var(--paper);border-color:var(--line)}
 .btn.ghost:hover{border-color:var(--paper);background:transparent}
-.btn.sm{padding:.45rem .8rem;font-size:.85rem}
+.btn.sm{padding:.45rem .8rem;font-size:.85rem;min-height:44px}
 .btn[disabled]{opacity:.45;cursor:default}
-.x{border:0;background:none;color:var(--mute);cursor:pointer;font-size:.85rem;padding:0}
+.x{border:0;background:none;color:var(--mute);cursor:pointer;font-size:.85rem;padding:0 .2rem;min-height:44px}
 .x:hover{color:var(--bad)}
 section{padding:2.6rem 0;border-bottom:1px solid var(--line)}
 .row{display:flex;flex-wrap:wrap;gap:.7rem;align-items:center}
