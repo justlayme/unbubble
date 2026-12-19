@@ -188,21 +188,22 @@ CSS = """:root{--ink:#050607;--line:#1c1f22;--paper:#e4dfd2;--paper-dim:#b9b5ab;
 *{box-sizing:border-box}html{background:var(--ink);color:var(--paper);-webkit-text-size-adjust:100%}body{margin:0;font:400 1.0625rem/1.65 var(--sans)}
 a{color:inherit}a:focus-visible{outline:2px solid var(--signal);outline-offset:3px}.wrap{width:var(--wrap);margin-inline:auto}
 .mono{font-family:var(--mono);font-size:.78rem;letter-spacing:.06em;text-transform:uppercase}
-header{padding:1.4rem 0}header .wrap{display:flex;justify-content:space-between;align-items:center;gap:1rem}
-.brand{display:flex;align-items:center;gap:.6rem;text-decoration:none;font-family:var(--serif);font-size:1.5rem}.brand img{width:30px;height:30px}
-header nav{display:flex;gap:1.2rem;flex-wrap:wrap}header nav a{text-decoration:none;color:var(--paper-dim)}
-.crumbs{color:var(--mute);margin:1rem 0 0}.crumbs a{text-decoration:none}
+header{padding:1rem 0}header .wrap{display:flex;justify-content:space-between;align-items:center;gap:.25rem 1rem;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:.6rem;min-height:44px;text-decoration:none;font-family:var(--serif);font-size:1.5rem}.brand img{width:30px;height:30px}
+header nav{display:flex;gap:0 .4rem;flex-wrap:wrap;margin-right:-.6rem}header nav a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 .6rem;text-decoration:none;color:var(--paper-dim)}header nav a:hover{color:var(--paper)}
+@media (max-width:480px){header nav{flex-basis:100%;margin:0 -.6rem}}
+.crumbs{color:var(--mute);margin:1rem 0 0}.crumbs a{text-decoration:none;display:inline-block;padding:.75rem 0;margin:-.75rem 0}.go a{display:inline-block;padding:.65rem 0}
 h1{font:400 clamp(2.6rem,7vw,4.6rem)/.95 var(--serif);letter-spacing:-.02em;margin:1.2rem 0 1.2rem}h1 em{color:var(--paper-dim)}
 h2{font:400 clamp(1.7rem,4vw,2.3rem)/1.1 var(--serif);margin:2.8rem 0 .8rem}
 .lede{font-size:1.2rem;color:var(--paper-dim)}p{color:var(--paper-dim)}
 ol.steps{counter-reset:s;list-style:none;padding:0;margin:0}ol.steps li{counter-increment:s;padding:.9rem 0 .9rem 3rem;border-top:1px solid var(--line);position:relative;color:var(--paper-dim)}
 ol.steps li::before{content:counter(s,decimal-leading-zero);position:absolute;left:0;font-family:var(--mono);color:var(--signal)}
 .btn{display:inline-flex;padding:.95rem 1.4rem;text-decoration:none;font-weight:600;background:var(--paper);color:var(--ink);margin:1rem 0}.btn:hover{background:var(--signal)}
-details{border-top:1px solid var(--line);padding:.9rem 0}summary{cursor:pointer;font-weight:500}
-.related{display:grid;gap:.6rem;padding:0;list-style:none}.related a{display:block;padding:.9rem 1rem;border:1px solid var(--line);text-decoration:none}.related a:hover{border-color:var(--signal)}
-footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var(--mute)}footer .wrap{display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between}footer a{margin-left:1rem}footer .wrap+.wrap{margin-top:1rem}
+details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px solid var(--line)}summary{cursor:pointer;font-weight:500;padding:.9rem 0}details p{margin:0 0 1.1rem}
+.related{display:grid;gap:.6rem;padding:0;list-style:none}.related a{display:block;padding:.9rem 1rem;border:1px solid var(--line);text-decoration:none}.related span{color:var(--paper-dim)}.related span.mono{color:var(--paper)}.related a:hover{border-color:var(--signal)}
+footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var(--mute)}footer .wrap{display:flex;flex-wrap:wrap;gap:0 1rem;justify-content:space-between;align-items:baseline}footer .wrap>span+span{display:flex;flex-wrap:wrap;gap:0 1.2rem}footer a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;color:var(--paper-dim)}footer a:hover{color:var(--paper)}footer .wrap+.wrap{margin-top:.75rem}
 table.cmp{width:100%;border-collapse:collapse;margin:1rem 0;font-size:.97rem}table.cmp th,table.cmp td{text-align:left;vertical-align:top;padding:.75rem .6rem;border-top:1px solid var(--line)}table.cmp thead th{font-family:var(--mono);font-size:.74rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}table.cmp td{color:var(--paper-dim)}table.cmp th[scope=row]{font-weight:500;width:22%}
-.tablewrap{overflow-x:auto}.sources{font-size:.92rem}.sources li{color:var(--mute)}.cross{border:1px solid var(--line);padding:1rem 1.2rem;margin:2rem 0}"""
+.tablewrap{overflow-x:auto}.sources{font-size:.92rem}.sources li{color:var(--mute)}.sources li a{display:inline-block;padding:.45rem 0}.cross{border:1px solid var(--line);padding:1rem 1.2rem;margin:2rem 0}"""
 
 def esc(s): return html.escape(s, quote=True)
 
@@ -324,7 +325,7 @@ for p in PAGES:
     steps = "".join(f"<li>{esc(s)}</li>" for s in p["steps"])
     body = "".join(f"<h2>{esc(h)}</h2><p>{esc(t)}</p>" for h, t in p["body"])
     if "extra_link" in p:
-        n, u = p["extra_link"]; body += f'<p><a href="{esc(u)}">Learn about {esc(n)}</a></p>'
+        n, u = p["extra_link"]; body += f'<p class="go"><a href="{esc(u)}">Learn about {esc(n)}</a></p>'
     if p["slug"] in AFTER_EXPORT_SLUGS:
         body += after_export(p["slug"])
     faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in p["faq"])
@@ -470,7 +471,7 @@ home = f"""<h1>Your words, <em>out of the bubble.</em></h1>
 <h2>The tools</h2><ul class="related">{tool_html}</ul>
 <h2>Start here</h2><ul class="related">{start_html}</ul>
 <h2>How Unbubble compares</h2><p>Side by side with the other ways to export iPhone messages, including when another tool fits better.</p><ul class="related">{cmp_html}</ul>
-<p><a href="/guides">All guides and comparisons</a></p>
+<p class="go"><a href="/guides">All guides and comparisons</a></p>
 <h2>After the export</h2>
 <p>Unbubble is free and stays free. If you want more from a conversation, the same company makes two optional products:</p>
 <ul class="related"><li><a href="{esc(cmp.utm(cmp.GM, 'home'))}"><strong>The Grey Mirror</strong><br><span>Reads a whole conversation and shows the patterns in it: who reaches out, how replies change, where things turned.</span></a></li>
