@@ -203,7 +203,7 @@ details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px 
 .related{display:grid;gap:.6rem;padding:0;list-style:none}.related a{display:block;padding:.9rem 1rem;border:1px solid var(--line);text-decoration:none}.related span{color:var(--paper-dim)}.related span.mono{color:var(--paper)}.related a:hover{border-color:var(--signal)}
 footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var(--mute)}footer .wrap{display:flex;flex-wrap:wrap;gap:0 1rem;justify-content:space-between;align-items:baseline}footer .wrap>span+span{display:flex;flex-wrap:wrap;gap:0 1.2rem}footer a{display:inline-flex;align-items:center;min-height:44px;padding:.5rem 0;text-decoration:none;color:var(--paper-dim)}footer a:hover{color:var(--paper)}footer .wrap+.wrap{margin-top:.75rem}
 table.cmp{width:100%;border-collapse:collapse;margin:1rem 0;font-size:.97rem}table.cmp th,table.cmp td{text-align:left;vertical-align:top;padding:.75rem .6rem;border-top:1px solid var(--line)}table.cmp thead th{font-family:var(--mono);font-size:.74rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}table.cmp td{color:var(--paper-dim)}table.cmp th[scope=row]{font-weight:500;width:22%}
-.tablewrap{overflow-x:auto}.sources{font-size:.92rem}.sources li{color:var(--mute)}.sources li a{display:inline-block;padding:.65rem 0}.cross{border:1px solid var(--line);padding:1rem 1.2rem;margin:2rem 0}"""
+.tablewrap{overflow-x:auto}.sources{font-size:.92rem}.sources li{color:var(--mute)}.srcs a{display:inline-block;padding:.65rem 0}.cross{border:1px solid var(--line);padding:1rem 1.2rem;margin:2rem 0}"""
 
 def esc(s): return html.escape(s, quote=True)
 
@@ -370,7 +370,7 @@ def faq_ld(faq):
 
 def sources_html(sources):
     li = "".join(f'<li><a href="{esc(u)}" rel="nofollow noopener">{esc(n)}</a></li>' for n, u in sources)
-    return f'<h2>Sources</h2><p class="crumbs mono">Checked {CHECKED_TXT}</p><ul class="sources">{li}</ul><p class="sources">Prices and plans change. If something here is out of date, open an issue on <a href="https://github.com/justlayme/unbubble/issues">GitHub</a> and we will correct it.</p>'
+    return f'<h2>Sources</h2><p class="crumbs mono">Checked {CHECKED_TXT}</p><ul class="sources srcs">{li}</ul><p class="sources">Prices and plans change. If something here is out of date, open an issue on <a href="https://github.com/justlayme/unbubble/issues">GitHub</a> and we will correct it.</p>'
 
 def article_ld(slug, title, desc, about):
     return {"@type": "Article", "headline": title, "description": desc, "url": f"{SITE}/{slug}", "datePublished": cmp.CHECKED,
