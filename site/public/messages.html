@@ -54,12 +54,12 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var
 .mono{font-family:var(--mono);font-size:.78rem;letter-spacing:.06em;text-transform:uppercase}
 
 /* header */
-header{padding:1.4rem 0}
+header{padding:1.1rem 0}
 header .wrap{display:flex;align-items:center;justify-content:space-between;gap:1rem}
-.brand{display:flex;align-items:center;gap:.7rem;text-decoration:none;font-family:var(--serif);font-size:1.6rem;line-height:1}
+.brand{display:flex;align-items:center;gap:.7rem;min-height:44px;text-decoration:none;font-family:var(--serif);font-size:1.6rem;line-height:1}
 .brand img{width:34px;height:34px;image-rendering:pixelated}
-header nav{display:flex;gap:1.6rem}
-header nav a{text-decoration:none;color:var(--paper-dim)}
+header nav{display:flex;gap:.4rem;margin-right:-.6rem}
+header nav a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 .6rem;text-decoration:none;color:var(--paper-dim)}
 header nav a:hover{color:var(--paper)}
 
 /* hero */
@@ -91,7 +91,7 @@ h1 em{color:var(--paper-dim)}
 .msg>*{grid-area:1/1;min-width:0}
 .msg .bubble{margin:0;padding:.55rem .85rem;max-width:82%;border-radius:18px;font-size:.95rem;line-height:1.4;justify-self:start;align-self:center;transform-origin:left center;animation:unbubble .28s ease-in forwards;animation-delay:calc(var(--d) + 1.2s)}
 .msg.them .bubble{background:#26292d;color:var(--paper);border-bottom-left-radius:4px}
-.msg.me .bubble{background:#3d6ff0;color:#fff;justify-self:end;transform-origin:right center;border-bottom-right-radius:4px}
+.msg.me .bubble{background:#3b6aeb;color:#fff;justify-self:end;transform-origin:right center;border-bottom-right-radius:4px}
 .msg .line{align-self:center;opacity:0;transform:translateY(4px);animation:reline .45s cubic-bezier(.2,.7,.2,1) forwards;animation-delay:calc(var(--d) + 1.45s)}
 .msg .line .meta{display:block;font-family:var(--mono);font-size:.7rem;color:var(--mute);margin-bottom:.15rem}
 .msg .line p{margin:0;padding:.1rem 0 .1rem .8rem;font-size:.95rem;line-height:1.4;color:var(--paper);box-shadow:inset 2px 0 0 var(--paper-dim)}
@@ -133,7 +133,7 @@ h3{font:600 1.1rem/1.3 var(--sans);margin:0 0 .5rem}
 .steps li::before{content:counter(s,decimal-leading-zero);font:400 2.6rem/1 var(--serif);color:var(--paper-dim)}
 .steps li:hover::before{color:var(--signal)}
 .steps p{margin:0;color:var(--paper-dim);max-width:60ch}
-.steps a{color:var(--paper)}
+.steps a{color:var(--paper);display:inline-block;padding:.6rem 0;margin:-.6rem 0}
 
 /* privacy */
 .split{display:grid;grid-template-columns:1fr 1fr;gap:clamp(2rem,5vw,5rem)}
@@ -162,9 +162,13 @@ details p{margin:0 0 1.4rem;color:var(--paper-dim);max-width:68ch}
 .analyze a{display:inline-block;padding:.2rem 0;color:var(--paper);text-decoration:underline;text-underline-offset:3px}
 
 footer{border-top:1px solid var(--line);padding:2rem 0 3rem;color:var(--mute);position:relative;z-index:1}
-footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:1rem}
-footer a{color:var(--paper-dim);text-decoration:none;margin-left:1.2rem}
-footer a:first-child{margin-left:0}
+footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:0 1rem;align-items:baseline}
+footer .wrap+.wrap{margin-top:.5rem}
+footer .links{display:flex;flex-wrap:wrap;gap:0 1.2rem}
+footer .more{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 1.2rem;justify-content:start}
+footer a{color:var(--paper-dim);text-decoration:none;display:inline-flex;align-items:center;min-height:44px;padding:.5rem 0}
+@media (max-width:860px){footer .more{grid-template-columns:minmax(0,1fr)}}
+
 footer a:hover{color:var(--paper)}
 
 @media (max-width:860px){
@@ -328,13 +332,13 @@ h1 em{font-style:normal}
 <footer>
   <div class="wrap mono">
     <span>Unbubble · GPL-3.0</span>
-    <span><a href="https://github.com/justlayme/unbubble">GitHub</a><a href="https://github.com/justlayme/unbubble/blob/main/ios/PRIVACY.md">Privacy</a><a href="https://github.com/justlayme/unbubble/blob/main/SECURITY.md">Security</a><a href="/guides">Guides</a></span>
+    <span class="links"><a href="https://github.com/justlayme/unbubble">GitHub</a><a href="https://github.com/justlayme/unbubble/blob/main/ios/PRIVACY.md">Privacy</a><a href="https://github.com/justlayme/unbubble/blob/main/SECURITY.md">Security</a><a href="/guides">Guides</a></span>
   </div>
-  <div class="wrap mono">
-    <span>More from Unbubble: <a href="/notes">Unbubble Notes, export Apple Notes</a> · <a href="/AI">Lect, make AI write like you (new on the App Store)</a> · <a href="/export-text-messages-from-iphone">How to export text messages from iPhone</a> · <a href="/export-apple-notes">Export all Apple Notes</a> · <a href="/guides#compare">Unbubble compared with TextPort, iMazing and others</a></span>
+  <div class="wrap mono more">
+    <span>More from Unbubble:</span><span class="links"><a href="/notes">Unbubble Notes, export Apple Notes</a><a href="/AI">Lect, make AI write like you (new on the App Store)</a><a href="/export-text-messages-from-iphone">How to export text messages from iPhone</a><a href="/export-apple-notes">Export all Apple Notes</a><a href="/guides#compare">Unbubble compared with TextPort, iMazing and others</a></span>
   </div>
-  <div class="wrap mono">
-    <span>More from Wentropy Labs: <a href="https://thegreymirror.com/?utm_source=unbubble&amp;utm_medium=site&amp;utm_campaign=wentropy_family&amp;utm_content=messages">The Grey Mirror, relationship text analysis</a> · <a href="https://textimony.io/?utm_source=unbubble&amp;utm_medium=site&amp;utm_campaign=wentropy_family&amp;utm_content=messages">Textimony, text message evidence for family law</a> · <a href="https://wentropylabs.com/">Wentropy Labs</a></span>
+  <div class="wrap mono more">
+    <span>More from Wentropy Labs:</span><span class="links"><a href="https://thegreymirror.com/?utm_source=unbubble&amp;utm_medium=site&amp;utm_campaign=wentropy_family&amp;utm_content=messages">The Grey Mirror, relationship text analysis</a><a href="https://textimony.io/?utm_source=unbubble&amp;utm_medium=site&amp;utm_campaign=wentropy_family&amp;utm_content=messages">Textimony, text message evidence for family law</a><a href="https://wentropylabs.com/">Wentropy Labs</a></span>
   </div>
 </footer>
 </body>
