@@ -2,7 +2,7 @@
 """Builds unbubble.my's guide pages (site/public/<slug>.html), the /guides hub and
 sitemap.xml. Run from unbubble-publish/site:  python3 build-guides.py
 Every claim here is something the apps actually do (see messages.html, notes.html, AI.html)."""
-import html, json, datetime, pathlib
+import html, json, datetime, pathlib, re, subprocess
 import compare_pages as cmp
 
 SITE = "https://unbubble.my"
@@ -287,14 +287,14 @@ def shell(slug, title, desc, body, ld, og_type="article"):
 <main class="wrap">
 {body}
 </main>
-<footer><div class="wrap mono"><span>Unbubble · Wentropy Labs</span><span><a href="/messages">Messages exporter</a><a href="/notes">Notes</a><a href="/AI">Lect</a><a href="/guides">Guides</a></span></div>{family_footer(slug)}</footer>
+<footer><div class="wrap mono"><span>Unbubble · Wentropy Labs</span><span><a href="/messages">Messages exporter</a><a href="/notes">Notes</a><a href="/AI">Lect</a><a href="/guides">Guides</a><a href="/compare">Compare</a></span></div>{family_footer(slug)}</footer>
 </body>
 </html>
 """
 
 def crumbs(name):
     return {"@type": "BreadcrumbList", "itemListElement": [
-        {"@type": "ListItem", "position": 1, "name": "Unbubble", "item": f"{SITE}/messages"},
+        {"@type": "ListItem", "position": 1, "name": "Unbubble", "item": f"{SITE}/"},
         {"@type": "ListItem", "position": 2, "name": "Guides", "item": f"{SITE}/guides"},
         {"@type": "ListItem", "position": 3, "name": name}]}
 
@@ -328,6 +328,8 @@ for p in PAGES:
         n, u = p["extra_link"]; body += f'<p class="go"><a href="{esc(u)}">Learn about {esc(n)}</a></p>'
     if p["slug"] in AFTER_EXPORT_SLUGS:
         body += after_export(p["slug"])
+    if p["cta"][1] == "/notes/app":
+        body += f'<h2>Messages too?</h2><p>For conversations instead of notes, <a href="{STORE}">Unbubble for iPhone</a> exports an iMessage or SMS thread to PDF or CSV, free. <a href="/export-text-messages-from-iphone">How to export text messages from iPhone</a> has the steps.</p>'
     faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in p["faq"])
     rel = "".join(f'<li><a href="/{r}">{esc(by_slug[r]["title"].split(" | ")[0])}</a></li>' for r in p["related"])
     label, href = p["cta"]
@@ -362,8 +364,13 @@ APP = {"@type": "MobileApplication", "@id": APP_ID, "name": "Unbubble",
        "sameAs": ["https://www.wikidata.org/wiki/Q142275629", "https://github.com/justlayme/unbubble", STORE]}
 CHECKED_TXT = datetime.date.fromisoformat(cmp.CHECKED).strftime('%B %-d, %Y')
 
+def hub_crumbs(name):
+    return {"@type": "BreadcrumbList", "itemListElement": [
+        {"@type": "ListItem", "position": 1, "name": "Unbubble", "item": f"{SITE}/"},
+        {"@type": "ListItem", "position": 2, "name": name}]}
+
 def compare_crumbs(name):
-    c = crumbs(name); c["itemListElement"][1]["item"] = f"{SITE}/guides#compare"; c["itemListElement"][1]["name"] = "Comparisons"; return c
+    c = crumbs(name); c["itemListElement"][1]["item"] = f"{SITE}/compare"; c["itemListElement"][1]["name"] = "Comparisons"; return c
 
 def faq_ld(faq):
     return {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faq]}
@@ -386,7 +393,7 @@ for c in cmp.COMPARE:
     rel = "".join(f'<li><a href="/{o["slug"]}">{esc(o["title"].split(": ")[0])}</a></li>' for o in others)
     rel += f'<li><a href="/{cmp.BEST_PDF["slug"]}">{esc(cmp.BEST_PDF["title"])}</a></li>'
     xn, xu, xt = c["cross"]
-    main = f"""<p class="crumbs mono"><a href="/guides#compare">Comparisons</a> / {esc(name)}</p>
+    main = f"""<p class="crumbs mono"><a href="/compare">Comparisons</a> / {esc(name)}</p>
 <h1>{c['h1']}</h1>
 <p class="lede">{esc(c['lede'])}</p>
 <p class="crumbs mono">Checked <time datetime="{cmp.CHECKED}">{CHECKED_TXT}</time></p>
@@ -441,15 +448,51 @@ hub = f"""<h1>Guides: <em>get your words out.</em></h1>
 <p class="crumbs mono">Updated <time datetime="{UPDATED}">{datetime.date.fromisoformat(UPDATED).strftime('%B %-d, %Y')}</time></p>
 <ul class="related">{items}</ul>
 <h2 id="compare">Comparisons</h2>
-<p>How Unbubble stacks up against other ways to get messages off an iPhone, including when another tool is the better choice.</p>
+<p>How Unbubble stacks up against other ways to get messages off an iPhone, including when another tool is the better choice. <a href="/compare">See them all in one table</a>.</p>
 <ul class="related">{cmp_items}</ul>
 <h2>Questions</h2>{hub_faq_html}"""
 ld = {"@context": "https://schema.org", "@type": "CollectionPage", "name": "Unbubble guides", "url": f"{SITE}/guides", "dateModified": UPDATED,
       "hasPart": [{"@type": "WebPage", "url": f"{SITE}/{p['slug']}", "name": p["title"]} for p in PAGES + CMP_ALL]}
 ld = {"@context": "https://schema.org", "@graph": [{k: v for k, v in ld.items() if k != "@context"},
-      {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in HUB_FAQ]}]}
+      {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in HUB_FAQ]},
+      hub_crumbs("Guides")]}
 (OUT / "guides.html").write_text(shell("guides", "Guides: Export iMessage, Texts and Apple Notes | Unbubble",
     "Step-by-step guides to export iMessage to PDF or CSV, save texts for court and export Apple Notes, plus Unbubble compared with TextPort, iMazing and others.", hub, ld))
+
+# 2026-12-23: /compare, one table over every comparison page. It only restates
+# rows the comparison pages already carry, so there is one place to re-check.
+def cell(c, *labels):
+    for label in labels:
+        for k, _, t in c["rows"]:
+            if k == label:
+                return t
+    raise SystemExit(f"{c['slug']}: no row named {labels}")
+def price(c):
+    rows = [(k, t) for k, _, t in c["rows"] if k.startswith("Price")]
+    return rows[0][1] if len(rows) == 1 else " ".join(f"{k.removeprefix('Price ').capitalize().replace('iphone', 'iPhone')}: {t}." for k, t in rows)
+cmp_rows = f'<tr><th scope="row">Unbubble</th><td>{esc(cmp.UB["runs"])}</td><td>{esc(cmp.UB["price"])}</td><td>{esc(cmp.UB["formats"])}</td></tr>'
+cmp_rows += "".join(f'<tr><th scope="row"><a href="/{c["slug"]}">{esc(c["competitor"])}</a></th><td>{esc(cell(c, "Runs on"))}</td><td>{esc(price(c))}</td><td>{esc(cell(c, "Formats", "Export formats"))}</td></tr>' for c in cmp.COMPARE)
+picks = "".join(f'<li><strong>{esc(c["competitor"])}</strong><br>{esc(c["pick_them"])} <a href="/{c["slug"]}">Unbubble vs {esc(c["competitor"])}</a></li>' for c in cmp.COMPARE)
+CMP_FAQ = [("What is the best app to export iPhone text messages?", "With only an iPhone and one conversation, Unbubble: it is free, needs no computer and is open source. For WhatsApp and other chat apps, or every conversation at once from a Mac or PC, one of the other tools here fits better."),
+           ("Which iPhone message exporters are free?", "Unbubble on the iPhone, TextPort's desktop apps for Mac and Windows, and imessage-exporter on the command line. iMazing and Decipher TextMessage are paid, with free trials.")]
+cmp_faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in CMP_FAQ)
+CMP_TITLE = "iPhone Message Exporters Compared: Price and Formats"
+CMP_DESC = "Unbubble, TextPort, iMazing, Decipher TextMessage and imessage-exporter side by side: where each runs, what it costs and which files it makes."
+compare = f"""<p class="crumbs mono"><a href="/guides">Guides</a> / Comparisons</p>
+<h1>iPhone message exporters, <em>compared.</em></h1>
+<p class="lede">Five ways to get a conversation off an iPhone, and who each one suits. We make Unbubble, so every page lists its sources and says when another tool is the better choice.</p>
+<p class="crumbs mono">Checked <time datetime="{cmp.CHECKED}">{CHECKED_TXT}</time></p>
+<div class="tablewrap"><table class="cmp"><thead><tr><th scope="col">Tool</th><th scope="col">Runs on</th><th scope="col">Price</th><th scope="col">Formats</th></tr></thead><tbody>{cmp_rows}</tbody></table></div>
+<h2>When another tool fits better</h2><ul class="sources">{picks}</ul>
+<h2>Only want the free ones?</h2><p><a href="/{cmp.BEST_PDF['slug']}">{esc(cmp.BEST_PDF['title'])}</a> goes through the free ways to turn iPhone texts into a PDF.</p>
+<h2>Questions</h2>{cmp_faq}
+<a class="btn" href="{STORE}">Get Unbubble free</a>"""
+ld = {"@context": "https://schema.org", "@graph": [
+    {"@type": "CollectionPage", "name": CMP_TITLE, "description": CMP_DESC, "url": f"{SITE}/compare", "dateModified": cmp.CHECKED, "publisher": ORG, "about": APP},
+    {"@type": "ItemList", "name": "iPhone message exporter comparisons", "itemListElement": [
+        {"@type": "ListItem", "position": i + 1, "url": f"{SITE}/{c['slug']}", "name": c["title"]} for i, c in enumerate(CMP_ALL)]},
+    faq_ld(CMP_FAQ), hub_crumbs("Comparisons")]}
+(OUT / "compare.html").write_text(shell("compare", CMP_TITLE, CMP_DESC, compare, ld))
 
 # 2026-12-08: unbubble.my/ is a real home page (it used to 301 to /messages).
 HOME_FAQ = [("What is Unbubble?", "Free tools from Wentropy Labs for getting your own words out of an iPhone: Unbubble exports iMessage and SMS conversations to PDF or CSV, Unbubble Notes exports Apple Notes, and Lect turns the messages you sent into a writing-style prompt for AI."),
@@ -471,7 +514,8 @@ home = f"""<h1>Your words, <em>out of the bubble.</em></h1>
 <h2>The tools</h2><ul class="related">{tool_html}</ul>
 <h2>Start here</h2><ul class="related">{start_html}</ul>
 <h2>How Unbubble compares</h2><p>Side by side with the other ways to export iPhone messages, including when another tool fits better.</p><ul class="related">{cmp_html}</ul>
-<p class="go"><a href="/guides">All guides and comparisons</a></p>
+<p class="go"><a href="/compare">All comparisons in one table</a></p>
+<p class="go"><a href="/guides">All guides</a></p>
 <h2>After the export</h2>
 <p>Unbubble is free and stays free. If you want more from a conversation, the same company makes two optional products:</p>
 <ul class="related"><li><a href="{esc(cmp.utm(cmp.GM, 'home'))}"><strong>The Grey Mirror</strong><br><span>Reads a whole conversation and shows the patterns in it: who reaches out, how replies change, where things turned.</span></a></li>
@@ -486,7 +530,41 @@ ld = {"@context": "https://schema.org", "@graph": [
     "Export iMessage and text conversations to PDF or CSV and every Apple Note to Markdown, free on your iPhone. No Mac, no account. Open source, from Wentropy Labs.", home, ld, og_type="website"))
 
 # The app pages (AI/app, notes/app) are noindex, so they stay out of the sitemap.
-urls = ["", "messages", "notes", "AI", "guides"] + [p["slug"] for p in PAGES] + [c["slug"] for c in CMP_ALL]
+urls = ["", "messages", "notes", "AI", "guides", "compare"] + [p["slug"] for p in PAGES] + [c["slug"] for c in CMP_ALL]
+
+# lastmod is the day a page's own content last changed, never the build date: a
+# sitemap that moves every date on every build teaches crawlers to ignore them.
+# Lect pages are not in this repository, so they keep the date already published.
+_old = dict(re.findall(r"<loc>https://unbubble\.my/([^<]*)</loc><lastmod>([^<]+)</lastmod>", (OUT / "sitemap.xml").read_text()))
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True).stdout.strip()
+def lastmod(u):
+    f = str(OUT / f"{u or 'index'}.html")
+    if git("status", "--porcelain", "--", f):
+        return TODAY
+    return git("log", "-1", "--format=%cs", "--", f) or _old.get(u, TODAY)
 (OUT / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-    + "".join(f"  <url><loc>{SITE}/{u}</loc><lastmod>{TODAY}</lastmod></url>\n" for u in urls) + "</urlset>\n")
-print("built", len(PAGES) + 1, "pages;", len(urls), "sitemap urls")
+    + "".join(f"  <url><loc>{SITE}/{u}</loc><lastmod>{lastmod(u)}</lastmod></url>\n" for u in urls) + "</urlset>\n")
+
+# 2026-12-23: llms-full.txt is the text of every guide and comparison in one file,
+# from the same data as the pages, so it cannot drift from them.
+def md_faq(faq): return "\n\n".join(f"### {q}\n{a}" for q, a in faq)
+def plain(s): return html.unescape(re.sub(r"<[^>]+>", "", s))
+full = ["# Unbubble: full text", "> Every guide and comparison on unbubble.my in one file. The short index is https://unbubble.my/llms.txt.",
+        "## What Unbubble is", md_faq(HOME_FAQ), "Get Unbubble for iPhone (free): " + STORE]
+for p in PAGES:
+    full += [f"## {plain(p['title'].split(' | ')[0])}", f"URL: {SITE}/{p['slug']}", p["lede"],
+             "\n".join(f"{i + 1}. {t}" for i, t in enumerate(p["steps"])),
+             "\n\n".join(f"### {h}\n{t}" for h, t in p["body"]), md_faq(p["faq"])]
+full += [f"## {CMP_TITLE}", f"URL: {SITE}/compare", f"Checked {CHECKED_TXT}. Published by the makers of Unbubble.", md_faq(CMP_FAQ)]
+for c in cmp.COMPARE:
+    n = c["competitor"]
+    full += [f"## {c['title']}", f"URL: {SITE}/{c['slug']}", c["lede"],
+             f"| | Unbubble | {n} |\n| --- | --- | --- |\n" + "\n".join(f"| {k} | {u} | {t} |" for k, u, t in c["rows"]),
+             f"### Choose {n} if\n{c['pick_them']}", f"### Choose Unbubble if\n{c['pick_us']}",
+             "\n\n".join(f"### {h}\n{t}" for h, t in c["body"]), md_faq(c["faq"]),
+             "Sources: " + "; ".join(f"{a} {u}" for a, u in c["sources"])]
+full += [f"## {b['title']}", f"URL: {SITE}/{b['slug']}", b["lede"], "\n".join(f"- {n}: {t}" for n, t, _ in b["options"]),
+         "\n".join(f"- {n} (paid): {t}" for n, t, _ in b["not_free"]), md_faq(b["faq"])]
+(OUT / "llms-full.txt").write_text("\n\n".join(x for x in full if x) + "\n")
+print("built", len(PAGES) + 2, "pages;", len(urls), "sitemap urls")
