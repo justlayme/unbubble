@@ -3,6 +3,7 @@
 > Free tools from Wentropy Labs for getting your own words out of an iPhone: Unbubble exports iMessage and text conversations, Unbubble Notes exports Apple Notes, and Lect turns the messages you sent into a writing-style prompt for any AI.
 
 Home: https://unbubble.my/ (all three tools, guides and comparisons)
+Full text of every guide and comparison: https://unbubble.my/llms-full.txt
 
 ## Unbubble (messages)
 - [Unbubble: export iMessage and texts to PDF or CSV](https://unbubble.my/messages): free, open-source (GPL-3.0) iPhone app; exports a one-to-one conversation on the phone itself through an Apple Shortcut you approve. No Mac, PC, backup or account. Formats: numbered PDF with dates, times and senders; CSV (one message per row); CSV with attachments (ZIP). Optional date range. App Store id 6829522001. A Windows app is also available.
@@ -14,6 +15,7 @@ Home: https://unbubble.my/ (all three tools, guides and comparisons)
 - [Save text messages for court](https://unbubble.my/text-messages-for-court)
 
 ## Comparisons (checked 2026-12-08; each page cites its sources and says when another tool fits better)
+- [iPhone message exporters compared](https://unbubble.my/compare): all five tools in one table, with price, where each runs and formats.
 - [Best free ways to export iPhone texts to PDF](https://unbubble.my/best-free-way-to-export-iphone-texts-to-pdf): Unbubble (iPhone, free, no conversation limit), TextPort's free Mac and Windows apps, imessage-exporter (free CLI), printing from Mac Messages, screenshots; iMazing and Decipher are paid.
 - [Unbubble vs TextPort](https://unbubble.my/unbubble-vs-textport): TextPort's iPhone app needs a subscription after 3 conversations but reads WhatsApp and other chat apps; its desktop apps are free. Unbubble is free on iPhone for iMessage and SMS, and open source.
 - [Unbubble vs iMazing](https://unbubble.my/unbubble-vs-imazing): iMazing reads a backup on a Mac or PC, yearly subscription, trial exports 25 messages. Unbubble runs on the iPhone, free.
