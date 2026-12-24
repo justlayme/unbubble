@@ -17,7 +17,8 @@ dependencies = [
   "pillow-heif>=0.20",
   "phonenumbers>=8.13",
   "pystray>=0.19; sys_platform == 'win32'",  # LGPL-3.0: the notification-area icon
-  "rapidocr-onnxruntime>=1.2.3",  # Apache-2.0: on-device OCR for screen recordings (brings OpenCV, ONNX Runtime, NumPy)
+  "rapidocr-onnxruntime==1.2.3",  # Apache-2.0: on-device OCR for screen recordings (brings OpenCV, ONNX Runtime, NumPy).
+                                  # Exact: the reader is tuned to its models and reads worse with newer ones.
 ]
 
 [project.optional-dependencies]
