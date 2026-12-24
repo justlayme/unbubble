@@ -236,3 +236,17 @@ def longpath(path: Path) -> str:
     if IS_WINDOWS and not p.startswith("\\\\?\\"):
         return "\\\\?\\UNC\\" + p[2:] if p.startswith("\\\\") else "\\\\?\\" + p
     return p
+
+
+def stored_file(path: Optional[Path | str]) -> Optional[Path]:
+    """The file at `path` in a form every later open/stat/copy can use, or None if it isn't there.
+
+    Use this for every existence check: files are written through `longpath`, so on Windows a very
+    long path that was stored would look missing to a plain `exists()`."""
+    if not path:
+        return None
+    full = longpath(Path(path))
+    try:
+        return Path(full) if os.path.isfile(full) else None
+    except (OSError, ValueError):
+        return None

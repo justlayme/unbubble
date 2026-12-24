@@ -1565,7 +1565,7 @@ def _write_db(directory: Path, data: dict) -> dict:
     import json
     import sqlite3
 
-    from .normalize import ARCHIVE_SCHEMA
+    from .normalize import ARCHIVE_FORMAT, ARCHIVE_SCHEMA
 
     recorded_at = datetime.fromisoformat(data["recorded_at"]) if data.get("recorded_at") else datetime.now()
     names: dict[str, str] = data.get("names", {})
@@ -1593,7 +1593,12 @@ def _write_db(directory: Path, data: dict) -> dict:
             first = ts if first is None else min(first, ts)
             last = ts if last is None else max(last, ts)
         preview = m["text"]
-    con.executemany(f"INSERT INTO messages VALUES ({','.join('?' * 20)})", rows)
+    con.executemany(
+        "INSERT INTO messages (id, thread_id, guid, ts, from_me, sender_id, text, subject, service, kind, system_text,"
+        " effect, app, reply_to_guid, edits, is_unsent, is_audio, read_ts, delivered_ts, attachment_count)"
+        f" VALUES ({','.join('?' * 20)})", rows)
+    con.executemany("INSERT INTO thread_messages (thread_id, ts, message_id) VALUES (1,?,?)",
+                    [(row[3] or 0, row[0]) for row in rows])
     con.executemany(
         "INSERT INTO people (id, key, name, addresses, is_contact) VALUES (?,?,?,?,0)",
         [(pid, f"rec:{name}", name, "[]") for name, pid in people.items()],
@@ -1606,7 +1611,8 @@ def _write_db(directory: Path, data: dict) -> dict:
     )
     con.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
     meta = {"source": SOURCE, "threads": 1, "messages": len(rows), "attachments": 0, "missing_attachments": 0,
-            "reactions": 0, "people": len(people), "first_ts": first, "last_ts": last, "contacts_resolved": 0}
+            "reactions": 0, "people": len(people), "first_ts": first, "last_ts": last, "contacts_resolved": 0,
+            "format_version": ARCHIVE_FORMAT}
     con.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [(k, json.dumps(v)) for k, v in meta.items()])
     con.commit()
     con.close()
