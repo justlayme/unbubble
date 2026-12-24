@@ -343,11 +343,16 @@ class _Writer:
     def finish(self, title: str, thread: Optional[dict] = None) -> None:
         ctx, about = self.ctx, self.ctx.about()
         source = about["source"]
-        totals = (thread["message_count"], thread["left_out"]) if thread else (about["messages"], about["messages_left_out"])
+        shown = thread["message_count"] if thread else sum(t["message_count"] for t in ctx.threads)
+        # A message in two conversations has a row in each, so the rows are more than the messages.
+        again = 0 if thread else shown - about["messages"]
+        left_out = thread["left_out"] if thread else about["messages_left_out"]
         rows: list[tuple[str, Any]] = [
             ("Made by", about["made_by"]), (f"Exported ({ctx.clock.zone_name})", _when(ctx.clock, ctx.exported_at)),
             ("Source", source.get("device_name") or source.get("label") or "Messages"), ("Time zone", ctx.clock.zone_name),
-            *([] if thread else [("Conversations", about["conversations"])]), ("Messages", totals[0]), ("Messages left out by the filter", totals[1])]
+            *([] if thread else [("Conversations", about["conversations"])]), ("Messages", shown),
+            *([("Counted again", f"{again:,} of these messages, because they are in more than one conversation")] if again else []),
+            ("Messages left out by the filter", left_out)]
         if thread and ctx.excerpt(thread):
             rows.append(("Excerpt", ctx.excerpt(thread)))
         rows += [("Filter", line.strip()) for line in about["filter"] or ["None: every message in the archive is included."]]

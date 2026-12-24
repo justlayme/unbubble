@@ -102,6 +102,13 @@ def test_excel_has_every_message_as_text_with_real_dates(archive, tmp_path, sett
         assert row["Time (UTC)"] == datetime.fromtimestamp(m["ts"] / 1000, timezone.utc).replace(tzinfo=None)
 
 
+def test_excel_summary_counts_the_rows_it_has(archive, tmp_path):  # noqa: F811
+    w = book(save(archive, tmp_path / "out", ["xlsx"]) / "Messages.xlsx")
+    summary = {r[0]: r[1] for r in w["Summary"].iter_rows(values_only=True)}
+    rows = {(r["Conversation id"], r["Message id"]) for r in table(w["Messages"])}
+    assert summary["Messages"] == len(rows) and summary["Counted again"].startswith(f"{len(rows) - len({m for _, m in rows})} of these")
+
+
 def test_excel_cells_that_look_like_formulas_stay_text_when_edited(archive, tmp_path):  # noqa: F811
     sheet = book(save(archive, tmp_path / "out", ["xlsx"]) / "Messages.xlsx")["Messages"]
     seen = 0
