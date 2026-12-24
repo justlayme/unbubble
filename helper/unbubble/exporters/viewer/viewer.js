@@ -21,6 +21,12 @@
   const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
   const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   const shortFmt = new Intl.DateTimeFormat(undefined, { year: "2-digit", month: "numeric", day: "numeric" });
+  // The time, with the date when it isn't the same day as the message.
+  const fmtWhen = (ts, sent) => {
+    const d = new Date(ts);
+    const sameDay = sent && new Date(sent).toDateString() === d.toDateString();
+    return (sameDay ? "" : shortFmt.format(d) + ", ") + timeFmt.format(d);
+  };
   const fmtDay = (ts) => (ts ? dayFmt.format(new Date(ts)) : "Undated");
 
   function loadChunk(tid, n) {
@@ -40,6 +46,9 @@
   const list = $(".threads");
   $(".side h1").textContent = INDEX.label;
   $(".side .source").textContent = INDEX.subtitle;
+  if (INDEX.failed && INDEX.failed.length) {
+    $(".side header").append(el("p", "failed", "Couldn't be written: " + INDEX.failed.join(", ") + ". See Export report.txt."));
+  }
   document.title = INDEX.label + " — Messages";
 
   function renderList(filter) {
@@ -96,10 +105,8 @@
   }
 
   function attachmentNode(a) {
-    if (!a.f) {
-      const span = el("span", "file missing", "⌁ " + (a.n || "Attachment") + " (not on device)");
-      return span;
-    }
+    // Not on the device, left out by choice, or failed to copy: the export says which.
+    if (!a.f) return el("span", "file missing", "⌁ " + (a.lb || a.n || "Attachment"));
     const src = a.p || a.f;
     const mime = a.m || "";
     if (mime.startsWith("image/") || a.p) {
@@ -155,14 +162,16 @@
       atts.forEach((a) => media.append(attachmentNode(a)));
       wrap.append(media);
     }
-    if (m.k === "unsent") {
-      wrap.append(el("div", "bubble unsent", (m.me ? "You" : m.s) + " unsent a message"));
-    } else if (m.x || m.sub) {
+    if (m.x || m.sub) {
       const b = el("div", "bubble");
       if (m.sub) b.append(el("span", "subject", m.sub));
       if (m.x) richText(m.x, b);
       wrap.append(b);
     }
+    if (m.k === "unsent") wrap.append(el("div", "bubble unsent", (m.me ? "You" : m.s) + " unsent a message"));
+    const appOnly = m.k !== "unsent" && m.app && !m.x && !m.sub && !atts.length;
+    if (appOnly) wrap.append(el("div", "bubble unsent", m.app));
+    (m.nt || []).forEach((n) => wrap.append(el("div", "note", n)));
     if (m.re && m.re.length) {
       const r = el("div", "reacts");
       m.re.forEach((x) => {
@@ -176,8 +185,11 @@
     const bits = [];
     if (m.t) bits.push(timeFmt.format(new Date(m.t)));
     if (m.svc && m.svc !== "iMessage") bits.push(m.svc);
+    if (m.from) bits.push("from " + m.from);
     if (m.fx) bits.push("Sent with " + m.fx);
-    if (m.app && m.app !== "link") bits.push(m.app);
+    if (m.app && m.app !== "link" && !appOnly) bits.push(m.app);
+    if (m.dl) bits.push("Delivered " + fmtWhen(m.dl, m.t));
+    if (m.rd) bits.push((m.me ? "Read " : "Read by you ") + fmtWhen(m.rd, m.t));
     meta.append(bits.join(" · "));
     if (m.ed) {
       meta.append(" · ");
@@ -189,7 +201,10 @@
         if (open) return btn._panel && btn._panel.remove();
         const panel = el("div", "edits");
         const ol = el("ol");
-        m.ed.forEach((e) => ol.append(el("li", null, e.text + (e.ts ? "  (" + timeFmt.format(new Date(e.ts)) + ")" : ""))));
+        // A message can have several parts, each with its own history.
+        const parts = new Set(m.ed.map((e) => e.part));
+        m.ed.forEach((e) => ol.append(el("li", null, (parts.size > 1 ? "Part " + (e.part + 1) + ": " : "") +
+          (e.text == null ? "[couldn't be decoded]" : e.text) + (e.ts ? "  (" + fmtWhen(e.ts, m.t) + ")" : ""))));
         panel.append(el("div", null, "Edit history"), ol);
         btn._panel = panel;
         wrap.append(panel);

@@ -105,7 +105,7 @@ def _cli_import(args: argparse.Namespace) -> None:
 
 def _cli_export(args: argparse.Namespace) -> None:
     from .archive import Archive
-    from .exporters import run_export
+    from .exporters import export
     from .util import default_export_dir
 
     archive = Archive(args.archive)
@@ -113,9 +113,11 @@ def _cli_export(args: argparse.Namespace) -> None:
     def progress(f: float, msg: str) -> None:
         print(f"\r{int(f * 100):3d}%  {msg[:70]:<70}", end="", file=sys.stderr)
 
-    out = run_export(archive, Path(args.out).expanduser() if args.out else default_export_dir(),
-                     args.formats.split(","), progress=progress)
-    print(f"\nSaved to {out}")
+    result = export(archive, Path(args.out).expanduser() if args.out else default_export_dir(),
+                    args.formats.split(","), progress=progress)
+    print(f"\nSaved to {result.root}")
+    if result.problems:
+        print(f"{len(result.problems)} problem(s), listed in {result.root / 'Export report.txt'}")
 
 
 def _cli_import_recording(args) -> None:

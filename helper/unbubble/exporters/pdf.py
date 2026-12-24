@@ -1,8 +1,8 @@
 """One PDF per conversation, suitable for printing, records and legal use.
 
-Text is set in a Unicode font with per-character fallback (so names, accents, CJK and emoji
-don't turn into boxes), photos are embedded inline, and every page carries the conversation,
-source device, export date and page number.
+Text is set by `pdf_text`, which keeps every character (see there), photos are embedded inline,
+long messages continue on the next page, and every page carries the conversation, source device,
+export date and page number.
 """
 
 from __future__ import annotations
@@ -18,111 +18,18 @@ from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.pdfmetrics import stringWidth
-from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Flowable, Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer
 
+from .. import describe
 from ..media import browser_image, is_image
+from .pdf_text import LEGEND, Fonts
 
 INK = colors.HexColor("#16181D")
 GRAPHITE = colors.HexColor("#4A505A")
 HAZE = colors.HexColor("#B9BEC6")
 SILVER = colors.HexColor("#F1F2F4")
-TARNISH = colors.HexColor("#5B6E86")
 
-FONT_DIR = Path(__file__).resolve().parent.parent / "fonts"
-
-_REGULAR_CANDIDATES = [
-    FONT_DIR / "NotoSans-Regular.ttf",
-    Path("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"),
-    Path("/Library/Fonts/Arial Unicode.ttf"),
-    Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeui.ttf",
-    Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "arial.ttf",
-    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-]
-_BOLD_CANDIDATES = [
-    FONT_DIR / "NotoSans-SemiBold.ttf",
-    FONT_DIR / "NotoSans-Bold.ttf",
-    Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
-    Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeuib.ttf",
-    Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "arialbd.ttf",
-    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
-]
-_FALLBACK_CANDIDATES = [
-    FONT_DIR / "NotoEmoji-Regular.ttf",
-    FONT_DIR / "NotoSansSymbols2-Regular.ttf",
-    FONT_DIR / "NotoSansJP-Regular.ttf",
-    Path("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"),
-    Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "seguisym.ttf",
-    Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "seguiemj.ttf",
-    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-]
-
-
-class Fonts:
-    _instance: Optional["Fonts"] = None
-
-    def __init__(self) -> None:
-        self.regular = self._register("GMRegular", _REGULAR_CANDIDATES) or "Helvetica"
-        self.bold = self._register("GMBold", _BOLD_CANDIDATES) or (self.regular if self.regular != "Helvetica" else "Helvetica-Bold")
-        self.fallbacks: list[tuple[str, set[int]]] = []
-        for i, path in enumerate(_FALLBACK_CANDIDATES):
-            name = self._register(f"GMFallback{i}", [path])
-            if name:
-                self.fallbacks.append((name, self._coverage(name)))
-        self.coverage = self._coverage(self.regular) if self.regular != "Helvetica" else set(range(32, 256))
-
-    @classmethod
-    def get(cls) -> "Fonts":
-        if cls._instance is None:
-            cls._instance = Fonts()
-        return cls._instance
-
-    @staticmethod
-    def _register(name: str, candidates: list[Path]) -> Optional[str]:
-        for path in candidates:
-            try:
-                if path.exists():
-                    pdfmetrics.registerFont(TTFont(name, str(path)))
-                    return name
-            except Exception:
-                continue
-        return None
-
-    @staticmethod
-    def _coverage(name: str) -> set[int]:
-        try:
-            return set(pdfmetrics.getFont(name).face.charToGlyph.keys())
-        except Exception:
-            return set()
-
-    def markup(self, text: str) -> str:
-        """Escape text and wrap characters the main font lacks in a fallback font run."""
-        out: list[str] = []
-        run_font: Optional[str] = None
-        buf: list[str] = []
-
-        def flush() -> None:
-            if not buf:
-                return
-            chunk = escape("".join(buf)).replace("\n", "<br/>")
-            out.append(f'<font name="{run_font}">{chunk}</font>' if run_font else chunk)
-            buf.clear()
-
-        for ch in text:
-            cp = ord(ch)
-            font = None
-            if cp > 127 and ch != "\n" and cp not in self.coverage and not (0xFE00 <= cp <= 0xFE0F or cp == 0x200D):
-                font = next((name for name, cov in self.fallbacks if cp in cov), None)
-            if 0xFE00 <= cp <= 0xFE0F or cp == 0x200D or 0x1F3FB <= cp <= 0x1F3FF:
-                continue  # variation selectors, ZWJ and skin-tone swatches can't be drawn in a monochrome font
-            if font != run_font:
-                flush()
-                run_font = font
-            buf.append(ch)
-        flush()
-        return "".join(out)
+LONG_TEXT = 1500  # characters; longer messages start where they fall instead of on a new page
 
 
 def _styles(f: Fonts) -> dict[str, ParagraphStyle]:
@@ -165,22 +72,57 @@ def write_pdfs(ctx, progress) -> None:
     exported = datetime.now().strftime("%B %d, %Y at %I:%M %p").replace(" 0", " ")
     for i, t in enumerate(ctx.threads):
         progress(i / max(len(ctx.threads), 1), f"Writing PDF · {t['title']}")
-        _write_thread_pdf(ctx, t, out_dir / f"{ctx.thread_dirs[t['id']]}.pdf", fonts, styles, thumbs, source, exported)
+        partial = out_dir / f"{ctx.thread_dirs[t['id']]}.part"
+        with ctx.conversation(t, "pdf", lambda partial=partial: partial.unlink(missing_ok=True)):
+            _write_thread_pdf(ctx, t, partial, fonts, styles, thumbs, source, exported)
+            os.replace(partial, out_dir / f"{ctx.thread_dirs[t['id']]}.pdf")
 
 
-def _bubble(text_markup: str, style: ParagraphStyle, mine: bool, max_w: float, plain: str, fonts: Fonts) -> Table:
-    longest = max((stringWidth(line, fonts.regular, style.fontSize) for line in (plain or " ").split("\n")), default=0)
-    width = min(max_w, longest + 24)
-    para = Paragraph(text_markup or "&nbsp;", style)
-    tbl = Table([[para]], colWidths=[width], hAlign="RIGHT" if mine else "LEFT")
-    tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), INK if mine else SILVER),
-        ("BOX", (0, 0), (-1, -1), 0 if mine else 0.6, HAZE if not mine else INK),
-        ("ROUNDEDCORNERS", [9, 9, 9, 9]),
-        ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
-        ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-    ]))
-    return tbl
+class Bubble(Flowable):
+    """A message bubble that can continue on the next page."""
+
+    PAD_X, PAD_TOP, PAD_BOTTOM, RADIUS = 10, 5, 6, 9
+
+    def __init__(self, paragraph: Paragraph, width: float, mine: bool) -> None:
+        super().__init__()
+        self.paragraph, self.mine, self.bubble_width = paragraph, mine, width
+        self.hAlign = "RIGHT" if mine else "LEFT"
+
+    def wrap(self, avail_width: float, avail_height: float) -> tuple[float, float]:
+        self.width = min(self.bubble_width, avail_width)
+        _, height = self.paragraph.wrap(self.width - 2 * self.PAD_X, avail_height)
+        self.height = height + self.PAD_TOP + self.PAD_BOTTOM
+        return self.width, self.height
+
+    def split(self, avail_width: float, avail_height: float) -> list[Flowable]:
+        width = min(self.bubble_width, avail_width)
+        pieces = self.paragraph.split(width - 2 * self.PAD_X, avail_height - self.PAD_TOP - self.PAD_BOTTOM)
+        return [Bubble(p, self.bubble_width, self.mine) for p in pieces]
+
+    def draw(self) -> None:
+        c = self.canv
+        c.saveState()
+        c.setFillColor(INK if self.mine else SILVER)
+        c.setStrokeColor(INK if self.mine else HAZE)
+        c.setLineWidth(0.6)
+        c.roundRect(0, 0, self.width, self.height, min(self.RADIUS, self.height / 2), stroke=1, fill=1)
+        c.restoreState()
+        self.paragraph.drawOn(c, self.PAD_X, self.PAD_BOTTOM)
+
+
+def _bubble(text_markup: str, style: ParagraphStyle, mine: bool, max_w: float, plain: str, fonts: Fonts) -> Bubble:
+    # One extra point, so rounding never wraps a line that fits.
+    width = min(max_w, fonts.width(plain, style.fontSize) + 2 * Bubble.PAD_X + 1)
+    return Bubble(Paragraph(text_markup, style), max(width, 24), mine)
+
+
+def _edit_lines(m: dict) -> list[str]:
+    several = len({v.get("part") for v in m["edits"] or []}) > 1
+    lines = []
+    for part, versions in describe.earlier_versions(m):
+        what = f"edited; earlier versions of part {part + 1}" if several and part is not None else "edited; earlier versions"
+        lines.append(f"{what}: " + " / ".join(describe.version_text(v) for v in versions))
+    return lines
 
 
 def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source: str, exported: str) -> None:
@@ -192,10 +134,10 @@ def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source
 
     def on_page(canvas, doc) -> None:
         canvas.saveState()
-        canvas.setFont(fonts.regular, 7.5)
         canvas.setFillColor(GRAPHITE)
-        safe_title = "".join(ch for ch in title if ord(ch) in fonts.coverage or ord(ch) < 128).strip()
-        canvas.drawString(margin, 0.45 * inch, f"{safe_title} — exported from {source} by Unbubble on {exported}"[:150])
+        fonts.draw(canvas, margin, 0.45 * inch, f"{title} — exported from {source} by Unbubble on {exported}", 7.5,
+                   frame_w - 60)
+        canvas.setFont(fonts.regular, 7.5)
         canvas.drawRightString(page_w - margin, 0.45 * inch, f"Page {doc.page}")
         canvas.setStrokeColor(HAZE)
         canvas.setLineWidth(0.5)
@@ -205,6 +147,8 @@ def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source
     doc = SimpleDocTemplate(str(path), pagesize=LETTER, leftMargin=margin, rightMargin=margin,
                             topMargin=0.65 * inch, bottomMargin=0.8 * inch, title=title,
                             author="Unbubble", subject=f"Messages with {title}", creator="Unbubble")
+    fonts.substituted = False
+    several = ctx.several_addresses(t)
     story: list = [Paragraph(fonts.markup(title), st["title"])]
     people = "<br/>".join(
         fonts.markup(f"{p['name']} — {', '.join(p['addresses'])}") for p in t["participants"]
@@ -213,7 +157,8 @@ def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source
     story.append(Paragraph(
         f"{people}<br/><br/>{t['message_count']:,} messages ({t['from_me_count']:,} sent by you), "
         f"{t['attachment_count']:,} attachments<br/>{escape(first)} to {escape(last)}<br/>"
-        f"Source: {escape(source)}. Times shown in this computer's time zone.", st["meta"]))
+        f"Source: {fonts.markup(source)}. Times shown in this computer's time zone.", st["meta"]))
+    legend_at = len(story)
     story.append(Spacer(1, 14))
 
     last_day = None
@@ -233,40 +178,48 @@ def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source
         if t["is_group"] and not mine and prev_sender != m["sender"]:
             block.append(Paragraph(fonts.markup(m["sender"]), st["who"]))
         prev_sender = "me" if mine else m["sender"]
+        small = st["time_r" if mine else "time_l"]
         if m["reply_to"]:
             quote = f"Replying to {m['reply_to']['sender']}: {(m['reply_to']['text'] or '')[:120]}"
-            block.append(Paragraph(fonts.markup(quote), st["time_r" if mine else "time_l"]))
+            block.append(Paragraph(fonts.markup(quote), small))
         for a in m["attachments"]:
             block.append(_attachment_flowable(ctx, a, mine, st, fonts, thumbs))
-        style = st["mine" if mine else "theirs"]
+        plain = "\n".join(x for x in (m["subject"], m["text"]) if x)
+        if plain:
+            mark = "<br/>".join(x for x in (f"<b>{fonts.markup(m['subject'])}</b>" if m["subject"] else "",
+                                            fonts.markup(m["text"] or "")) if x)
+            block.append(_bubble(mark, st["mine" if mine else "theirs"], mine, max_bubble, plain, fonts))
         if m["kind"] == "unsent":
-            block.append(Paragraph(fonts.markup(f"{'You' if mine else m['sender']} unsent a message"),
-                                   st["time_r" if mine else "time_l"]))
-        elif m["text"] or m["subject"]:
-            plain = ((m["subject"] + "\n") if m["subject"] else "") + (m["text"] or "")
-            mark = (f"<b>{fonts.markup(m['subject'])}</b><br/>" if m["subject"] else "") + fonts.markup(m["text"] or "")
-            block.append(_bubble(mark, style, mine, max_bubble, plain, fonts))
+            block.append(Paragraph(fonts.markup(f"{'You' if mine else m['sender']} unsent a message"), small))
+        if m["app"] and m["app"] != "link":
+            block.append(Paragraph(fonts.markup(f"[{m['app']}]"), small))
+        for note in m["notes"]:
+            block.append(Paragraph(fonts.markup(f"[{note}]"), small))
         details = [_fmt_time(m["ts"])]
+        if m["sender_id"] in several and m["handle"]:
+            details.append(f"from {m['handle']}")
         if m["service"] and m["service"] != "iMessage":
             details.append(m["service"])
         if m["effect"]:
             details.append(f"sent with {m['effect']}")
         if m["reactions"]:
             details.append("reactions: " + ", ".join(f"{r['emoji'] or r['kind']} {r['sender']}" for r in m["reactions"]))
-        if m["edits"]:
-            details.append("edited; earlier versions: " + " / ".join(e["text"] for e in m["edits"][:-1]))
-        block.append(Paragraph(fonts.markup("  ·  ".join(d for d in details if d)), st["time_r" if mine else "time_l"]))
+        details += _edit_lines(m)
+        block.append(Paragraph(fonts.markup("  ·  ".join(d for d in details if d)), small))
         block.append(Spacer(1, 5))
-        story.append(KeepTogether(block) if len(block) <= 4 else block[0])
-        if len(block) > 4:
-            story.extend(block[1:])
+        if len(block) <= 5 and len(plain) <= LONG_TEXT:
+            story.append(KeepTogether(block))
+        else:
+            story.extend(block)
+    if fonts.substituted:
+        story.insert(legend_at, Paragraph(LEGEND, st["meta"]))
     doc.build(story, onFirstPage=on_page, onLaterPages=on_page)
 
 
 def _attachment_flowable(ctx, a: dict, mine: bool, st, fonts: Fonts, thumbs: Path):
     label_style = st["time_r" if mine else "time_l"]
     if a["missing"]:
-        return Paragraph(fonts.markup(f"[{a['name'] or 'Attachment'} — not stored on the device]"), label_style)
+        return Paragraph(fonts.markup(f"[{ctx.attachment_label(a)}]"), label_style)
     found = ctx.archive.attachment_path(a["id"])
     if found and is_image(found[0], found[1]):
         img = browser_image(found[0], found[1], thumbs, max_edge=900)
@@ -280,5 +233,5 @@ def _attachment_flowable(ctx, a: dict, mine: bool, st, fonts: Fonts, thumbs: Pat
             except Exception:
                 pass
     rel = ctx.copied.get(a["id"])
-    name = a["name"] or "Attachment"
-    return Paragraph(fonts.markup(f"[Attachment: {name}{' — saved as ' + rel if rel else ''}]"), label_style)
+    label = f"{a['name'] or 'Attachment'} — saved as {rel}" if rel else ctx.attachment_label(a)
+    return Paragraph(fonts.markup(f"[Attachment: {label}]"), label_style)

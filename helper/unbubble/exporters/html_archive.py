@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from ..media import browser_image, needs_conversion
+from ..windows_support import stored_file
 
 VIEWER_DIR = Path(__file__).parent / "viewer"
 CHUNK = 1500
@@ -50,24 +51,25 @@ PAGE = """<!doctype html>
 """
 
 
-def _compact(m: dict, att_files: dict, previews: dict) -> dict:
+def _compact(m: dict, ctx, previews: dict, show_address: bool = False) -> dict:
     out: dict = {"t": m["ts"], "s": m["sender"], "k": m["kind"]}
     if m["from_me"]:
         out["me"] = 1
-    for src, dst in (("text", "x"), ("subject", "sub"), ("system_text", "y"), ("effect", "fx"), ("app", "app")):
+    for src, dst in (("text", "x"), ("subject", "sub"), ("system_text", "y"), ("effect", "fx"), ("app", "app"),
+                     ("service", "svc"), ("read_ts", "rd"), ("delivered_ts", "dl"), ("notes", "nt"), ("edits", "ed")):
         if m.get(src):
             out[dst] = m[src]
-    if m.get("service"):
-        out["svc"] = m["service"]
-    if m.get("reply_to"):
+    if show_address and m["handle"]:
+        out["from"] = m["handle"]
+    if m["reply_to"]:
         out["r"] = {"s": m["reply_to"]["sender"], "x": (m["reply_to"]["text"] or "")[:140]}
-    if m.get("edits"):
-        out["ed"] = m["edits"]
     if m["attachments"]:
-        out["a"] = [
-            {k: v for k, v in {"n": a["name"], "m": a["mime"], "f": att_files.get(a["id"]), "p": previews.get(a["id"])}.items() if v}
-            for a in m["attachments"]
-        ]
+        out["a"] = []
+        for a in m["attachments"]:
+            state = ctx.attachment_state(a)
+            entry = {"n": a["name"], "m": a["mime"], "f": ctx.copied.get(a["id"]), "p": previews.get(a["id"]), "st": state,
+                     "lb": ctx.attachment_label(a) if state != "copied" else None}
+            out["a"].append({k: v for k, v in entry.items() if v})
     if m["reactions"]:
         out["re"] = [{"e": r["emoji"], "k": r["kind"], "s": r["sender"]} for r in m["reactions"]]
     return out
@@ -87,8 +89,8 @@ def write_html(ctx, progress) -> None:
         for row in rows:
             if row["id"] not in ctx.copied or not row["src_path"]:
                 continue
-            src = Path(row["src_path"])
-            if needs_conversion(src, row["mime"]):
+            src = stored_file(row["src_path"])
+            if src is not None and needs_conversion(src, row["mime"]):
                 converted = browser_image(src, row["mime"], media_dir, max_edge=2048)
                 if converted:
                     previews[row["id"]] = converted[0].relative_to(ctx.root).as_posix()
@@ -98,26 +100,35 @@ def write_html(ctx, progress) -> None:
         "label": manifest.get("device_name") or manifest.get("label") or "Messages",
         "subtitle": "Exported " + time.strftime("%B %d, %Y").replace(" 0", " "),
         "threads": [],
+        "failed": [],
     }
 
     for i, t in enumerate(ctx.threads):
         progress(i / max(len(ctx.threads), 1), f"Building browsable archive · {t['title']}")
-        batch: list[dict] = []
         n = 0
-        for m in ctx.archive.iter_thread(t["id"]):
-            batch.append(_compact(m, ctx.copied, previews))
-            if len(batch) >= CHUNK:
+
+        def undo(t: dict = t) -> None:
+            for left in (viewer / "t").glob(f"{t['id']}-*.js"):
+                left.unlink(missing_ok=True)
+            index["failed"].append(t["title"])
+
+        with ctx.conversation(t, "html", undo):
+            several = ctx.several_addresses(t)
+            batch: list[dict] = []
+            for m in ctx.archive.iter_thread(t["id"]):
+                batch.append(_compact(m, ctx, previews, m["sender_id"] in several))
+                if len(batch) >= CHUNK:
+                    _write_chunk(viewer, t["id"], n, batch)
+                    n += 1
+                    batch = []
+            if batch or n == 0:
                 _write_chunk(viewer, t["id"], n, batch)
                 n += 1
-                batch = []
-        if batch or n == 0:
-            _write_chunk(viewer, t["id"], n, batch)
-            n += 1
-        index["threads"].append({
-            "id": t["id"], "title": t["title"], "group": t["is_group"], "count": t["message_count"],
-            "first": t["first_ts"], "last": t["last_ts"], "preview": (t["last_preview"] or "")[:120], "chunks": n,
-            "addresses": ", ".join(a for p in t["participants"] for a in p["addresses"])[:200],
-        })
+            index["threads"].append({
+                "id": t["id"], "title": t["title"], "group": t["is_group"], "count": t["message_count"],
+                "first": t["first_ts"], "last": t["last_ts"], "preview": (t["last_preview"] or "")[:120], "chunks": n,
+                "addresses": ", ".join(a for p in t["participants"] for a in p["addresses"])[:200],
+            })
 
     (viewer / "index.js").write_text("window.GM_INDEX = " + json.dumps(index, ensure_ascii=False) + ";\n", encoding="utf-8")
     (ctx.root / "Open Messages.html").write_text(PAGE, encoding="utf-8")

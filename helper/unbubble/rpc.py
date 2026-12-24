@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
 from . import PROTOCOL_VERSION, __version__, device_store
-from .archive import Archive
+from .archive import Archive, ArchiveTooNew
 from .capture import CaptureError, capture_device, list_devices
 from .recording import RecordingError
 from . import mock
@@ -26,6 +26,12 @@ from .media import browser_image, guess_mime
 from .util import default_export_dir
 
 Send = Callable[[dict], Awaitable[None]]
+
+_ABSENT: Any = object()  # a parameter that was not sent at all, as opposed to null
+
+# About the phone's owner rather than the conversation, so it stays on this computer when a
+# conversation is handed to the website for analysis.
+_OWNER_FIELDS = ("account", "line", "chat_guids", "also_in_threads")
 
 
 class Hub:
@@ -103,6 +109,8 @@ class Rpc:
             self.push({"id": mid, "error": {"code": e.code, "message": e.message, **e.data}})
         except CaptureError as e:
             self.push({"id": mid, "error": {"code": e.code, "message": str(e), **e.data}})
+        except ArchiveTooNew as e:
+            self.push({"id": mid, "error": {"code": "archive_too_new", "message": str(e)}})
         except TypeError as e:
             self.push({"id": mid, "error": {"code": "bad_params", "message": str(e)}})
         except FileNotFoundError as e:
@@ -400,7 +408,8 @@ class Rpc:
         if thread is None:
             raise RpcError("not_found", "No such conversation")
         messages = await asyncio.to_thread(lambda: list(a.iter_thread(int(thread_id))))
-        return {"thread": thread, "messages": messages}
+        return {"thread": thread,
+                "messages": [{k: v for k, v in m.items() if k not in _OWNER_FIELDS} for m in messages]}
 
     async def m_attachment_get(self, archive_id: str, attachment_id: int, size: str = "preview") -> dict:
         """Return an attachment as base64. Images are converted to JPEG (HEIC included) and capped
@@ -423,12 +432,18 @@ class Rpc:
     # ---- export ---------------------------------------------------------------------------
 
     async def m_export_start(
-        self, archive_id: str, formats: list[str], thread_ids: Optional[list[int]] = None,
+        self, archive_id: str, formats: list[str], thread_ids: list[int] = _ABSENT,
         include_attachments: bool = True, destination: Optional[str] = None,
     ) -> dict:
-        from .exporters import run_export
+        """Leaving `thread_ids` out saves every conversation; an empty list or null is an error."""
+        from .exporters import SelectionError, export, select_threads
 
         archive = HUB.archive(archive_id)
+        chosen = None if thread_ids is _ABSENT else [] if thread_ids is None else thread_ids
+        try:
+            await asyncio.to_thread(select_threads, archive, chosen)
+        except SelectionError as e:
+            raise RpcError("bad_selection", str(e)) from e
         dest = Path(destination).expanduser() if destination else default_export_dir()
         loop = asyncio.get_running_loop()
 
@@ -439,11 +454,13 @@ class Rpc:
             # Exporters use their own connection so the UI can keep browsing while they run.
             worker = Archive(archive_id)
             try:
-                root = await asyncio.to_thread(run_export, worker, dest, formats, thread_ids, include_attachments, progress)
+                result = await asyncio.to_thread(export, worker, dest, formats, chosen, include_attachments, progress)
             finally:
                 worker.close()
-            HUB.exported.add(str(root.resolve()))
-            HUB.broadcast("export.saved", {"path": str(root)})
+            HUB.exported.add(str(result.root.resolve()))
+            problems = result.problem_dicts()
+            HUB.broadcast("export.saved", {"path": str(result.root), "problems": problems[:50],
+                                           "problem_count": len(problems)})
             return archive_id
 
         self._start_job("export", job())

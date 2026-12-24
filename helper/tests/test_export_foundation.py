@@ -256,3 +256,333 @@ CREATE TABLE attachments (id INTEGER PRIMARY KEY, message_id INTEGER, guid TEXT,
     bytes INTEGER, src_path TEXT, missing INTEGER, is_sticker INTEGER);
 CREATE VIRTUAL TABLE messages_fts USING fts5(text, content='messages', content_rowid='id');
 """
+
+
+def test_older_archives_still_open_and_export(data_dir, tmp_path):
+    from unbubble.archive import Archive
+
+    d = data_dir / "archives" / "20260101-000000-abcdef"
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text(json.dumps({"id": d.name, "source": "iphone", "label": "Old", "created": 1, "status": "ready"}))
+    con = sqlite3.connect(d / "archive.db")
+    con.executescript(V1_SCHEMA)
+    con.execute("INSERT INTO people VALUES (1, 'k', 'Ana', '[\"+15550001\"]', 1)")
+    con.execute("INSERT INTO threads VALUES (1, 'p:k', 'Ana', 0, '[\"SMS\"]', '[1]', 3, 1, 1000, 3000, 'x', 0)")
+    con.executemany("INSERT INTO messages VALUES (?,1,?,?,0,1,?,NULL,'SMS',?,NULL,NULL,NULL,?,?,?,0,NULL,NULL,?)", [
+        (1, "A", 1000, "hello", "message", None, '[{"text":"helo","ts":1},{"text":"hello","ts":2}]', 0, 0),
+        (2, "B", 2000, "still here", "unsent", "GONE", None, 1, 0),
+        (3, "C", 3000, "pic", "message", "A", None, 0, 1)])
+    con.execute("INSERT INTO attachments VALUES (1, 3, 'x', 'a.jpg', 'image/jpeg', NULL, 5, '/nope/a.jpg', 1, 0)")
+    con.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+    con.commit()
+    con.close()
+
+    a = Archive(d.name)
+    assert a.format_version == 1 and a.summary()["format_version"] == 1
+    m = list(a.iter_thread(1))
+    assert [x["guid"] for x in m] == ["A", "B", "C"]
+    # Not recorded then: unknown, never guessed.
+    for key in ("handle", "account", "line", "raw_text", "parts", "reply_to_part", "chat_guids"):
+        assert m[0][key] is None, key
+    assert m[1]["kind"] == "message" and m[1]["unsend"]["state"] == "part"  # its text was hidden before
+    assert m[1]["reply_to_guid"] == "GONE" and m[2]["reply_to"]["text"] == "hello"
+    assert m[2]["attachments"][0]["missing_reason"] is None
+    assert a.messages(1, limit=2)["next_before"] and a.search("still") and a.locate(1, 2)["messages"]
+    result = _export(a, tmp_path / "out", ["html", "pdf", "json", "csv"])
+    assert not result.problems and (result.root / "PDF/Ana.pdf").exists()
+
+
+def test_screen_recordings_use_the_same_format(data_dir, tmp_path):
+    """The archive a recording writes, without the video reading (which needs the OCR packages)."""
+    from unbubble.archive import Archive
+    from unbubble.recording import _write_db
+
+    d = Archive.create("screen_recording", "Sam (screen recording)")
+    meta = _write_db(d, {"title": "Sam", "is_group": False, "recorded_at": "2026-01-02T03:04", "messages": [
+        {"text": "hi", "from_me": False, "sender": "Sam", "header": None},
+        {"text": "hello", "from_me": True, "sender": "Me", "header": None}]})
+    Archive.finalize(d, **meta)
+    a = Archive(d.name)
+    assert a.format_version == 2 and [m["text"] for m in a.messages(1)["messages"]] == ["hi", "hello"]
+    assert a.search("hello", thread_id=1)
+    result = _export(a, tmp_path / "out", ["html", "pdf", "json", "csv"])
+    assert not result.problems
+
+
+# ---- attachments -------------------------------------------------------------------------------
+
+
+def test_missing_attachments_say_why(archive):
+    m = _messages(archive)
+    assert m["ATT-NO-PATH"]["attachments"][0]["missing_reason"] == "no_path"
+    assert m["ATT-GONE"]["attachments"][0]["missing_reason"] == "not_received"
+    assert m["EDIT-PARTS"]["attachments"][0]["missing_reason"] is None
+
+
+def test_existence_checks_go_through_longpath(tmp_path, data_dir, monkeypatch):
+    """On Windows only the extended form of a very long path is found."""
+    from unbubble import windows_support
+
+    hidden = tmp_path / "long"
+    monkeypatch.setattr(windows_support, "longpath", lambda p: str(p).replace("/MediaDomain/", "/MediaStored/"))
+    real = make_fixture.build
+
+    def build(fx, **kw):
+        real(fx, **kw)
+        os.rename(fx / "MediaDomain", fx / "MediaStored")
+
+    monkeypatch.setattr(make_fixture, "build", build)
+    a = _import(tmp_path)
+    atts = {x["name"]: x for m in _messages(a, "Maya Okafor").values() for x in m["attachments"]}
+    assert not atts["IMG_0413.jpeg"]["missing"] and atts["trip.MOV"]["missing"]
+    found = a.attachment_path(atts["IMG_0413.jpeg"]["id"])
+    assert found and found[0].exists()
+    assert not hidden.exists()
+
+
+def _attachment_states(root):
+    states = {}
+    for m in _viewer(root)[1]["Maya Okafor"] + _viewer(root)[1]["Priya Nair"]:
+        for a in m.get("a", []):
+            states[a["n"]] = (a["st"], bool(a.get("f")))
+    return states
+
+
+def test_three_attachment_states_in_every_format(archive, tmp_path, monkeypatch):
+    from unbubble import exporters
+
+    left_out = _export(archive, tmp_path / "a", ["html", "json", "csv"], include_attachments=False).root
+    s = _attachment_states(left_out)
+    assert s["IMG_0413.jpeg"] == ("left_out", False) and s["trip.MOV"] == ("not_on_device", False)
+    assert _json(left_out, "Maya Okafor")
+
+    real = exporters.shutil.copy2
+
+    def copy(src, dst, **kw):
+        if "IMG_0413" in str(src):
+            raise PermissionError(13, "Permission denied")
+        return real(src, dst, **kw)
+
+    monkeypatch.setattr(exporters.shutil, "copy2", copy)
+    result = _export(archive, tmp_path / "b", ["html", "json", "csv"])
+    s = _attachment_states(result.root)
+    assert s["IMG_0413.jpeg"] == ("copy_failed", False) and s["trip.MOV"] == ("not_on_device", False)
+    assert s["IMG_0500.jpeg"] == ("copied", True)
+    assert any(p.kind == "attachment" and "IMG_0413.jpeg" in p.what for p in result.problems)
+    states = {a["name"]: a["state"] for m in _json(result.root, "Maya Okafor").values() for a in m["attachments"]}
+    assert states["IMG_0413.jpeg"] == "copy_failed" and states["trip.MOV"] == "not_on_device"
+    cells = " ".join(r["attachments"] for r in _csv(result.root).values())
+    assert "IMG_0413.jpeg (couldn't be copied)" in cells and "trip.MOV (not on this device)" in cells
+
+
+def test_icloud_is_never_given_as_the_cause():
+    root = Path(__file__).resolve().parents[2]
+    for path in [*(root / "helper/unbubble").rglob("*.py"), *(root / "helper/unbubble/exporters/viewer").glob("*.js"),
+                 *(root / "web/src").rglob("*.ts*")]:
+        assert "in iCloud" not in path.read_text(encoding="utf-8"), path
+
+
+# ---- selection and folder ----------------------------------------------------------------------
+
+
+def test_an_empty_selection_is_an_error(archive, tmp_path):
+    from unbubble.exporters import SelectionError, run_export
+
+    for bad in ([], [999_999], [_thread(archive)["id"], 999_999]):
+        with pytest.raises(SelectionError):
+            run_export(archive, tmp_path / "out", ["json"], thread_ids=bad)
+    assert not (tmp_path / "out").exists()
+    one = run_export(archive, tmp_path / "out", ["json"], thread_ids=[_thread(archive)["id"]])
+    assert [p.name for p in (one / "Data/json").iterdir()] == ["Priya Nair.json"]
+    everything = run_export(archive, tmp_path / "out", ["json"])
+    assert len(list((everything / "Data/json").iterdir())) == len(archive.threads())
+
+
+def test_rpc_only_treats_an_absent_selection_as_all(archive, tmp_path):
+    from unbubble import rpc
+
+    async def run():
+        sent = []
+
+        async def send(msg):
+            sent.append(msg)
+
+        r = rpc.Rpc(send, "direct")
+        try:
+            base = {"archive_id": archive.id, "formats": ["json"], "destination": str(tmp_path / "out")}
+            for i, bad in enumerate(([], None, [999_999], "all")):
+                await r.handle({"id": i, "method": "export.start", "params": {**base, "thread_ids": bad}})
+            await asyncio.sleep(0.05)
+            assert [m["error"]["code"] for m in sent] == ["bad_selection"] * 4
+            await r.handle({"id": 9, "method": "export.start", "params": base})
+            await rpc.HUB.job
+            await asyncio.sleep(0.05)
+            saved = next(m["data"] for m in sent if m.get("event") == "export.saved")
+            assert saved["problems"] == [] and len(list(Path(saved["path"], "Data/json").iterdir())) == 4
+        finally:
+            r.close()
+
+    asyncio.run(run())
+
+
+def test_what_the_website_receives_leaves_out_your_own_lines(archive):
+    from unbubble import rpc
+
+    async def run():
+        async def send(_):
+            pass
+
+        r = rpc.Rpc(send, "direct")
+        try:
+            return await r.m_archive_thread_dump(archive.id, _thread(archive)["id"])
+        finally:
+            r.close()
+
+    dump = asyncio.run(run())
+    assert dump["messages"] and not any(k in m for m in dump["messages"] for k in ("account", "line", "chat_guids"))
+
+
+def test_each_export_gets_its_own_folder(archive, tmp_path, monkeypatch):
+    from unbubble import exporters
+
+    monkeypatch.setattr(exporters.time, "strftime", lambda *a: "2026-01-02 03.04")
+    roots = [exporters.run_export(archive, tmp_path / "out", ["json"]) for _ in range(3)]
+    assert len(set(roots)) == 3
+    (roots[0] / "mine.txt").write_text("kept")
+    assert exporters.run_export(archive, tmp_path / "out", ["json"]) not in roots
+    assert (roots[0] / "mine.txt").read_text() == "kept"
+
+
+# ---- PDF ---------------------------------------------------------------------------------------
+
+
+def test_long_message_continues_over_pages(archive, tmp_path):
+    result = _export(archive, tmp_path / "out", ["pdf"])
+    assert not result.problems
+    pdf = result.root / "PDF/Priya Nair.pdf"
+    assert _pdf_pages(pdf) >= 2
+    text = _pdf_text(pdf)
+    assert re.findall(r"word\d{4}", text) == make_fixture.LONG_MESSAGE.split()
+
+
+def test_one_bad_conversation_does_not_stop_the_others(archive, tmp_path, monkeypatch):
+    bad = _thread(archive, "Maya Okafor")["id"]
+    real = type(archive).iter_thread
+
+    def broken(self, thread_id, chunk=2000):
+        for i, m in enumerate(real(self, thread_id, chunk)):
+            if thread_id == bad and i == 3:
+                raise ValueError("synthetic failure")
+            yield m
+
+    monkeypatch.setattr(type(archive), "iter_thread", broken)
+    result = _export(archive, tmp_path / "out", ["html", "pdf", "json", "csv"])
+    pdfs = [p.name for p in (result.root / "PDF").iterdir()]
+    assert len(pdfs) == 3 and "Maya Okafor.pdf" not in pdfs and all(n.endswith(".pdf") for n in pdfs)
+    assert len(list((result.root / "Data/json").iterdir())) == 3
+    assert "Maya Okafor" not in {r["thread"] for r in _csv(result.root).values()}
+    index, _ = _viewer(result.root)
+    assert len(index["threads"]) == 3 and index["failed"] == ["Maya Okafor"]
+    assert {(p.kind, p.format, p.what) for p in result.problems} == {
+        ("conversation", f, "Maya Okafor") for f in ("html", "pdf", "json", "csv")}
+    report = (result.root / "Export report.txt").read_text(encoding="utf-8")
+    assert "Maya Okafor" in report and "synthetic failure" in report
+
+
+def test_a_full_disk_stops_the_export(archive, tmp_path, monkeypatch):
+    import errno
+
+    from unbubble.exporters import pdf
+
+    def full(*a, **kw):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(pdf, "_write_thread_pdf", full)
+    with pytest.raises(OSError):
+        _export(archive, tmp_path / "out", ["pdf"])
+
+
+def test_pdf_draws_joined_emoji_whole_and_never_drops_anything():
+    from unbubble.exporters.pdf import Fonts
+
+    fonts = Fonts()
+    # One picture for the family, the flag and the burning heart.
+    for whole in ("👨\u200d👩\u200d👧", "🇺🇸", "❤\ufe0f\u200d🔥", "1\ufe0f\u20e3"):
+        runs = fonts.runs(whole)
+        assert sum(len(chars) for _, chars in runs) == 1, whole
+        assert fonts.original(runs) == whole
+    # The font has no skin tones: the tone follows as a patterned square, so tones stay distinct.
+    light, dark = fonts.runs("👍🏻"), fonts.runs("👍🏿")
+    assert light != dark and all(sum(len(c) for _, c in r) == 2 for r in (light, dark))
+    # It draws a woman and a man at a laptop alike: show the parts, joined by a plus.
+    woman, man = fonts.runs("👩\u200d💻"), fonts.runs("👨\u200d💻")
+    assert woman != man and sum(len(c) for _, c in woman) == 3
+    # Nothing covers this private character: a visible box that still knows what it stands for.
+    unknown = fonts.runs("a\U000F1234b")
+    assert fonts.original(unknown) == "a\U000F1234b" and fonts.substituted
+    for text in ("👩🏽\u200d💻", "👨🏻\u200d🤝\u200d👨🏿", "\u200d👍", "👍\u200d", "🇺", "🏽", "plain", "日本語 ‼\ufe0f", "x\ufe0f"):
+        assert fonts.original(fonts.runs(text)) == text, text
+
+
+def test_pdf_text_can_be_copied_out_exactly(archive, tmp_path):
+    text = _pdf_text(_export(archive, tmp_path / "out", ["pdf"]).root / "PDF/Priya Nair.pdf")
+    assert "👨\u200d👩\u200d👧 👩🏽\u200d💻 👍🏽 👍🏿 🇺🇸 ❤\ufe0f\u200d🔥 done" in text
+    assert "patterned square" in text  # the page explains the substitution
+
+
+def test_pdf_shows_what_happened_to_a_message(archive, tmp_path):
+    text = re.sub(r"\s+", " ", _pdf_text(_export(archive, tmp_path / "out", ["pdf"]).root / "PDF/Priya Nair.pdf"))
+    for expected in ("[Location]", "[Poll]", "voted in a poll", "this part stays", "Part of this message was unsent",
+                     "the unsend of this failed", "Replying to a message that isn't in this archive",
+                     "first before", "last before / last middle", "from priya.nair@example.com",
+                     "[clip.MOV — not on this device", "couldn't be decoded"):
+        assert expected in text, expected
+
+
+# ---- CSV and HTML ------------------------------------------------------------------------------
+
+
+def test_csv_neutralises_formulas_and_json_does_not(archive, tmp_path):
+    root = _export(archive, tmp_path / "out", ["json", "csv"]).root
+    data, rows = _json(root), _csv(root)
+    for i in range(5):
+        original = data[f"FORMULA-{i}"]["raw_text"]
+        assert original[0] in "=+-@\t"
+        assert rows[f"FORMULA-{i}"]["text"][0] == "'"
+    assert rows["FORMULA-0"]["text"] == "'" + data["FORMULA-0"]["text"]
+    for name in ("messages.csv", "threads.csv"):
+        with open(root / "Data" / name, newline="", encoding="utf-8-sig") as fh:
+            assert not [c for row in csv.reader(fh) for c in row if c.lstrip()[:1] in tuple("=+-@")]
+
+
+def test_csv_has_labels_addresses_and_history(archive, tmp_path):
+    rows = _csv(_export(archive, tmp_path / "out", ["csv"]).root)
+    assert rows["FINDMY"]["app"] == "Location" and rows["POLL"]["app"] == "Poll"
+    assert rows["FROM-MAIL"]["sender_address"] == "priya.nair@example.com"
+    assert rows["SENT-WORK"]["your_line"] == "'" + make_fixture.MY_WORK_NUMBER and rows["SENT-WORK"]["read_utc"]
+    assert rows["REPLY-GONE"]["reply_to_guid"] == "GONE-0001"
+    assert "last before" in rows["EDIT-PARTS"]["edit_history"] and rows["EDIT-PARTS"]["edited"] == "1"
+    assert rows["UNSENT-PART"]["unsend_state"] == "part" and rows["UNSENT-PART"]["text"] == "this part stays"
+    assert rows["UNSENT-ALL"]["unsend_state"] == "all" and rows["UNSEND-FAILED"]["unsend_state"] == "failed"
+    assert (rows["UNSENT-ALL"]["unsent"], rows["UNSENT-PART"]["unsent"]) == ("1", "0")
+    assert rows["UNDECODABLE"]["note"] and rows["EMPTY"]["note"]
+
+
+def test_html_has_times_labels_and_notes(archive, tmp_path):
+    root = _export(archive, tmp_path / "out", ["html"]).root
+    _, threads = _viewer(root)
+    m = threads["Priya Nair"]
+    sent = next(x for x in m if x.get("x") == "sent from the work line")
+    assert sent["rd"] and sent["dl"] and sent["rd"] > sent["dl"]
+    partly = next(x for x in m if x.get("x") == "this part stays")
+    assert partly["k"] == "message" and any("unsent" in n for n in partly["nt"])
+    assert any("isn't in this archive" in n for x in m for n in x.get("nt", []))
+    assert next(x for x in m if x.get("x") == "from my laptop")["from"] == "priya.nair@example.com"
+
+
+def test_export_report_accounts_for_the_import(archive, tmp_path):
+    root = _export(archive, tmp_path / "out", ["json"]).root
+    report = (root / "Export report.txt").read_text(encoding="utf-8")
+    assert "recently deleted" in report.lower() and "couldn't be decoded" in report
+    source = json.loads((root / "Data/threads.json").read_text(encoding="utf-8"))
+    assert source["source"]["format_version"] == 2 and source["accounting"]["skipped"]["recently_deleted"] == 1
