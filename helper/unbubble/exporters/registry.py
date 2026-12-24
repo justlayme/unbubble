@@ -44,11 +44,17 @@ class Exporter:
     settings: type[Block] = NoSettings
     detail: str = ""  # a sentence for the person choosing
     order: int = 50  # smaller ones are written first; the cheap formats come before the slow ones
-    # (folder, suffix) if it writes one file per conversation there; the files are then counted afterwards
-    per_conversation: Optional[tuple[str, str]] = None
+    # (folder, suffix) if it writes one file per conversation there; the files are then counted
+    # afterwards. A function of the settings when it depends on them; it gives None for "not so".
+    per_conversation: tuple[str, str] | Callable[[Block], Optional[tuple[str, str]]] | None = None
+    # (ctx, settings, thread, attachment row) -> words to put before the names of the copied files
+    attachment_prefix: Optional[Callable] = None
     # Runs after everything else, Export report.txt included, so that it can describe the finished
     # files (hashes, signatures). It can't be the only format.
     needs_others: bool = False
+
+    def files_of(self, settings: Block) -> Optional[tuple[str, str]]:
+        return self.per_conversation(settings) if callable(self.per_conversation) else self.per_conversation
 
     @property
     def available(self) -> bool:

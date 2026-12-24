@@ -16,6 +16,7 @@ dependencies = [
   "pillow>=11",
   "pillow-heif>=0.20",
   "phonenumbers>=8.13",
+  "XlsxWriter>=3.2",          # BSD-2-Clause: Excel workbooks
   "tzlocal>=5.2",             # MIT: the name of the computer's time zone, which every export states
   "tzdata>=2024.1",           # Apache-2.0: the time zones themselves, which Windows doesn't have
   "pystray>=0.19; sys_platform == 'win32'",  # LGPL-3.0: the notification-area icon
@@ -24,7 +25,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pyinstaller>=6.11"]
+dev = ["pytest>=8", "pyinstaller>=6.11", "openpyxl>=3.1", "jsonschema[format]>=4.20"]  # the last two read back what was exported
 
 [project.scripts]
 unbubble = "unbubble.__main__:main"
