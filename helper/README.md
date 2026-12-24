@@ -50,6 +50,27 @@ Operators are in capitals. Capitals, accents and punctuation in the words don't 
 
 The index is a file of its own next to the archive, `search-<build>-<version>.db`, made by `search_index.py`. An archive from an older version gets one when it is opened, and `archive.db` isn't changed. The index can be deleted at any time; it is made again.
 
+## Documents
+
+Each format has its own settings, shown by `unbubble export --help` and set with `--set`, for example `--set rsmf.split=week`.
+
+**Excel** (`xlsx`): one workbook, with all messages on one sheet or a sheet for each conversation (`sheets`), or a workbook for each conversation (`files`). It has a summary, conversations, attachments with links to the saved files, and numbers. Times are real dates in the export's time zone, with the difference from UTC and the UTC time in columns of their own. Text is never a formula. A text longer than a cell can hold (32,767 characters or 253 line breaks) goes on in the next rows, and a sheet that is full (1,048,576 rows) goes on in another. `pictures` puts small pictures of the photos on the sheet of attachments. Line breaks become the one kind Excel has; the JSON has them as stored.
+
+**Plain text** (`txt`): `files` and `fields` choose the files and what to write about each message; the file names what was left out. What somebody wrote is always set in by four spaces, so a message can't look like another message or like a remark of Unbubble's.
+
+**CSV** (`csv`): `delimiter`, `header`, `columns` (in the order given), `files`, `quote_all`. Every cell with a comma, semicolon, tab or line break is quoted, whichever separator the file uses. Choose the semicolon for a spreadsheet that splits on it: a file made with another separator lands in the wrong columns there, and then the apostrophe that guards formulas can be missing from the cells it makes.
+
+**Attachments** (`attachments`): the files in a folder for each conversation, with date (24 hour clock, in the export's time zone) and sender in front of the names, and `Attachments index.csv` with the message, times, sender, type, size, SHA-256 and, for a file that isn't there, the reason. Other formats in the same export link to the same files. The index follows the CSV settings. A file in two conversations is saved once and listed in both.
+
+**RSMF** (`rsmf`): Relativity's short message format 2.0, a file for each conversation and day (or week, month, or the whole). Days follow the export's time zone, times are in UTC. A file has at most 10,000 messages and 140 MB of attachments, then a second part begins. What to know when loading it:
+
+- Reactions, edits with earlier wordings, replies, and delivered and read marks are in the fields the format has for them. In a group Messages doesn't store who a mark is from, so there it is a custom value that names nobody. Times of reactions are custom values too, because the format has no place for them.
+- A reply has a `parent` only when the message it answers is in the same file. Otherwise its id and text are custom values.
+- "Left the conversation" is a `leave` event. Other updates, such as a new name or somebody being added, are of the type `unknown`, because the archive holds who was added only as text.
+- An unsent message is marked `deleted`. A body in square brackets was written by Unbubble, and the event says so.
+- The owner of the messages is called what `custodian` says, or "Owner of the messages". An e-mail needs addresses, so phone numbers appear in From and To as `+1555...@phone.invalid`, an ending that can't exist on the internet.
+- `rsmf_check.py` checks each manifest before it is written, by [Relativity's public description](https://help.relativity.com/RelativityOne/Content/System_Guides/Relativity_Short_Message_Format/Relativity_short_message_format.htm). The files haven't been run through Relativity's own validator or loaded into a review system, so test a sample first.
+
 ## Adding a format
 
 Put a module in `exporters/` that calls `register`. `exporters/registry.py` explains the rest. No list has to be edited.

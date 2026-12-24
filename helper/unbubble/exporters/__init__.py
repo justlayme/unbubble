@@ -1,4 +1,4 @@
-"""Exports: JSON + CSV, a browsable offline HTML archive, and one PDF per conversation.
+"""Exports: a browsable offline HTML archive, PDF, Excel, text, JSON, CSV, RSMF and the attachments.
 
 `export` writes what an `ExportOptions` asks for. To add a format, see `registry.py`.
 
@@ -9,7 +9,11 @@ Layout of an export folder (always a new one, so two runs never mix):
       viewer/                   ← its data files
       PDF/<Conversation>.pdf
       Data/threads.json, Data/messages.csv, Data/threads.csv, Data/json/<Conversation>.json
+      Messages.xlsx, or Excel/<Conversation>.xlsx
+      Text/<Conversation>.txt, or Messages.txt
+      RSMF/<Conversation>/<Conversation> <day>.rsmf
       Attachments/<Conversation>/<file>
+      Attachments index.csv
       Export report.txt         ← what is in the export, and anything that isn't and why
 """
 
@@ -216,6 +220,7 @@ def _attachment_name(name: str, limit: int = 100) -> str:
 def copy_attachments(ctx: ExportContext) -> None:
     total = sum(t["attachment_count"] for t in ctx.threads) or 1
     done = 0
+    prefixes = [(x.attachment_prefix, ctx.options.settings[name]) for name, x in exporters().items() if name in ctx.formats and x.attachment_prefix]
     for t in ctx.threads:
         if not t["attachment_count"]:
             continue
@@ -226,7 +231,8 @@ def copy_attachments(ctx: ExportContext) -> None:
                 continue  # not on the device, or handled with another conversation it is also in
             src = stored_file(row["src_path"])
             name = _attachment_name(row["name"] or Path(row["src_path"]).name)
-            dest = folder / f"{row['id']}-{name}"
+            prefix = safe_filename(" ".join(words), 60) + " " if (words := [w for f, x in prefixes if (w := f(ctx, x, t, row))]) else ""
+            dest = folder / f"{prefix}{row['id']}-{name}"
             try:
                 if src is None:
                     raise FileNotFoundError(errno.ENOENT, "it was there when the messages were read, but isn't any more")
@@ -326,8 +332,8 @@ def _finish(ctx: ExportContext, written: list[Exporter]) -> None:
 def check_files(ctx: ExportContext, written: list[Exporter]) -> None:
     """Count what is on the disk: one file for each conversation that wasn't reported as failed."""
     for exporter in written:
-        if exporter.per_conversation:
-            folder, suffix = exporter.per_conversation
+        if files := exporter.files_of(ctx.options.settings[exporter.name]):
+            folder, suffix = files
             expected = len(ctx.threads) - sum(p.kind == "conversation" and p.format == exporter.name for p in ctx.problems)
             found = sum(p.suffix == suffix for p in (ctx.root / folder).iterdir())
             if found != expected:

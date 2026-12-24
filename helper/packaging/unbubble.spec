@@ -19,7 +19,7 @@ hidden = [
 exporters = collect_submodules("unbubble.exporters")
 if "unbubble.exporters.pdf" not in exporters:
     raise SystemExit("Install the package first (pip install -e .), or the app would have no export formats")
-hidden += exporters + ["tzlocal", "tzdata"]
+hidden += exporters + ["tzlocal", "tzdata"] + collect_submodules("xlsxwriter")
 if sys.platform == "win32":
     hidden += ["pystray._win32"]
 

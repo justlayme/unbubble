@@ -388,7 +388,8 @@ class Archive:
     def thread_attachments(self, thread_id: int) -> list[sqlite3.Row]:
         source, ts, mid = self._in_thread()
         return self.con.execute(
-            f"SELECT a.*, m.guid AS message_guid {source.replace(' WHERE', ' JOIN attachments a ON a.message_id = m.id WHERE')}"
+            "SELECT a.*, m.guid AS message_guid, m.ts AS message_ts, m.from_me AS message_from_me, m.sender_id AS message_sender_id"
+            f" {source.replace(' WHERE', ' JOIN attachments a ON a.message_id = m.id WHERE')}"
             f" ORDER BY {ts}, {mid}, a.id", (thread_id,)
         ).fetchall()
 
@@ -421,7 +422,8 @@ class Archive:
         for x in self.con.execute(f"SELECT * FROM reactions WHERE message_guid IN ({marks}) ORDER BY ts, id", guids):
             reacts.setdefault(x["message_guid"], []).append({
                 "kind": x["kind"], "emoji": x["emoji"], "part": x["part"], "from_me": bool(x["from_me"]),
-                "sender": name_of(x, "Someone"), "sender_label": label_of(x, "Someone"), "handle": x["handle"] if v2 else None, "ts": x["ts"],
+                "sender": name_of(x, "Someone"), "sender_label": label_of(x, "Someone"), "sender_id": x["sender_id"],
+                "handle": x["handle"] if v2 else None, "ts": x["ts"],
             })
         parents: dict[str, sqlite3.Row] = {}
         reply_guids = list({r["reply_to_guid"] for r in rows if r["reply_to_guid"]})

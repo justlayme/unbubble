@@ -320,7 +320,7 @@ export interface Summary extends ArchiveInfo {
   per_year: { year: string; count: number }[];
 }
 
-export type ExportFormat = "html" | "pdf" | "json" | "csv" | "xlsx" | "txt" | "rsmf" | "evidence";
+export type ExportFormat = "html" | "pdf" | "json" | "csv" | "xlsx" | "txt" | "rsmf" | "attachments" | "evidence";
 
 /** Something an export couldn't write; everything else in it is complete. */
 export interface ExportProblem {
