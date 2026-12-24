@@ -231,7 +231,7 @@ def test_every_row_is_accounted_for(archive, tmp_path):
 def test_archive_has_a_format_version(archive):
     from unbubble.archive import ARCHIVE_FORMAT, Archive, ArchiveTooNew
 
-    assert archive.manifest["format_version"] == archive.format_version == ARCHIVE_FORMAT == 2
+    assert archive.manifest["format_version"] == archive.format_version == ARCHIVE_FORMAT == 3
     name = archive.id
     archive.con.execute(f"PRAGMA user_version = {ARCHIVE_FORMAT + 1}")
     archive.con.commit()
@@ -303,7 +303,7 @@ def test_screen_recordings_use_the_same_format(data_dir, tmp_path):
         {"text": "hello", "from_me": True, "sender": "Me", "header": None}]})
     Archive.finalize(d, **meta)
     a = Archive(d.name)
-    assert a.format_version == 2 and [m["text"] for m in a.messages(1)["messages"]] == ["hi", "hello"]
+    assert a.format_version == 3 and [m["text"] for m in a.messages(1)["messages"]] == ["hi", "hello"]
     assert a.search("hello", thread_id=1)
     result = _export(a, tmp_path / "out", ["html", "pdf", "json", "csv"])
     assert not result.problems
@@ -577,7 +577,7 @@ def test_html_has_times_labels_and_notes(archive, tmp_path):
     partly = next(x for x in m if x.get("x") == "this part stays")
     assert partly["k"] == "message" and any("unsent" in n for n in partly["nt"])
     assert any("isn't in this archive" in n for x in m for n in x.get("nt", []))
-    assert next(x for x in m if x.get("x") == "from my laptop")["from"] == "priya.nair@example.com"
+    assert next(x for x in m if x.get("x") == "from my laptop")["ad"] == "from priya.nair@example.com"
 
 
 def test_export_report_accounts_for_the_import(archive, tmp_path):
@@ -585,4 +585,4 @@ def test_export_report_accounts_for_the_import(archive, tmp_path):
     report = (root / "Export report.txt").read_text(encoding="utf-8")
     assert "recently deleted" in report.lower() and "couldn't be decoded" in report
     source = json.loads((root / "Data/threads.json").read_text(encoding="utf-8"))
-    assert source["source"]["format_version"] == 2 and source["accounting"]["skipped"]["recently_deleted"] == 1
+    assert source["source"]["format_version"] == 3 and source["accounting"]["skipped"]["recently_deleted"] == 1

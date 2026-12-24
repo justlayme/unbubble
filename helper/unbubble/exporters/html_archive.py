@@ -6,6 +6,8 @@ import json
 import shutil
 import time
 from pathlib import Path
+from typing import Callable, Optional
+from urllib.parse import quote
 
 from ..media import browser_image, needs_conversion
 from ..windows_support import stored_file
@@ -17,6 +19,7 @@ PAGE = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' file:; media-src 'self' file:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Messages</title>
@@ -51,27 +54,38 @@ PAGE = """<!doctype html>
 """
 
 
-def _compact(m: dict, ctx, previews: dict, show_address: bool = False) -> dict:
-    out: dict = {"t": m["ts"], "s": m["sender"], "k": m["kind"]}
+def _url(path: Optional[str]) -> Optional[str]:
+    """A path as a relative URL: "#", "?" and "%" in a file or conversation name are part of the name."""
+    return quote(path, safe="/", errors="replace") if path else None
+
+
+def _compact(m: dict, ctx, previews: dict, address: Callable[[dict], Optional[str]] = lambda m: None) -> dict:
+    out: dict = {"t": m["ts"], "s": m["sender_label"], "i": m["sender_id"], "k": m["kind"]}
     if m["from_me"]:
         out["me"] = 1
     for src, dst in (("text", "x"), ("subject", "sub"), ("system_text", "y"), ("effect", "fx"), ("app", "app"),
                      ("service", "svc"), ("read_ts", "rd"), ("delivered_ts", "dl"), ("notes", "nt"), ("edits", "ed")):
         if m.get(src):
             out[dst] = m[src]
-    if show_address and m["handle"]:
-        out["from"] = m["handle"]
+    if m["edited"] and m["edited_ts"]:
+        out["et"] = m["edited_ts"]
+    if shown := address(m):
+        out["ad"] = shown
     if m["reply_to"]:
-        out["r"] = {"s": m["reply_to"]["sender"], "x": (m["reply_to"]["text"] or "")[:140]}
+        out["r"] = {"s": m["reply_to"]["sender_label"], "x": (m["reply_to"]["text"] or "")[:140]}
     if m["attachments"]:
         out["a"] = []
         for a in m["attachments"]:
             state = ctx.attachment_state(a)
-            entry = {"n": a["name"], "m": a["mime"], "f": ctx.copied.get(a["id"]), "p": previews.get(a["id"]), "st": state,
-                     "lb": ctx.attachment_label(a) if state != "copied" else None}
+            label = ctx.attachment_label(a) if state != "copied" else None
+            file = ctx.copied.get(a["id"])
+            if a["id"] in ctx.made_inert:
+                # Named, not linked: see "attachments a browser would run".
+                label, file = f"{a['name'] or 'Attachment'} (web content, saved as text: {file})", None
+            entry = {"n": a["name"], "m": a["mime"], "f": _url(file), "p": _url(previews.get(a["id"])), "st": state, "lb": label}
             out["a"].append({k: v for k, v in entry.items() if v})
     if m["reactions"]:
-        out["re"] = [{"e": r["emoji"], "k": r["kind"], "s": r["sender"]} for r in m["reactions"]]
+        out["re"] = [{"e": r["emoji"], "k": r["kind"], "s": r["sender_label"]} for r in m["reactions"]]
     return out
 
 
@@ -113,10 +127,10 @@ def write_html(ctx, progress) -> None:
             index["failed"].append(t["title"])
 
         with ctx.conversation(t, "html", undo):
-            several = ctx.several_addresses(t)
+            address = ctx.address_shower(t)
             batch: list[dict] = []
             for m in ctx.archive.iter_thread(t["id"]):
-                batch.append(_compact(m, ctx, previews, m["sender_id"] in several))
+                batch.append(_compact(m, ctx, previews, address))
                 if len(batch) >= CHUNK:
                     _write_chunk(viewer, t["id"], n, batch)
                     n += 1

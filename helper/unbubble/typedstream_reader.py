@@ -36,12 +36,16 @@ class StreamClass:
     superclass: Optional["StreamClass"] = None
 
     def is_a(self, name: str) -> bool:
+        return any(c.name == name for c in self.chain())
+
+    def chain(self) -> list["StreamClass"]:
+        """This class and its superclasses. Ends even if a class were its own superclass."""
+        out: list[StreamClass] = []
         c: Optional[StreamClass] = self
-        while c is not None:
-            if c.name == name:
-                return True
+        while c is not None and len(out) <= _MAX_DEPTH:
+            out.append(c)
             c = c.superclass
-        return False
+        return out
 
 
 @dataclass
@@ -66,6 +70,9 @@ class _Reader:
         self.pos = 0
         self.strings: list[bytes] = []
         self.objects: list[Any] = []
+        # A damaged type can ask for any number of values that take up no bytes. No real body has
+        # anywhere near this many.
+        self.values_left = 4 * len(data) + 16
 
     def take(self, n: int) -> bytes:
         if n < 0 or self.pos + n > len(self.data):
@@ -137,7 +144,12 @@ class _Reader:
             self.integer()  # class version
             out = StreamClass(name.decode("ascii", "replace"))
             self.objects.append(out)
-            out.superclass = self.cls(depth + 1)
+            superclass = self.cls(depth + 1)
+            # `out` can already be referred to while its superclass is read, so damaged data could
+            # make a class its own ancestor.
+            if superclass is not None and any(c is out for c in superclass.chain()):
+                raise TypedStreamError("a class can't be its own superclass")
+            out.superclass = superclass
             return out
         found = self.reference(self.objects)
         if not isinstance(found, StreamClass):
@@ -156,7 +168,7 @@ class _Reader:
         self.pos += 1
         out = StreamObject()
         self.objects.append(out)
-        out.cls = self.cls()
+        out.cls = self.cls(depth + 1)
         while self.peek() != _END:
             out.contents.append(self.group(depth + 1))
         self.pos += 1
@@ -170,6 +182,11 @@ class _Reader:
         return encoding, [self.value(t, depth) for t in _split_types(encoding)]
 
     def value(self, t: str, depth: int) -> Any:
+        if depth > _MAX_DEPTH:
+            raise TypedStreamError("nested too deeply")
+        self.values_left -= 1
+        if self.values_left < 0:
+            raise TypedStreamError("more values than the data can hold")
         if t in _INTEGER_TYPES:
             return self.integer(signed=t.islower())
         if t in "cCB":
@@ -189,15 +206,17 @@ class _Reader:
         if t in ":%":
             return self.shared_string()
         if t == "#":
-            return self.cls()
+            return self.cls(depth + 1)
         array = _ARRAY.match(t)
         if array:
             count, inner = int(array.group(1)), array.group(2)
             if inner in "cC":
                 return self.take(count)
-            return [self.value(inner, depth) for _ in range(count)]
+            if count > len(self.data) - self.pos:
+                raise TypedStreamError("array longer than the data")
+            return [self.value(inner, depth + 1) for _ in range(count)]
         if t.startswith("{"):
-            return [self.value(x, depth) for x in _split_types(t[1:-1].split("=", 1)[-1])]
+            return [self.value(x, depth + 1) for x in _split_types(t[1:-1].split("=", 1)[-1])]
         raise TypedStreamError(f"unsupported type {t!r}")
 
 

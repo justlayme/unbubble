@@ -153,7 +153,7 @@
       return frag;
     }
     const wrap = el("div", "msg" + (m.me ? " me" : ""));
-    const showWho = current.group && !m.me && (!prev || prev.s !== m.s || prev.me || prev.k === "system");
+    const showWho = current.group && !m.me && (!prev || prev.i !== m.i || prev.s !== m.s || prev.me || prev.k === "system");
     if (showWho) wrap.append(el("div", "who", m.s));
     if (m.r) wrap.append(el("div", "quote", "↩ " + m.r.s + ": " + (m.r.x || "")));
     const atts = m.a || [];
@@ -185,15 +185,16 @@
     const bits = [];
     if (m.t) bits.push(timeFmt.format(new Date(m.t)));
     if (m.svc && m.svc !== "iMessage") bits.push(m.svc);
-    if (m.from) bits.push("from " + m.from);
+    if (m.ad) bits.push(m.ad);
     if (m.fx) bits.push("Sent with " + m.fx);
     if (m.app && m.app !== "link" && !appOnly) bits.push(m.app);
     if (m.dl) bits.push("Delivered " + fmtWhen(m.dl, m.t));
     if (m.rd) bits.push((m.me ? "Read " : "Read by you ") + fmtWhen(m.rd, m.t));
+    if (m.et) bits.push("Edited " + fmtWhen(m.et, m.t));
     meta.append(bits.join(" · "));
     if (m.ed) {
       meta.append(" · ");
-      const btn = el("button", null, "Edited");
+      const btn = el("button", null, "Edit history");
       btn.setAttribute("aria-expanded", "false");
       btn.addEventListener("click", () => {
         const open = btn.getAttribute("aria-expanded") === "true";

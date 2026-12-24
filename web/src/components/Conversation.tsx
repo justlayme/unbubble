@@ -203,16 +203,17 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
             m.service && m.service !== "iMessage" ? m.service : null,
             m.effect ? `Sent with ${m.effect}` : null,
             m.app && m.app !== "link" && !appOnly ? m.app : null,
+            m.edited && !m.edits ? "Edited" : null,
             m.from_me && m.read_ts ? `Read ${fmtTime(m.read_ts)}` : null,
           ].filter(Boolean);
           return (
             <Fragment key={m.id}>
               {showDay && <div className="day">{day}</div>}
               <div className={`msg${m.from_me ? " me" : ""}${m.id === anchorId ? " flash" : ""}`} data-id={m.id}>
-                {showWho && <div className="who">{m.sender}</div>}
+                {showWho && <div className="who">{m.sender_label ?? m.sender}</div>}
                 {m.reply_to && (
                   <div className="quote">
-                    {m.reply_to.sender}: {m.reply_to.text}
+                    {m.reply_to.sender_label ?? m.reply_to.sender}: {m.reply_to.text}
                   </div>
                 )}
                 {(images.length > 0 || others.length > 0) && (
@@ -232,7 +233,7 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
                   </div>
                 )}
                 {m.kind === "unsent" ? (
-                  <div className="bubble unsent">{m.from_me ? "You" : m.sender} unsent a message</div>
+                  <div className="bubble unsent">{m.from_me ? "You" : (m.sender_label ?? m.sender)} unsent a message</div>
                 ) : (
                   appOnly && <div className="bubble unsent">{m.app}</div>
                 )}
@@ -244,7 +245,7 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
                 {m.reactions.length > 0 && (
                   <div className="reacts">
                     {m.reactions.map((r, j) => (
-                      <span key={j} className="react" title={`${r.sender} reacted ${r.emoji ?? r.kind}`}>
+                      <span key={j} className="react" title={`${r.sender_label ?? r.sender} reacted ${r.emoji ?? r.kind}`}>
                         {r.emoji ?? "•"}
                       </span>
                     ))}

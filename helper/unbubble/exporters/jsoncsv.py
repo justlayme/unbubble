@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import csv
 import json
-import os
 
 from ..describe import ATTACHMENT_STATES, version_text
 from ..util import iso_from_ms
@@ -28,7 +27,8 @@ def _write_row(writer, values: list) -> None:
 
 
 def _att_entry(ctx, a: dict) -> dict:
-    return {**a, "state": ctx.attachment_state(a), "file": ctx.copied.get(a["id"])}
+    return {**a, "state": ctx.attachment_state(a), "file": ctx.copied.get(a["id"]),
+            "saved_as_text": a["id"] in ctx.made_inert}
 
 
 def write_json(ctx, progress) -> None:
@@ -45,12 +45,13 @@ def write_json(ctx, progress) -> None:
                 json.dump({**t, "first": iso_from_ms(t["first_ts"]), "last": iso_from_ms(t["last_ts"])}, fh, ensure_ascii=False)
                 fh.write(', "messages": [\n')
                 for n, m in enumerate(ctx.archive.iter_thread(t["id"])):
-                    m = {**m, "time": iso_from_ms(m["ts"]), "attachments": [_att_entry(ctx, a) for a in m["attachments"]]}
+                    m = {**m, "time": iso_from_ms(m["ts"]), "edited_time": iso_from_ms(m["edited_ts"]),
+                         "attachments": [_att_entry(ctx, a) for a in m["attachments"]]}
                     if n:
                         fh.write(",\n")
                     json.dump(m, fh, ensure_ascii=False)
                 fh.write("\n]}\n")
-            os.replace(partial, out / filename)
+            ctx.place(partial, out / filename)
             index.append({"id": t["id"], "title": t["title"], "file": f"json/{filename}", "messages": t["message_count"]})
     summary = ctx.archive.summary()
     source = {k: summary.get(k) for k in ("label", "device_name", "model", "ios", "source", "created", "format_version")}
@@ -67,6 +68,7 @@ MESSAGE_COLUMNS = [
     "reply_to", "reactions", "edited", "unsent", "effect", "attachments",
     "guid", "sender_address", "your_account", "your_line", "app", "note", "edit_history", "unsend_state",
     "reply_to_guid", "reply_to_part", "delivered_utc", "read_utc",
+    "subject", "sent_to", "send_state", "edited_utc", "event",
 ]
 
 
@@ -110,14 +112,16 @@ def write_csv(ctx, progress) -> None:
             with ctx.conversation(t, "csv", undo):
                 for m in ctx.archive.iter_thread(t["id"]):
                     _write_row(w, [
-                        t["id"], t["title"], iso_from_ms(m["ts"]), m["sender"], int(m["from_me"]), m["service"],
+                        t["id"], t["title"], iso_from_ms(m["ts"]), m["sender_label"], int(m["from_me"]), m["service"],
                         m["kind"], m["text"] or m["system_text"] or "",
                         m["reply_to"]["text"] if m["reply_to"] else "",
-                        " ".join(f"{r['emoji'] or r['kind']}:{r['sender']}" for r in m["reactions"]),
-                        int(bool(m["edits"])), int(m["is_unsent"]), m["effect"] or "",
+                        " ".join(f"{r['emoji'] or r['kind']}:{r['sender_label']}" for r in m["reactions"]),
+                        int(m["edited"]), int(m["is_unsent"]), m["effect"] or "",
                         " | ".join(_attachment_cell(ctx, a) for a in m["attachments"]),
                         m["guid"], m["handle"] or "", m["account"] or "", m["line"] or "", m["app"] or "",
                         "; ".join(m["notes"]), _edit_history(m), (m["unsend"] or {}).get("state", ""),
                         m["reply_to_guid"] or "", "" if m["reply_to_part"] is None else m["reply_to_part"],
                         iso_from_ms(m["delivered_ts"]), iso_from_ms(m["read_ts"]),
+                        m["subject"] or "", m["sent_to"] or "", m["send_state"] or "", iso_from_ms(m["edited_ts"]),
+                        m["event"] or "",
                     ])

@@ -30,9 +30,11 @@ AttachmentResolver = Callable[[str], Optional[Path]]
 
 # Version of the archive layout below, stored in the database (user_version) and the manifest.
 #   1  Unbubble 1.0 to 1.2 (no version was written)
-#   2  sender address, own line and account, raw text, message parts, unsend state, every chat of a
+#   2  (development builds of 1.3 only) sender address, own line and account, raw text, message parts, unsend state, every chat of a
 #      message, reasons for missing attachments, and the accounting of skipped and unreadable rows
-ARCHIVE_FORMAT = 2
+#   3  whether a sent message went out and to which address, when it was edited, the source's own codes
+#      of a system line, and attachments that are hidden or whose record is lost
+ARCHIVE_FORMAT = 3
 
 ARCHIVE_SCHEMA = f"""
 PRAGMA journal_mode = WAL;
@@ -59,9 +61,17 @@ CREATE TABLE IF NOT EXISTS messages (
     reply_to_part INTEGER,
     parts TEXT,            -- JSON, only for messages with several parts, edits or unsends
     unsend TEXT,           -- JSON {{state: all|part|failed, ts, parts, failed_parts}}
-    event TEXT,            -- machine-readable kind of a system line, e.g. poll_vote
+    event TEXT,            -- machine-readable kind of a system line, e.g. poll_vote (see EVENTS)
     related_guid TEXT,     -- the message that event is about
-    notice TEXT            -- why there is nothing (or not everything) to read
+    notice TEXT,           -- why there is nothing (or not everything) to read
+    item TEXT,             -- JSON, only for system lines: the codes Messages stored for it
+    sent_to TEXT,          -- the address you sent it to, in a conversation with one person
+    send_state TEXT,       -- only when a message of yours may not have gone out (see _send_state)
+    send TEXT,             -- JSON, what that is based on: the columns as Messages stored them
+    edited_ts INTEGER,
+    edit_record TEXT,      -- "unreadable" when the record of edits and unsends is damaged
+    lost_attachments INTEGER DEFAULT 0,  -- attachments it refers to that Messages has no record of
+    hidden_attachments TEXT              -- JSON, names of attachments Messages itself doesn't show
 );
 CREATE INDEX IF NOT EXISTS idx_messages_guid ON messages(guid);
 CREATE TABLE IF NOT EXISTS chats (
@@ -105,6 +115,22 @@ EFFECTS = {
     "com.apple.messages.effect.CKLasersEffect": "Lasers",
     "com.apple.messages.effect.CKEchoEffect": "Echo",
 }
+
+# What a system line says, by the codes Messages stores: (item_type, group_action_type), None meaning
+# any. A pair that isn't listed gets a neutral line with its codes, because a guess would be a
+# statement about a person. {actor} did it, {other} is who it was about.
+EVENTS = {
+    (1, 0): ("member_added", "{actor} added {other}"),
+    (1, 1): ("member_removed", "{actor} removed {other}"),
+    (3, 0): ("member_left", "{actor} left the conversation"),
+    (3, 1): ("photo_changed", "{actor} changed the group photo"),
+    (3, 2): ("photo_removed", "{actor} removed the group photo"),
+    (3, 4): ("background_changed", "{actor} changed the conversation background"),
+    (3, 6): ("background_removed", "{actor} removed the conversation background"),
+    (5, None): ("audio_kept", "{actor} kept an audio message"),
+    (6, None): ("shareplay", "FaceTime or SharePlay activity"),
+}
+UNKNOWN_EVENT = "unknown"
 
 _ASSOC_GUID = re.compile(r"^(?:p:\d+/|bp:)?(.+)$")
 _ASSOC_PART = re.compile(r"^p:(\d+)/")
@@ -208,10 +234,15 @@ def _read_summary_info(blob: Optional[bytes]) -> _SummaryInfo:
         found = []
         for version in versions:
             version = version if isinstance(version, dict) else {}
-            text, _ = decode_raw(version.get("t") if isinstance(version.get("t"), bytes) else None)
+            text, damaged = decode_raw(version.get("t") if isinstance(version.get("t"), bytes) else None)
             when = version.get("d")
-            found.append({"part": int(key), "text": without_placeholders(text) if text is not None else None,
-                          "ts": apple_to_unix_ms(when) if isinstance(when, (int, float)) else None})
+            entry = {"part": int(key), "text": without_placeholders(text) if text is not None else None,
+                     "ts": apple_to_unix_ms(when) if isinstance(when, (int, float)) else None}
+            if entry["text"] != text:
+                entry["raw_text"] = text
+            if damaged:
+                entry["damaged"] = True
+            found.append(entry)
         if all(v["ts"] is not None for v in found):
             found.sort(key=lambda v: v["ts"])
         out.edits[int(key)] = found
@@ -220,28 +251,56 @@ def _read_summary_info(blob: Optional[bytes]) -> _SummaryInfo:
     return out
 
 
-def _message_parts(runs: list[TextRun], info: _SummaryInfo) -> Optional[list[dict]]:
+def _message_parts(runs: list[TextRun], info: _SummaryInfo, raw: Optional[str], edited: bool) -> Optional[list[dict]]:
     """One entry per part, for messages where parts matter. A part's text is None when unknown."""
-    if len(runs) < 2 and not (info.edits or info.retracted or info.failed_retractions):
+    changed = {*info.edits, *info.retracted, *info.failed_retractions}
+    if all(r.part == 0 for r in runs) and not changed:
         return None
     by_part = {r.part: r for r in runs}
+    if not runs and raw and changed == {0} and not info.retracted:
+        by_part[0] = TextRun(0, raw)  # the only part there is
     out = []
     for n in sorted({*by_part, *info.edits, *info.retracted, *info.failed_retractions}):
         run, versions = by_part.get(n), info.edits.get(n, [])
         text = without_placeholders(run.text) if run else None
+        newest = versions[-1]["text"] if versions else None
         if run is None and n in info.retracted:
             state = "unsent"
         else:
-            state = "edited" if len(versions) > 1 else "kept"
-            if run is None and versions:
-                text = versions[-1]["text"]
+            state = "edited" if len(versions) > 1 or (edited and versions and newest != text) else "kept"
+            if run is None and newest and newest.strip() and newest.strip() in (raw or ""):
+                text = newest
         entry = {"part": n, "state": state, "text": text}
         if run and run.attachment_guid:
             entry["attachment_guid"] = run.attachment_guid
+        if run and text != run.text and not run.attachment_guid:
+            entry["raw_text"] = run.text
         if n in info.failed_retractions:
             entry["unsend_failed"] = True
         out.append(entry)
     return out
+
+
+def _send_state(error: Optional[int], is_sent: Optional[int], arrived: bool, schedule_type: Optional[int]) -> Optional[str]:
+    """What the stored columns say about a message of yours, or None when nothing suggests that it
+    didn't go out: failed, failed_but_delivered, scheduled (Send Later, not sent yet) or unconfirmed
+    (Messages hasn't marked it as sent, and doesn't say why)."""
+    if error:
+        return "failed_but_delivered" if arrived else "failed"
+    if is_sent is None or is_sent or arrived:
+        return None
+    return "scheduled" if schedule_type else "unconfirmed"
+
+
+def _location_line(status: Optional[int], direction: Optional[int], actor: str) -> tuple[str, str]:
+    """share_status is 0 when sharing starts and 1 when it stops. share_direction other than 0 leaves
+    open whose location it is, so the line then doesn't say."""
+    if status not in (0, 1):
+        return "location_sharing", f"Location sharing changed ({actor})"
+    event = "location_stopped" if status else "location_started"
+    if direction:
+        return event, f"Location sharing {'stopped' if status else 'started'} ({actor})"
+    return event, f"{actor} {'stopped' if status else 'started'} sharing a location"
 
 
 def _reply_part(value: Optional[str]) -> Optional[int]:
@@ -283,7 +342,7 @@ def normalize(
         if not address:
             return None
         contact = contacts.lookup(address)
-        key = f"c:{contact.contact_id}" if contact else f"a:{address_key(address)}"
+        key = f"c:{contact.contact_id}" if contact else f"a:{address_key(address, region)}"
         pid = person_ids.get(key)
         if pid is None:
             pid = len(person_ids) + 1
@@ -311,6 +370,7 @@ def normalize(
             f"SELECT ROWID, {_select(chat_cols, ['guid', 'chat_identifier', 'display_name', 'service_name', 'style', 'account_login'])} FROM chat"
         )
     )
+    one_to_one: dict[int, str] = {}  # chat -> the address of its only other person
     chat_members: dict[int, list[int]] = defaultdict(list)
     for chat_id, handle_id in src.execute("SELECT chat_id, handle_id FROM chat_handle_join"):
         pid = handle_to_person.get(handle_id)
@@ -325,6 +385,8 @@ def normalize(
         if not is_group and not members and identifier:
             pid = person_for(identifier)
             members = [pid] if pid else []
+        if not is_group and identifier:
+            one_to_one[chat_id] = identifier
         if is_group:
             key = f"g:{guid or chat_id}"
         elif members:
@@ -374,7 +436,12 @@ def normalize(
     # ---- attachments index ----------------------------------------------------------------
     att_cols = _columns(src, "attachment")
     att_by_message: dict[int, list[tuple]] = defaultdict(list)
-    lost_attachment_records = 0
+    lost_by_message: dict[int, int] = {}
+    if _columns(src, "message_attachment_join"):
+        known = " WHERE attachment_id NOT IN (SELECT ROWID FROM attachment)" if att_cols else ""
+        lost_by_message = dict(src.execute(
+            f"SELECT message_id, COUNT(*) FROM message_attachment_join{known} GROUP BY message_id"))
+    lost_attachment_records = sum(lost_by_message.values())
     if att_cols:
         q = (
             "SELECT maj.message_id, a.ROWID, "
@@ -383,8 +450,6 @@ def normalize(
         )
         for row in src.execute(q):
             att_by_message[row[0]].append(row[1:])
-        joined = src.execute("SELECT COUNT(*) FROM message_attachment_join").fetchone()[0]
-        lost_attachment_records = joined - sum(len(a) for a in att_by_message.values())
 
     # ---- messages -------------------------------------------------------------------------
     msg_cols = _columns(src, "message")
@@ -394,7 +459,8 @@ def normalize(
         "associated_message_emoji", "thread_originator_guid", "expressive_send_style_id", "item_type",
         "group_action_type", "group_title", "other_handle", "message_summary_info", "date_edited",
         "date_retracted", "is_audio_message", "balloon_bundle_id", "account", "destination_caller_id",
-        "thread_originator_part",
+        "thread_originator_part", "error", "is_sent", "is_delivered", "schedule_type", "schedule_state",
+        "share_status", "share_direction",
     ]
     source_rows = src.execute("SELECT COUNT(*) FROM message").fetchone()[0]
     total = source_rows or 1
@@ -407,15 +473,27 @@ def normalize(
     att_batch: list[tuple] = []
     chat_batch: list[tuple[int, int]] = []
     member_batch: list[tuple[int, int, int]] = []
-    seen = hidden_attachments = poll_votes = in_several = 0
+    seen = hidden_attachments = poll_votes = in_several = unknown_events = 0
+    send_states: Counter = Counter()
+    same_name = Counter(p["name"].casefold() for p in person_rows.values())
+
+    def name_of(pid: Optional[int], from_me: object = 0, unknown: str = "Someone") -> str:
+        """For system lines, which are plain text: people who share a name get their address too."""
+        if from_me:
+            return "You"
+        if not pid:
+            return unknown
+        p = person_rows[pid]
+        return f"{p['name']} ({p['addresses'][0]})" if same_name[p["name"].casefold()] > 1 else p["name"]
 
     def flush() -> None:
         if msg_batch:
             out.executemany(
                 "INSERT INTO messages (id, thread_id, guid, ts, from_me, sender_id, text, subject, service, kind,"
                 " system_text, effect, app, reply_to_guid, edits, is_unsent, is_audio, read_ts, delivered_ts, attachment_count,"
-                " handle, handle_service, account, line, raw_text, reply_to_part, parts, unsend, event, related_guid, notice)"
-                f" VALUES ({','.join('?' * 31)})",
+                " handle, handle_service, account, line, raw_text, reply_to_part, parts, unsend, event, related_guid, notice,"
+                " item, sent_to, send_state, send, edited_ts, edit_record, lost_attachments, hidden_attachments)"
+                f" VALUES ({','.join('?' * 39)})",
                 msg_batch,
             )
             msg_batch.clear()
@@ -438,7 +516,8 @@ def normalize(
             flush()
         (rowid, guid, text, body, handle_id, from_me, date, date_read, date_delivered, service, subject,
          assoc_guid, assoc_type, assoc_emoji, reply_guid, effect_id, item_type, group_action, group_title,
-         other_handle, summary_info, date_edited, date_retracted, is_audio, balloon, account, line, reply_part) = row
+         other_handle, summary_info, date_edited, date_retracted, is_audio, balloon, account, line, reply_part,
+         error, is_sent, is_delivered, schedule_type, schedule_state, share_status, share_direction) = row
 
         in_chats = message_chats.get(rowid)
         if not in_chats:
@@ -468,53 +547,65 @@ def normalize(
             )
             continue
 
-        content = read_message_text(text, body, damaged=isinstance(text, _DamagedText))
+        content = read_message_text(text, body, damaged=isinstance(text, _DamagedText), app=bool(balloon))
         body_text = content.display
         info = _read_summary_info(summary_info)
         runs = decode_parts(body)
         if text and "".join(r.text for r in runs) != text:
             runs = []  # the body describes something other than the text we show
-        edits = [v for n in sorted(info.edits) for v in info.edits[n] if len(info.edits[n]) > 1 or date_edited]
-        parts = _message_parts(runs, info)
+        edited_ts = apple_to_unix_ms(date_edited)
+        parts = _message_parts(runs, info, content.raw, bool(edited_ts))
+        shown_now = {p["part"]: p["text"] for p in parts or []}
+        # One stored wording is a sign of an edit only if the message has an edit date. Messages sets
+        # that date for an unsend too, and then an unchanged part isn't an edited one.
+        edits = [v for n, versions in sorted(info.edits.items()) for v in versions
+                 if len(versions) > 1 or (edited_ts and not (info.retracted and versions[-1]["text"] == shown_now.get(n)))]
         kind = "message"
-        system_text = event = related = None
+        system_text = event = related = item = None
         app = _app_label(balloon)
         item_type = item_type or 0
         if item_type != 0:
             kind = "system"
-            actor = "You" if from_me else (person_rows[sender]["name"] if sender else "Someone")
-            other = handle_to_person.get(other_handle) if other_handle else None
-            other_name = person_rows[other]["name"] if other else "someone"
-            if item_type == 1:
-                system_text = f"{actor} {'removed' if group_action == 1 else 'added'} {other_name}"
-            elif item_type == 2:
+            actor = name_of(sender, from_me)
+            other_name = name_of(handle_to_person.get(other_handle), unknown="someone")
+            item = {"item_type": item_type, "group_action_type": group_action, "share_status": share_status,
+                    "share_direction": share_direction}
+            action = group_action or 0
+            if item_type == 2:
                 latest_group_title[thread_id] = group_title or None
+                event = "renamed" if group_title else "name_removed"
                 system_text = f"{actor} named the conversation “{group_title}”" if group_title else f"{actor} removed the name"
-            elif item_type == 3:
-                system_text = f"{actor} changed the group photo" if group_action == 1 else f"{actor} left the conversation"
-            elif item_type == 4:
-                system_text = f"{actor} shared a location"
-            elif item_type == 5:
-                system_text = f"{actor} kept an audio message"
-            elif item_type == 6:
-                system_text = "FaceTime call"
+            elif item_type == 4 and not action:
+                event, system_text = _location_line(share_status, share_direction, actor)
+            elif found := EVENTS.get((item_type, action)) or EVENTS.get((item_type, None)):
+                event, system_text = found[0], found[1].format(actor=actor, other=other_name)
             else:
-                system_text = "Conversation update"
+                event = UNKNOWN_EVENT
+                system_text = f"Conversation update of a kind this app doesn't know (type {item_type}, action {action})"
+                unknown_events += 1
         if assoc_target and assoc_type == _POLL_VOTE:
             kind, event, related = "system", "poll_vote", assoc_target
-            system_text = f"{'You' if from_me else (person_rows[sender]['name'] if sender else 'Someone')} voted in a poll"
+            system_text = f"{name_of(sender, from_me)} voted in a poll"
             poll_votes += 1
 
         atts = att_by_message.get(rowid, [])
         visible_atts = [a for a in atts if not a[-1]]
-        hidden_attachments += len(atts) - len(visible_atts)
+        # The data behind a link preview or app is hidden by design; the message already shows its app.
+        hidden_names = [a[5] or (Path(a[2]).name if a[2] else "attachment") for a in atts if a[-1]]
+        hidden_attachments += len(hidden_names)
+        if app:
+            hidden_names = [n for n in hidden_names if not n.endswith(".pluginPayloadAttachment")]
+        lost = lost_by_message.get(rowid, 0)
+        if not lost and not atts and not app and content.raw:
+            lost = content.raw.count("\ufffc")  # the text has a place for an attachment, and that is all
+            lost_attachment_records += lost
 
         # "Unsent" means nothing of the message is left. When something survived it stays visible.
         unsend = None
         if info.retracted or date_retracted or info.failed_retractions:
             if not (info.retracted or date_retracted):
                 state = "failed"
-            elif body_text or subject or visible_atts or content.undecodable:
+            elif body_text or subject or visible_atts or hidden_names or lost or content.undecodable:
                 state = "part"
             else:
                 state = "all"
@@ -528,14 +619,28 @@ def normalize(
                 notice = "undecodable"
             elif content.damaged:
                 notice = "damaged_text"
-            elif not (body_text or subject or visible_atts or app):
-                notice = "empty"
+            elif not (body_text or subject or visible_atts or hidden_names or lost or app):
+                notice = "spaces" if content.raw and content.raw.isspace() else "empty"
             if app:
                 app_messages[app] += 1
         if notice:
             unreadable[notice] += 1
         unreadable["edit_history"] += not info.readable
         unreadable["edit_versions"] += sum(v["text"] is None for versions in info.edits.values() for v in versions)
+        unreadable["edit_versions_damaged"] += sum("damaged" in v for versions in info.edits.values() for v in versions)
+
+        delivered_ts, read_ts = apple_to_unix_ms(date_delivered), apple_to_unix_ms(date_read)
+        send_state = send = sent_to = None
+        if from_me and kind != "system":
+            send_state = _send_state(error, is_sent, bool(is_delivered or delivered_ts or read_ts), schedule_type)
+            send_states[send_state] += 1
+            sent_to = next((one_to_one[c] for c in in_chats if c in one_to_one), None)
+            if not sent_to and not threads[thread_key_for_chat[in_chats[0]]]["is_group"]:
+                sent_to = handles.get(handle_id, (None,))[0]
+        if send_state or error or schedule_type:
+            send = {"error": error, "is_sent": is_sent, "is_delivered": is_delivered,
+                    "schedule_type": schedule_type, "schedule_state": schedule_state}
+        waiting, sent_by_me = send_state == "scheduled", bool(from_me) and send_state not in ("scheduled", "failed")
 
         for a_rowid, a_guid, filename, mime, uti, transfer_name, total_bytes, is_sticker, _hidden in visible_atts:
             src_path = resolve_attachment(filename) if filename else None
@@ -552,10 +657,12 @@ def normalize(
             (rowid, thread_id, guid, ts, int(bool(from_me)), sender, body_text, subject, service, kind,
              system_text, EFFECTS.get(effect_id or "", None), app, reply_guid,
              json.dumps(edits) if edits else None, int(kind == "unsent"), int(bool(is_audio)),
-             apple_to_unix_ms(date_read), apple_to_unix_ms(date_delivered), len(visible_atts),
+             read_ts, delivered_ts, len(visible_atts),
              address, address_service, account, line, content.raw if content.raw != body_text else None,
              _reply_part(reply_part) if reply_guid else None, json.dumps(parts) if parts else None,
-             json.dumps(unsend) if unsend else None, event, related, notice)
+             json.dumps(unsend) if unsend else None, event, related, notice,
+             json.dumps(item) if item else None, sent_to, send_state, json.dumps(send) if send else None, edited_ts,
+             None if info.readable else "unreadable", lost, json.dumps(hidden_names) if hidden_names else None)
         )
         result.messages += 1
         in_several += len(in_threads) > 1
@@ -565,9 +672,9 @@ def normalize(
             s = stats[tid]
             s["count"] += 1
             s["att"] += len(visible_atts)
-            s["me"] += int(bool(from_me))
-            if ts is None:
-                continue
+            s["me"] += sent_by_me
+            if ts is None or waiting:
+                continue  # a scheduled message has a date in the future, on which nothing has happened yet
             s["first"] = ts if s["first"] is None else min(s["first"], ts)
             if s["last"] is None or ts >= s["last"]:
                 s["last"] = ts
@@ -575,7 +682,7 @@ def normalize(
                     s["preview"] = body_text or (
                         f"{len(visible_atts)} attachment{'s' if len(visible_atts) != 1 else ''}" if visible_atts
                         else app or s["preview"])
-        if ts is not None:
+        if ts is not None and not waiting:
             result.first_ts = ts if result.first_ts is None else min(result.first_ts, ts)
             result.last_ts = ts if result.last_ts is None else max(result.last_ts, ts)
     flush()
@@ -636,6 +743,8 @@ def normalize(
         "app_messages": dict(app_messages),
         "poll_votes": poll_votes,
         "messages_in_several_conversations": in_several,
+        "unknown_events": unknown_events,
+        **{f"send_{state}": n for state, n in send_states.items() if state},
         "replies_without_parent": count(
             "SELECT COUNT(*) FROM messages WHERE reply_to_guid IS NOT NULL AND reply_to_guid NOT IN"
             " (SELECT guid FROM messages WHERE guid IS NOT NULL)"),

@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 import shutil
 import time
+import unicodedata
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -52,6 +54,7 @@ class ExportResult:
     root: Path
     threads: int
     problems: list[Problem]
+    limits: list[Problem] = field(default_factory=list)  # written, but not as the phone shows it
 
     def problem_dicts(self) -> list[dict]:
         return [asdict(p) for p in self.problems]
@@ -69,7 +72,11 @@ class ExportContext:
     # attachment id -> path relative to export root (only for copied files)
     copied: dict[int, str] = field(default_factory=dict)
     copy_failed: set[int] = field(default_factory=set)
+    # ids of copied files whose name got .txt added, because a browser would have run them
+    made_inert: set[int] = field(default_factory=set)
     problems: list[Problem] = field(default_factory=list)
+    # conversations that were written, but not with every character as the phone shows it
+    limits: list[Problem] = field(default_factory=list)
 
     def attachment_state(self, a: dict) -> str:
         """One of describe.ATTACHMENT_STATES: absent from the phone, left out and failed are different facts."""
@@ -82,9 +89,26 @@ class ExportContext:
     def attachment_label(self, a: dict) -> str:
         return describe.attachment_label(a["name"], self.attachment_state(a), a["missing_reason"])
 
-    def several_addresses(self, thread: dict) -> set[int]:
-        """People who wrote from more than one address here, so exports show which one."""
-        return {p for p, used in self.archive.sender_addresses(thread["id"]).items() if len(used) > 1}
+    def address_shower(self, thread: dict) -> Callable[[dict], Optional[str]]:
+        """A function giving "from +1555…" or "to +1555…" for the messages whose address the reader
+        can't tell from the page: all of them when the conversation joins chats with several
+        addresses of one person, else those of people who wrote from more than one."""
+        several = {p for p, used in self.archive.sender_addresses(thread["id"]).items() if len(used) > 1}
+        merged = self.archive.merges_addresses(thread["id"])
+
+        def show(m: dict) -> Optional[str]:
+            if m["from_me"]:
+                return f"to {m['sent_to']}" if merged and m["sent_to"] else None
+            return f"from {m['handle']}" if m["handle"] and (merged or m["sender_id"] in several) else None
+
+        return show
+
+    def place(self, partial: Path, final: Path) -> None:
+        """Move a finished file into place. Never over another one: that would be a conversation
+        disappearing from the export."""
+        if os.path.lexists(longpath(final)):
+            raise FileExistsError(errno.EEXIST, f"{final.name} was already written for another conversation")
+        os.replace(partial, final)
 
     @contextmanager
     def conversation(self, thread: dict, fmt: str, undo: Callable[[], None] = lambda: None) -> Iterator[None]:
@@ -100,15 +124,56 @@ class ExportContext:
             self.problems.append(Problem("conversation", thread["title"], f"{type(e).__name__}: {reason}", fmt))
 
 
+def _same_file(name: str) -> str:
+    """Names with the same key can be one file: macOS and Windows ignore case, and macOS also how an
+    accent is encoded."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
+
+
 def _unique_names(threads: list[dict]) -> dict[int, str]:
-    used: dict[str, int] = {}
+    """A file name for each conversation. The first with a title gets it as it is; a numbered name
+    never takes one that is another conversation's own title."""
+    bases = {t["id"]: unicodedata.normalize("NFC", safe_filename(t["title"], 60)) for t in threads}
+    titles = {_same_file(b) for b in bases.values()}
+    used: set[str] = set()
     names: dict[int, str] = {}
-    for t in threads:
-        base = safe_filename(t["title"], 60)
-        n = used.get(base.lower(), 0)
-        used[base.lower()] = n + 1
-        names[t["id"]] = base if n == 0 else f"{base} ({n + 1})"
+    for tid, base in bases.items():
+        name, n = base, 1
+        while _same_file(name) in used or (n > 1 and _same_file(name) in titles):
+            n += 1
+            name = f"{base} ({n})"
+        used.add(_same_file(name))
+        names[tid] = name
     return names
+
+
+# ---- attachments a browser would run ------------------------------------------------------------
+#
+# The offline page is a local file, and a script in another local file next to it can load the page's
+# data. So a web page or SVG that somebody sent must not be stored under a name a browser runs.
+
+_ACTIVE_SUFFIX = re.compile(r"\.(x?html?|xht|[sp]html?|hta|svgz?|mht|mhtml|webarchive|xml|xslt?|rss|atom|rdf|wsf)$", re.I)
+_ACTIVE_MIME = re.compile(r"html|svg|[/+]xml\b|multipart/related|mimearchive|webarchive", re.I)
+_MARKUP = re.compile(rb"\s*<[a-z!?]", re.I)
+
+
+def _runs_in_a_browser(src: Path, name: str, mime: Optional[str]) -> bool:
+    if name.lower().endswith(".txt"):
+        return False
+    if _ACTIVE_SUFFIX.search(name) or _ACTIVE_MIME.search(mime or ""):
+        return True
+    # A browser looks inside a file whose name says nothing, in any of these encodings.
+    with open(longpath(src), "rb") as fh:
+        head = fh.read(4096)
+    return bool(_MARKUP.match(head.replace(b"\0", b"").removeprefix(b"\xef\xbb\xbf").lstrip(b"\xff\xfe")))
+
+
+def _attachment_name(name: str, limit: int = 100) -> str:
+    """A safe name that keeps its extension however long it is."""
+    stem, dot, suffix = safe_filename(name, 10_000).rpartition(".")
+    if dot and stem and len(suffix) <= 12:
+        return f"{safe_filename(stem, limit - len(suffix) - 1)}.{suffix}"
+    return safe_filename(name, limit)
 
 
 def copy_attachments(ctx: ExportContext) -> None:
@@ -123,17 +188,21 @@ def copy_attachments(ctx: ExportContext) -> None:
             if row["missing"] or row["id"] in ctx.copied or row["id"] in ctx.copy_failed:
                 continue  # not on the device, or handled with another conversation it is also in
             src = stored_file(row["src_path"])
-            name = safe_filename(row["name"] or Path(row["src_path"]).name, 100)
+            name = _attachment_name(row["name"] or Path(row["src_path"]).name)
             dest = folder / f"{row['id']}-{name}"
             try:
                 if src is None:
                     raise FileNotFoundError(errno.ENOENT, "it was there when the messages were read, but isn't any more")
+                if _runs_in_a_browser(src, name, row["mime"]):
+                    dest = dest.with_name(dest.name + ".txt")
+                    ctx.made_inert.add(row["id"])
                 os.makedirs(longpath(folder), exist_ok=True)
                 shutil.copy2(src, longpath(dest))
             except OSError as e:
                 if e.errno in _FATAL:
                     raise
                 ctx.copy_failed.add(row["id"])
+                ctx.made_inert.discard(row["id"])
                 ctx.problems.append(Problem("attachment", f"{row['name'] or name} in {t['title']}", e.strerror or str(e)))
                 try:
                     os.unlink(longpath(dest))  # never leave half a file
@@ -211,9 +280,21 @@ def export(
             html_archive.write_html(ctx, sub)
         elif step == "pdf":
             pdf.write_pdfs(ctx, sub)
+    check_files(ctx)
     write_report(ctx)
     progress(1.0, "Export complete")
-    return ExportResult(root, len(threads), ctx.problems)
+    return ExportResult(root, len(threads), ctx.problems, ctx.limits)
+
+
+def check_files(ctx: ExportContext) -> None:
+    """Count what is on the disk: one file for each conversation that wasn't reported as failed."""
+    for fmt, folder in (("json", ctx.root / "Data" / "json"), ("pdf", ctx.root / "PDF")):
+        if fmt in ctx.formats:
+            expected = len(ctx.threads) - sum(p.kind == "conversation" and p.format == fmt for p in ctx.problems)
+            found = sum(p.suffix == f".{fmt}" for p in folder.iterdir())
+            if found != expected:
+                ctx.problems.append(Problem("conversation", "Some conversations",
+                                            f"{expected:,} files were written but {found:,} are in the folder", fmt))
 
 
 def run_export(*args, **kwargs) -> Path:
@@ -240,6 +321,9 @@ def write_report(ctx: ExportContext) -> None:
     if states:
         lines += ["", "Attachments"]
         lines += [f"  {states[s]:,} {text or 'copied'}" for s, text in describe.ATTACHMENT_STATES.items() if states.get(s)]
+    if ctx.made_inert:
+        lines.append(f"  {len(ctx.made_inert):,} of the copied files are web pages or similar, which could run and read this export"
+                     " if opened in a browser. They have .txt added to their names; the content is unchanged.")
 
     lines += ["", "Not written"]
     if ctx.problems:
@@ -250,6 +334,9 @@ def write_report(ctx: ExportContext) -> None:
             lines.append(f"  and {len(ctx.problems) - 500:,} more")
     else:
         lines.append("  Nothing failed.")
+    if ctx.limits:
+        lines += ["", "Written, but not as the phone shows it"]
+        lines += [f"  {p.what} ({(p.format or '').upper()}): {p.reason}" for p in ctx.limits]
 
     accounting = summary["stats"].get("accounting")
     lines += ["", "When the messages were read from the source (all conversations)"]

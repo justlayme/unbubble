@@ -107,6 +107,8 @@ export interface Reaction {
   part: number;
   from_me: boolean;
   sender: string;
+  /** The name, with an address when two people in the conversation share it. */
+  sender_label?: string;
   handle: string | null;
   ts: number | null;
 }
@@ -117,6 +119,8 @@ export interface Message {
   ts: number | null;
   from_me: boolean;
   sender: string;
+  /** The name to show: with an address when two people in the conversation share it. */
+  sender_label?: string;
   sender_id: number | null;
   // Archives made before format 2 didn't record these: null there means unknown.
   /** The address it came from; null when you sent it. */
@@ -132,20 +136,35 @@ export interface Message {
   service: string | null;
   kind: "message" | "system" | "unsent";
   system_text: string | null;
-  event: "poll_vote" | null;
+  /** What the line is about, e.g. "member_left"; "unknown" when Messages used a code we don't know. */
+  event: string | null;
   related_guid: string | null;
   effect: string | null;
   app: string | null;
   /** Null with a `reply_to_guid` means the message replied to isn't in the archive. */
-  reply_to: { guid: string; text: string; sender: string } | null;
+  reply_to: {
+    guid: string;
+    text: string;
+    sender: string;
+    sender_label?: string;
+    /** Set when the words that were answered can't be shown; `text` then says so. */
+    part_state?: "unsent" | "message_unsent" | "unavailable" | null;
+  } | null;
   reply_to_guid: string | null;
   reply_to_part: number | null;
   /** Every wording, grouped by part; text is null when a version couldn't be decoded. */
-  edits: { text: string | null; ts: number | null; part?: number }[] | null;
+  edits: { text: string | null; ts: number | null; part?: number; damaged?: boolean; raw_text?: string }[] | null;
+  /** True for every edited message, also when `edits` is null because no earlier wording is stored. */
+  edited?: boolean;
+  edited_ts?: number | null;
+  /** The address you sent it to, in a conversation with one person. */
+  sent_to?: string | null;
+  /** Set when a message of yours may not have gone out; `notes` explains the first three. */
+  send_state?: "failed" | "failed_but_delivered" | "scheduled" | "unconfirmed" | null;
   is_unsent: boolean;
   unsend: { state: "all" | "part" | "failed"; ts: number | null; parts: number[] | null; failed_parts: number[] | null } | null;
   parts: MessagePart[] | null;
-  notice: "undecodable" | "damaged_text" | "empty" | null;
+  notice: "undecodable" | "damaged_text" | "empty" | "spaces" | null;
   /** Plain sentences explaining anything unusual, ready to show. */
   notes: string[];
   chat_guids?: string[] | null;

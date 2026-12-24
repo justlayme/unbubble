@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -32,25 +33,52 @@ def iso_from_ms(ms: Optional[int]) -> Optional[str]:
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-_NON_DIGIT = re.compile(r"\D+")
+# Marks that are invisible in an address book but would make two equal addresses differ.
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+# Messages adds these to the numbers of filtered senders, e.g. "+15555550123(smsfp)".
+_FILTER_MARK = re.compile(r"\((?:sms[a-z_]+|filtered)\)$", re.I)
+_PHONE = re.compile("[\\s(]*\\+?[\\d\\s()./\u2010-\u2015-]+")
 
 
-def address_key(address: Optional[str]) -> str:
-    """A stable matching key for a phone number or email.
+def _bare(address: str) -> str:
+    return _FILTER_MARK.sub("", _INVISIBLE.sub("", address).strip()).strip()
 
-    Emails are lower-cased. Phone numbers are reduced to digits and matched on their last ten
-    digits, which absorbs country-code and formatting differences between the Messages database
-    and the address book without pulling in carrier-specific rules.
+
+def phone_digits(address: Optional[str]) -> Optional[tuple[str, bool]]:
+    """(digits, whether they start with a country code) if the address looks like a phone number:
+    only digits and the punctuation people write in numbers. "BANK24" is a name, not a number."""
+    bare = _bare(address or "")
+    if not _PHONE.fullmatch(bare):
+        return None
+    international = bare.lstrip(" (").startswith("+")
+    if international:
+        bare = bare.replace("(0)", "")  # "+44 (0)7700 900123": the 0 is only dialled within the country
+    digits = "".join(str(unicodedata.digit(c)) for c in bare if c.isdigit())
+    return (digits, international) if digits else None
+
+
+def address_key(address: Optional[str], region: str = "US") -> str:
+    """Who an address belongs to: two addresses with the same key are the same sender.
+
+    Phone numbers become their full international form, numbers without a country code being read
+    as local to `region`. Everything else (emails, business and text sender names) is the whole
+    address, ignoring case. Nothing is shortened: two senders must never become one.
     """
     if not address:
         return ""
-    address = address.strip()
-    if "@" in address:
-        return address.lower()
-    digits = _NON_DIGIT.sub("", address)
-    if not digits:
-        return address.lower()
-    return digits[-10:] if len(digits) > 10 else digits
+    phone = phone_digits(address)
+    if phone is None:
+        return _bare(address).casefold()
+    digits, international = phone
+    try:
+        import phonenumbers
+
+        parsed = phonenumbers.parse(f"+{digits}" if international else digits, None if international else region)
+        if phonenumbers.is_possible_number(parsed):
+            return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+    except Exception:
+        pass
+    return f"+{digits}" if international else digits
 
 
 def pretty_address(address: Optional[str], region: str = "US") -> str:

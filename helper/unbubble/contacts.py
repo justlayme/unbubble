@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
 
-from .util import address_key
+from .util import address_key, phone_digits
 
 
 @dataclass
@@ -22,11 +22,16 @@ class Contact:
 
 
 class ContactBook:
+    """Finds a contact by address. A number with a country code matches the same full number, or one
+    saved without a country code whose last ten digits agree. Two different country codes never match."""
+
     def __init__(self) -> None:
-        self._by_key: dict[str, Contact] = {}
+        self._ids: set[str] = set()
+        self._exact: dict[str, Contact] = {}
+        self._by_ending: dict[str, list[tuple[str, bool, Contact]]] = {}
 
     def __len__(self) -> int:
-        return len({c.contact_id for c in self._by_key.values()})
+        return len(self._ids)
 
     def add(self, contact_id: str, name: str, addresses: Iterable[str]) -> None:
         name = (name or "").strip()
@@ -34,12 +39,33 @@ class ContactBook:
             return
         contact = Contact(contact_id, name)
         for addr in addresses:
-            key = address_key(addr)
-            if key and key not in self._by_key:
-                self._by_key[key] = contact
+            phone = phone_digits(addr)
+            if phone:
+                self._by_ending.setdefault(phone[0][-10:], []).append((*phone, contact))
+            if not phone or phone[1]:
+                key = address_key(addr)
+                if key:
+                    self._exact.setdefault(key, contact)
+                else:
+                    continue
+            self._ids.add(contact_id)
 
     def lookup(self, address: Optional[str]) -> Optional[Contact]:
-        return self._by_key.get(address_key(address)) if address else None
+        if not address:
+            return None
+        phone = phone_digits(address)
+        if not phone:
+            return self._exact.get(address_key(address))
+        digits, international = phone
+        if international and (found := self._exact.get(address_key(address))):
+            return found
+        candidates = self._by_ending.get(digits[-10:], [])
+        if international:
+            candidates = [c for c in candidates if not c[1]]
+        candidates = [c for c in candidates if c[0] == digits] or candidates
+        if len({c[0] for c in candidates}) > 1 and len({c[2].name for c in candidates}) > 1:
+            return None  # different numbers of different people end alike: showing the number is safer than a guess
+        return candidates[0][2] if candidates else None
 
     # ---- loaders ---------------------------------------------------------------------------
 

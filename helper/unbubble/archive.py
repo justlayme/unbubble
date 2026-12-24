@@ -6,13 +6,15 @@ import json
 import shutil
 import sqlite3
 import time
+import unicodedata
 import uuid
+from collections import Counter
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
 from . import describe
 from .normalize import ARCHIVE_FORMAT
-from .util import data_dir
+from .util import address_key, data_dir
 from .windows_support import stored_file
 
 
@@ -36,6 +38,7 @@ class Archive:
             raise FileNotFoundError(f"No archive {archive_id}")
         self._con: Optional[sqlite3.Connection] = None
         self._version = 0
+        self._labels: dict[int, dict[int, str]] = {}
 
     # ---- lifecycle ------------------------------------------------------------------------
 
@@ -128,7 +131,8 @@ class Archive:
         per_year = [
             {"year": r[0], "count": r[1]} for r in self.con.execute(
                 "SELECT strftime('%Y', ts/1000, 'unixepoch') AS y, COUNT(*) FROM messages"
-                " WHERE ts IS NOT NULL GROUP BY y ORDER BY y"
+                f" WHERE ts IS NOT NULL{' AND send_state IS NOT ?' if self.format_version >= 3 else ''} GROUP BY y ORDER BY y",
+                ("scheduled",) if self.format_version >= 3 else (),
             )
         ]
         return {**self.manifest, "format_version": self.format_version, "stats": meta, "busiest": busiest, "per_year": per_year}
@@ -178,6 +182,35 @@ class Archive:
             out.setdefault(sender, []).append(handle)
         return out
 
+    def merges_addresses(self, thread_id: int) -> bool:
+        """Whether this conversation with one person joins chats with several of their addresses, so
+        that each message has to say which one it was."""
+        if self.format_version < 2:
+            return False
+        rows = self.con.execute(
+            "SELECT DISTINCT c.identifier FROM chats c JOIN threads t ON t.id = c.thread_id WHERE t.id = ? AND NOT t.is_group"
+            " AND EXISTS (SELECT 1 FROM message_chats mc WHERE mc.chat_id = c.id)", (thread_id,))
+        return len({address_key(r[0]) for r in rows if r[0]}) > 1
+
+    def speaker_labels(self, thread_id: int) -> dict[int, str]:
+        """What to call each person in this conversation: their name, with an address when somebody
+        else here has the same name."""
+        if thread_id not in self._labels:
+            source, _, _ = self._in_thread()
+            row = self.con.execute("SELECT participant_ids FROM threads WHERE id = ?", (thread_id,)).fetchone()
+            here = set(json.loads(row[0])) if row else set()
+            here |= {r[0] for r in self.con.execute(f"SELECT DISTINCT m.sender_id {source}", (thread_id,))}
+            here |= {r[0] for r in self.con.execute(
+                "SELECT DISTINCT x.sender_id FROM reactions x JOIN messages m ON m.guid = x.message_guid"
+                f" WHERE m.id IN (SELECT m.id {source})", (thread_id,))}
+            people = {i: p for i, p in self.people().items() if i in here}
+            names = Counter(unicodedata.normalize("NFC", p["name"]).casefold() for p in people.values())
+            self._labels[thread_id] = {
+                i: f"{p['name']} ({p['addresses'][0]})"
+                if names[unicodedata.normalize("NFC", p["name"]).casefold()] > 1 and p["addresses"] else p["name"]
+                for i, p in people.items()}
+        return self._labels[thread_id]
+
     def thread_attachments(self, thread_id: int) -> list[sqlite3.Row]:
         source, ts, mid = self._in_thread()
         return self.con.execute(
@@ -188,7 +221,8 @@ class Archive:
     def _hydrate(self, rows: list[sqlite3.Row], people: dict[int, dict], thread_id: Optional[int] = None) -> list[dict]:
         if not rows:
             return []
-        v2 = self.format_version >= 2
+        v2, v3 = self.format_version >= 2, self.format_version >= 3
+        labels = self.speaker_labels(thread_id) if thread_id is not None else {}
         ids = [r["id"] for r in rows]
         guids = [r["guid"] for r in rows]
         marks = ",".join("?" * len(ids))
@@ -198,6 +232,9 @@ class Archive:
 
         def name_of(row: sqlite3.Row, fallback: str) -> str:
             return "You" if row["from_me"] else people.get(row["sender_id"], {}).get("name", fallback)
+
+        def label_of(row: sqlite3.Row, fallback: str) -> str:
+            return "You" if row["from_me"] else labels.get(row["sender_id"]) or name_of(row, fallback)
 
         atts: dict[int, list[dict]] = {}
         for a in self.con.execute(f"SELECT * FROM attachments WHERE message_id IN ({marks}) ORDER BY id", ids):
@@ -210,7 +247,7 @@ class Archive:
         for x in self.con.execute(f"SELECT * FROM reactions WHERE message_guid IN ({marks}) ORDER BY ts, id", guids):
             reacts.setdefault(x["message_guid"], []).append({
                 "kind": x["kind"], "emoji": x["emoji"], "part": x["part"], "from_me": bool(x["from_me"]),
-                "sender": name_of(x, "Someone"), "handle": x["handle"] if v2 else None, "ts": x["ts"],
+                "sender": name_of(x, "Someone"), "sender_label": label_of(x, "Someone"), "handle": x["handle"] if v2 else None, "ts": x["ts"],
             })
         parents: dict[str, sqlite3.Row] = {}
         reply_guids = list({r["reply_to_guid"] for r in rows if r["reply_to_guid"]})
@@ -219,14 +256,24 @@ class Archive:
                 f"SELECT * FROM messages WHERE guid IN ({','.join('?' * len(reply_guids))})", reply_guids
             ):
                 parents[p["guid"]] = p
+        parent_files: dict[int, list[sqlite3.Row]] = {}
+        for a in self.con.execute(
+            f"SELECT message_id, guid, name FROM attachments WHERE message_id IN ({','.join('?' * len(parents))}) ORDER BY id",
+            [p["id"] for p in parents.values()],
+        ):
+            parent_files.setdefault(a["message_id"], []).append(a)
         chats: dict[int, list[str]] = {}
+        sent_to: dict[int, list[str]] = {}  # by the chats of this conversation, when it is with one person
         threads: dict[int, list[int]] = {}
         if v2:
-            for mid, guid in self.con.execute(
-                "SELECT mc.message_id, c.guid FROM message_chats mc JOIN chats c ON c.id = mc.chat_id"
-                f" WHERE mc.message_id IN ({marks}) ORDER BY c.id", ids
+            for mid, guid, identifier, here in self.con.execute(
+                "SELECT mc.message_id, c.guid, c.identifier, c.thread_id = ? AND NOT t.is_group FROM message_chats mc"
+                " JOIN chats c ON c.id = mc.chat_id LEFT JOIN threads t ON t.id = c.thread_id"
+                f" WHERE mc.message_id IN ({marks}) ORDER BY c.id", [thread_id, *ids]
             ):
                 chats.setdefault(mid, []).append(guid)
+                if here and identifier and identifier not in sent_to.setdefault(mid, []):
+                    sent_to[mid].append(identifier)
             for mid, tid in self.con.execute(
                 f"SELECT message_id, thread_id FROM thread_messages WHERE message_id IN ({marks}) ORDER BY thread_id", ids
             ):
@@ -236,13 +283,33 @@ class Archive:
             p = parents.get(guid)
             if p is None:
                 return None
-            text = p["text"]
+            files = parent_files.get(p["id"], [])
+            text, state = p["text"], None
+            if not text:
+                text = "Attachment" if files else f"[{p['app']}]" if p["app"] else ""
             parts = {x["part"]: x for x in (loads(p["parts"]) if v2 else None) or []}
-            if part in parts and parts[part]["text"] is not None:
-                text = parts[part]["text"].strip()  # the part that was answered, not the whole message
-            fallback = "Attachment" if p["attachment_count"] else f"[{p['app']}]" if p["app"] else ""
-            return {"guid": guid, "text": text or fallback, "sender": name_of(p, "Someone")}
+            answered = parts.get(part)
+            if p["kind"] == "unsent":
+                state = "message_unsent"
+            elif part is not None and (parts or part != 0 or "\ufffc" in (p["raw_text"] or "").strip("\ufffc")):
+                # Only a part was answered. Quoting the rest of the message would put words in the
+                # answer that it wasn't about.
+                if answered and answered["state"] == "unsent":
+                    state = "unsent"
+                elif answered and answered.get("attachment_guid"):
+                    name = next((f["name"] for f in files if f["guid"] == answered["attachment_guid"]), None)
+                    text = f"Attachment: {name}" if name else "Attachment"
+                elif answered and (answered["text"] or "").strip():
+                    text = answered["text"].strip()
+                else:
+                    state = "unavailable"
+            if state:
+                text = describe.REPLY_PARTS[state][0]
+            return {"guid": guid, "text": text, "sender": name_of(p, "Someone"), "sender_label": label_of(p, "Someone"),
+                    "part_state": state}
 
+        found = self.con.execute("SELECT is_group FROM threads WHERE id = ?", (thread_id,)).fetchone()
+        in_group = bool(found and found[0])
         out = []
         for r in rows:
             kind, unsend = r["kind"], loads(r["unsend"]) if v2 else None
@@ -252,9 +319,10 @@ class Archive:
                 kind = "message" if r["text"] else "unsent"
                 unsend = {"state": state, "ts": None, "parts": None, "failed_parts": None}
             reply_guid, reply_part = r["reply_to_guid"], r["reply_to_part"] if v2 else None
+            unsent_edit = (unsend or {}).get("state") in ("all", "part")
             m = {
                 "id": r["id"], "guid": r["guid"], "ts": r["ts"], "from_me": bool(r["from_me"]),
-                "sender": name_of(r, "Unknown"), "sender_id": r["sender_id"],
+                "sender": name_of(r, "Unknown"), "sender_label": label_of(r, "Unknown"), "sender_id": r["sender_id"],
                 "handle": r["handle"] if v2 else None, "handle_service": r["handle_service"] if v2 else None,
                 "account": r["account"] if v2 else None, "line": r["line"] if v2 else None,
                 "text": r["text"], "raw_text": (r["raw_text"] if r["raw_text"] is not None else r["text"]) if v2 else None,
@@ -263,7 +331,17 @@ class Archive:
                 "related_guid": r["related_guid"] if v2 else None, "effect": r["effect"], "app": r["app"],
                 "reply_to": quoted(reply_guid, reply_part) if reply_guid else None,
                 "reply_to_guid": reply_guid, "reply_to_part": reply_part,
-                "edits": loads(r["edits"]), "is_unsent": kind == "unsent", "unsend": unsend,
+                "edits": loads(r["edits"]),
+                # Messages also sets the edit date when a message, or part of it, is unsent.
+                "edited": bool(r["edits"] or (v3 and r["edited_ts"] and not unsent_edit)),
+                "edited_ts": r["edited_ts"] if v3 else None, "edit_record": r["edit_record"] if v3 else None,
+                "sent_to": ", ".join(sent_to.get(r["id"], [])) or (r["sent_to"] if v3 and not in_group else None)
+                if r["from_me"] and kind != "system" else None,
+                "send_state": r["send_state"] if v3 else None, "send": loads(r["send"]) if v3 else None,
+                "item": loads(r["item"]) if v3 else None,
+                "lost_attachments": r["lost_attachments"] or 0 if v3 else 0,
+                "hidden_attachments": loads(r["hidden_attachments"]) if v3 else None,
+                "is_unsent": kind == "unsent", "unsend": unsend,
                 "parts": loads(r["parts"]) if v2 else None, "notice": r["notice"] if v2 else None,
                 "is_audio": bool(r["is_audio"]), "read_ts": r["read_ts"], "delivered_ts": r["delivered_ts"],
                 "attachments": atts.get(r["id"], []), "reactions": reacts.get(r["guid"], []),

@@ -7,14 +7,13 @@ export date and page number.
 
 from __future__ import annotations
 
-import os
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
@@ -22,6 +21,8 @@ from reportlab.platypus import Flowable, Image, KeepTogether, Paragraph, SimpleD
 
 from .. import describe
 from ..media import browser_image, is_image
+from . import Problem
+from .bidi import base_level, isolated
 from .pdf_text import LEGEND, Fonts
 
 INK = colors.HexColor("#16181D")
@@ -75,7 +76,24 @@ def write_pdfs(ctx, progress) -> None:
         partial = out_dir / f"{ctx.thread_dirs[t['id']]}.part"
         with ctx.conversation(t, "pdf", lambda partial=partial: partial.unlink(missing_ok=True)):
             _write_thread_pdf(ctx, t, partial, fonts, styles, thumbs, source, exported)
-            os.replace(partial, out_dir / f"{ctx.thread_dirs[t['id']]}.pdf")
+            ctx.place(partial, out_dir / f"{ctx.thread_dirs[t['id']]}.pdf")
+            limits = _limits(fonts)
+            if limits:
+                html = " The HTML copy in this export shows them." if "html" in ctx.formats else ""
+                ctx.limits.append(Problem("conversation", t["title"], " ".join(limits) + html, "pdf"))
+
+
+def _limits(fonts: Fonts) -> list[str]:
+    """Sentences on what the document just made doesn't show as a phone does."""
+    out = []
+    if fonts.unshaped:
+        out.append(f"The {', '.join(sorted(fonts.unshaped))} writing is drawn letter by letter, without joining or "
+                   "rearranging the letters as this writing needs. Every letter is there, but it doesn't look right.")
+    if fonts.undrawn:
+        n, different = sum(fonts.undrawn.values()), len(fonts.undrawn)
+        out.append(f"{n:,} character{'s' if n != 1 else ''} ({different:,} different) couldn't be drawn with the fonts on "
+                   "this computer, and show as a box or a name in brackets.")
+    return out
 
 
 class Bubble(Flowable):
@@ -110,19 +128,30 @@ class Bubble(Flowable):
         self.paragraph.drawOn(c, self.PAD_X, self.PAD_BOTTOM)
 
 
-def _bubble(text_markup: str, style: ParagraphStyle, mine: bool, max_w: float, plain: str, fonts: Fonts) -> Bubble:
+def _bubble(subject: Optional[str], text: Optional[str], style: ParagraphStyle, mine: bool, max_w: float, fonts: Fonts) -> Bubble:
+    plain = "\n".join(x for x in (subject, text) if x)
     # One extra point, so rounding never wraps a line that fits.
-    width = min(max_w, fonts.width(plain, style.fontSize) + 2 * Bubble.PAD_X + 1)
-    return Bubble(Paragraph(text_markup, style), max(width, 24), mine)
+    width = max(24, min(max_w, fonts.width(plain, style.fontSize) + 2 * Bubble.PAD_X + 1))
+    inner = width - 2 * Bubble.PAD_X - 0.5
+    lines = [f"<b>{fonts.markup(subject, inner, style.fontSize, bold=True)}</b>"] if subject else []
+    if text:
+        lines.append(fonts.markup(text, inner, style.fontSize))
+    if any(base_level(line) for line in plain.split("\n")):
+        style = ParagraphStyle(f"{style.name}_rtl", style, alignment=TA_RIGHT)
+    return Bubble(Paragraph("<br/>".join(lines), style), width, mine)
 
 
 def _edit_lines(m: dict) -> list[str]:
     several = len({v.get("part") for v in m["edits"] or []}) > 1
+    edited = "edited"
+    if m["edited_ts"] and m["edited"]:
+        same_day = _fmt_day(m["edited_ts"]) == _fmt_day(m["ts"])
+        edited += f" {'' if same_day else _fmt_day(m['edited_ts']) + ' at '}{_fmt_time(m['edited_ts'])}"
     lines = []
     for part, versions in describe.earlier_versions(m):
-        what = f"edited; earlier versions of part {part + 1}" if several and part is not None else "edited; earlier versions"
-        lines.append(f"{what}: " + " / ".join(describe.version_text(v) for v in versions))
-    return lines
+        what = f"{edited}; earlier versions" + (f" of part {part + 1}" if several and part is not None else "")
+        lines.append(f"{what}: " + " / ".join(isolated(describe.version_text(v)) for v in versions))
+    return lines or ([edited] if m["edited"] and m["edited_ts"] else [])
 
 
 def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source: str, exported: str) -> None:
@@ -147,17 +176,23 @@ def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source
     doc = SimpleDocTemplate(str(path), pagesize=LETTER, leftMargin=margin, rightMargin=margin,
                             topMargin=0.65 * inch, bottomMargin=0.8 * inch, title=title,
                             author="Unbubble", subject=f"Messages with {title}", creator="Unbubble")
-    fonts.substituted = False
-    several = ctx.several_addresses(t)
-    story: list = [Paragraph(fonts.markup(title), st["title"])]
+    fonts.start_document()
+    address = ctx.address_shower(t)
+
+    def line(text: str, style: str, bold: bool = False) -> Paragraph:
+        """One of our own lines, with names and quotations in it: always from left to right."""
+        return Paragraph(fonts.markup(text, frame_w - 1, st[style].fontSize, base=0, bold=bold), st[style])
+
+    story: list = [line(title, "title", bold=True)]
     people = "<br/>".join(
-        fonts.markup(f"{p['name']} — {', '.join(p['addresses'])}") for p in t["participants"]
+        fonts.markup(f"{isolated(p['name'])} — {', '.join(p['addresses'])}", frame_w - 1, st["meta"].fontSize, base=0)
+        for p in t["participants"]
     )
     first, last = _fmt_day(t["first_ts"]), _fmt_day(t["last_ts"])
     story.append(Paragraph(
         f"{people}<br/><br/>{t['message_count']:,} messages ({t['from_me_count']:,} sent by you), "
         f"{t['attachment_count']:,} attachments<br/>{escape(first)} to {escape(last)}<br/>"
-        f"Source: {fonts.markup(source)}. Times shown in this computer's time zone.", st["meta"]))
+        f"Source: {fonts.markup(source, base=0)}. Times shown in this computer's time zone.", st["meta"]))
     legend_at = len(story)
     story.append(Spacer(1, 14))
 
@@ -170,56 +205,57 @@ def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source
             last_day = day
             prev_sender = None
         if m["kind"] == "system":
-            story.append(Paragraph(fonts.markup(f"{m['system_text'] or ''}  {_fmt_time(m['ts'])}"), st["sys"]))
+            story.append(line(f"{isolated(m['system_text'] or '')}  {_fmt_time(m['ts'])}", "sys"))
             prev_sender = None
             continue
         mine = m["from_me"]
         block: list = []
-        if t["is_group"] and not mine and prev_sender != m["sender"]:
-            block.append(Paragraph(fonts.markup(m["sender"]), st["who"]))
-        prev_sender = "me" if mine else m["sender"]
-        small = st["time_r" if mine else "time_l"]
+        speaker = "me" if mine else (m["sender_id"] or m["handle"], m["sender_label"])
+        if t["is_group"] and not mine and prev_sender != speaker:
+            block.append(line(m["sender_label"], "who", bold=True))
+        prev_sender = speaker
+        small = "time_r" if mine else "time_l"
         if m["reply_to"]:
-            quote = f"Replying to {m['reply_to']['sender']}: {(m['reply_to']['text'] or '')[:120]}"
-            block.append(Paragraph(fonts.markup(quote), small))
+            quoted = " ".join((m["reply_to"]["text"] or "")[:120].split("\n"))
+            block.append(line(f"Replying to {isolated(m['reply_to']['sender_label'])}: {isolated(quoted)}", small))
         for a in m["attachments"]:
-            block.append(_attachment_flowable(ctx, a, mine, st, fonts, thumbs))
-        plain = "\n".join(x for x in (m["subject"], m["text"]) if x)
-        if plain:
-            mark = "<br/>".join(x for x in (f"<b>{fonts.markup(m['subject'])}</b>" if m["subject"] else "",
-                                            fonts.markup(m["text"] or "")) if x)
-            block.append(_bubble(mark, st["mine" if mine else "theirs"], mine, max_bubble, plain, fonts))
+            block += _attachment_flowables(ctx, a, mine, line, thumbs)
+        if m["subject"] or m["text"]:
+            block.append(_bubble(m["subject"], m["text"], st["mine" if mine else "theirs"], mine, max_bubble, fonts))
         if m["kind"] == "unsent":
-            block.append(Paragraph(fonts.markup(f"{'You' if mine else m['sender']} unsent a message"), small))
+            block.append(line(f"{isolated(m['sender_label'])} unsent a message", small))
         if m["app"] and m["app"] != "link":
-            block.append(Paragraph(fonts.markup(f"[{m['app']}]"), small))
+            block.append(line(f"[{m['app']}]", small))
         for note in m["notes"]:
-            block.append(Paragraph(fonts.markup(f"[{note}]"), small))
-        details = [_fmt_time(m["ts"])]
-        if m["sender_id"] in several and m["handle"]:
-            details.append(f"from {m['handle']}")
+            block.append(line(f"[{note}]", small))
+        details = [_fmt_time(m["ts"]), address(m)]
         if m["service"] and m["service"] != "iMessage":
             details.append(m["service"])
         if m["effect"]:
             details.append(f"sent with {m['effect']}")
         if m["reactions"]:
-            details.append("reactions: " + ", ".join(f"{r['emoji'] or r['kind']} {r['sender']}" for r in m["reactions"]))
+            details.append("reactions: " + ", ".join(f"{r['emoji'] or r['kind']} {isolated(r['sender_label'])}" for r in m["reactions"]))
         details += _edit_lines(m)
-        block.append(Paragraph(fonts.markup("  ·  ".join(d for d in details if d)), small))
+        block.append(line("  ·  ".join(d for d in details if d), small))
         block.append(Spacer(1, 5))
-        if len(block) <= 5 and len(plain) <= LONG_TEXT:
+        if len(block) <= 5 and len(m["subject"] or "") + len(m["text"] or "") <= LONG_TEXT:
             story.append(KeepTogether(block))
         else:
             story.extend(block)
     if fonts.substituted:
         story.insert(legend_at, Paragraph(LEGEND, st["meta"]))
+    for limit in _limits(fonts):
+        story.insert(legend_at, Paragraph(f"<b>Please note:</b> {escape(limit)}", st["meta"]))
     doc.build(story, onFirstPage=on_page, onLaterPages=on_page)
 
 
-def _attachment_flowable(ctx, a: dict, mine: bool, st, fonts: Fonts, thumbs: Path):
-    label_style = st["time_r" if mine else "time_l"]
-    if a["missing"]:
-        return Paragraph(fonts.markup(f"[{ctx.attachment_label(a)}]"), label_style)
+def _attachment_flowables(ctx, a: dict, mine: bool, line: Callable[..., Paragraph], thumbs: Path) -> list[Flowable]:
+    """The photo, or a line about the file. What was left out of the export stays out of the PDF too."""
+    small = "time_r" if mine else "time_l"
+    state = ctx.attachment_state(a)
+    if state not in ("copied", "copy_failed"):
+        return [line(f"[{ctx.attachment_label(a)}]", small)]
+    label = f"{a['name'] or 'Attachment'} — saved as {ctx.copied[a['id']]}" if state == "copied" else ctx.attachment_label(a)
     found = ctx.archive.attachment_path(a["id"])
     if found and is_image(found[0], found[1]):
         img = browser_image(found[0], found[1], thumbs, max_edge=900)
@@ -229,9 +265,7 @@ def _attachment_flowable(ctx, a: dict, mine: bool, st, fonts: Fonts, thumbs: Pat
                 scale = min(200 / flow.imageWidth, 240 / flow.imageHeight, 1)
                 flow.drawWidth, flow.drawHeight = flow.imageWidth * scale, flow.imageHeight * scale
                 flow.hAlign = "RIGHT" if mine else "LEFT"
-                return flow
+                return [flow] if state == "copied" else [flow, line(f"[{label}]", small)]
             except Exception:
                 pass
-    rel = ctx.copied.get(a["id"])
-    label = f"{a['name'] or 'Attachment'} — saved as {rel}" if rel else ctx.attachment_label(a)
-    return Paragraph(fonts.markup(f"[Attachment: {label}]"), label_style)
+    return [line(f"[Attachment: {label}]", small)]
