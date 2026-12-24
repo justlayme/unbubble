@@ -18,6 +18,8 @@ enum Theme {
     static let action = Font.system(size: 14, weight: .bold, design: .monospaced)
     /// Textimony's own gold, for its card.
     static let gilt = Color(red: 212 / 255, green: 175 / 255, blue: 98 / 255)
+    /// Lect's lilac, for its card (8.9:1 on ground).
+    static let lilac = Color(red: 190 / 255, green: 160 / 255, blue: 255 / 255)
 
     /// UI tests and screenshots turn on Differentiate Without Color's shapes with
     /// `-ub-dwc` (the Simulator has no switch for it). Always off in a release build.
@@ -54,6 +56,12 @@ struct ScaledFont: ViewModifier {
     }
 }
 
+extension DynamicTypeSize {
+    /// Whether the start, with what has to be read before it, can stay at the foot of the
+    /// screen. In larger text it fills a small iPhone's, so it goes on the page.
+    var pinsStart: Bool { self < .xLarge }
+}
+
 extension View {
     /// `Theme.label`, scaled with the text size.
     func labelFont() -> some View { modifier(ScaledFont(11, weight: .semibold, design: .monospaced, relativeTo: .caption2)) }
@@ -65,14 +73,14 @@ extension View {
 struct SmallLabel: View {
     let text: String
     var color = Theme.dim
-    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        // One line, as before, until an accessibility text size needs more. VoiceOver
-        // reads the words as written, not spelt out in capitals.
+        // One line where it fits, and a second rather than a cut-off word where it doesn't:
+        // "From the makers of The Grey Mirror" ran out of room at XXXL, which isn't one of
+        // the accessibility sizes. VoiceOver reads the words as written, not spelt out in
+        // capitals.
         Text(text.uppercased()).labelFont().kerning(1.6).foregroundStyle(color)
-            .lineLimit(textSize.isAccessibilitySize ? nil : 1)
-            .fixedSize(horizontal: false, vertical: textSize.isAccessibilitySize)
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(text)
     }
 }
@@ -182,3 +190,12 @@ struct OfferCard<Content: View>: View {
             .overlay(alignment: .leading) { Rectangle().fill(accent).frame(width: 3) }
     }
 }
+
+/// What the app is running on, as its sentences call it.
+let deviceName: String = {
+    var system = utsname()
+    uname(&system)
+    let machine = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? machine
+    return model.hasPrefix("iPad") ? "iPad" : "iPhone"
+}()

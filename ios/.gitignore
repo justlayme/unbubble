@@ -4,3 +4,7 @@ DerivedData/
 .DS_Store
 Unbubble.xcodeproj/
 *.shortcut
+build/
+*.xcarchive
+DerivedData/
+.DS_Store
