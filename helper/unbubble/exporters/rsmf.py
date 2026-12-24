@@ -316,7 +316,7 @@ class _Conversation:
         subject = f"{self.title}{', ' + what if what else ''}"
         boundary = f"rsmf-{uuid.uuid4().hex}"
         clock = self.ctx.clock
-        text = [subject, f"Times are in the time zone {clock.zone_name}."] + ([x] if (x := self.ctx.excerpt(self.t)) else [])
+        text = [subject, f"{describe.time_zone(clock.zone_name)}."] + ([x] if (x := self.ctx.excerpt(self.t)) else [])
         if any(m["kind"] == "system" for m in part.messages):
             text.append(f'In lines about the conversation, "You" is {self.owner}.')
         for m in part.messages:

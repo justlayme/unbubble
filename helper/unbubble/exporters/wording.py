@@ -70,10 +70,11 @@ def unsent_line(m: dict, clock) -> str:
     return "This message was unsent" + (f", {when}" if when else "")
 
 
-def reply_line(m: dict) -> str:
+def reply_line(m: dict, number: bool = True) -> str:
     if not m["reply_to"]:
         return ""  # when it answers something that isn't here, a note says so
-    return f"Replying to {one_line(m['reply_to']['sender_label'])}: {one_line(m['reply_to']['text'])}"
+    which = f"No. {m['reply_to']['id']}, " if number else ""
+    return f"Replying to {which}{one_line(m['reply_to']['sender_label'])}: {one_line(m['reply_to']['text'])}"
 
 
 def set_in(text: str, by: str = "    ") -> list[str]:
@@ -93,13 +94,13 @@ def message_lines(m: dict, clock, fields: tuple[str, ...], attachment: Callable[
     if "service" in fields and m["service"]:
         head.append(m["service"])
     if "id" in fields:
-        head.append(f"id {m['id']}")
+        head.append(f"No. {m['id']}")
     out = ["  |  ".join(head) or "Message"]
 
     def detail(text: str) -> None:
         out.append(f"  * {one_line(text)}")
 
-    if "reply" in fields and (reply := reply_line(m)):
+    if "reply" in fields and (reply := reply_line(m, "id" in fields)):
         detail(reply)
     if "subject" in fields and m["subject"]:
         detail("Subject:")

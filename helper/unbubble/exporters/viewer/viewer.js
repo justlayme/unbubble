@@ -168,6 +168,7 @@
       return frag;
     }
     const wrap = el("div", "msg" + (m.me ? " me" : ""));
+    if (m.n) wrap.title = "No. " + m.n; // the message's number, the same in every format
     const showWho = current.group && !m.me && (!prev || prev.i !== m.i || prev.s !== m.s || prev.me || prev.k === "system");
     if (showWho) wrap.append(el("div", "who", m.s));
     if (m.r) wrap.append(el("div", "quote", "↩ " + m.r.s + ": " + (m.r.x || "")));

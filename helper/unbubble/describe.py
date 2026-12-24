@@ -70,6 +70,15 @@ OTHER_COUNTS = {
 }
 
 
+MESSAGE_NUMBERS = ("The number of a message is the same in every format of this export: No. in documents, message_id in tables, id in the "
+                   "JSON. Numbers are given for the whole archive, so some can be missing here.")
+
+
+def time_zone(name: str) -> str:
+    """Said by every format, in the same words."""
+    return f"Times are in the time zone {name}"
+
+
 def excerpt(shown: int, left_out: int) -> str:
     """Said wherever a conversation is shown that isn't whole."""
     total = shown + left_out

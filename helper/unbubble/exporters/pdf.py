@@ -15,6 +15,7 @@ import csv
 import math
 import os
 import shutil
+import threading
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -172,7 +173,39 @@ class _Bates:
         return f"{self.s.bates_prefix}{self.next - 1:0{self.s.bates_digits}d}"
 
 
+# Fonts are shared and remember what the document being made needed, so there is one PDF at a time.
+_ONE_AT_A_TIME = threading.Lock()
+
+
+class _Enough(Exception):
+    """A preview has the pages it wants."""
+
+
+def preview(ctx, settings: Settings, pages: int) -> dict:
+    """See `exporters.preview_pdf`."""
+    with _ONE_AT_A_TIME:
+        combined = settings.files == "combined"
+        work = _Work(ctx, ctx.root, "Preview", Fonts.get(), settings, _Bates(settings), ctx.threads if combined else ctx.threads[:1], pages)
+        try:
+            for t in work.conversations:
+                work.conversation(t, lambda n: None)
+            work.finish()
+        except _Enough:
+            work.stop_here()
+        except BaseException:
+            work.abandon()
+            raise
+        part = work.parts[0]
+        return {"pdf": part.path.read_bytes(), "pages": part.pages, "conversation": None if work.combined else ctx.threads[0]["title"],
+                "more": work.cut}
+
+
 def write_pdfs(ctx, settings: Settings, progress) -> None:
+    with _ONE_AT_A_TIME:
+        _write_pdfs(ctx, settings, progress)
+
+
+def _write_pdfs(ctx, settings: Settings, progress) -> None:
     out_dir = ctx.root / "PDF"
     out_dir.mkdir(parents=True, exist_ok=True)
     fonts, bates = Fonts.get(), _Bates(settings)
@@ -331,7 +364,8 @@ _HOW = {
 
 
 class _Work:
-    def __init__(self, ctx, out_dir: Path, base: str, fonts: Fonts, s: Settings, bates: _Bates, conversations: list[dict]) -> None:
+    def __init__(self, ctx, out_dir: Path, base: str, fonts: Fonts, s: Settings, bates: _Bates, conversations: list[dict],
+                 only_pages: Optional[int] = None) -> None:
         self.ctx, self.out_dir, self.base, self.fonts, self.s, self.bates = ctx, out_dir, base, fonts, s, bates
         self.conversations, self.combined = conversations, s.files == "combined" and len(conversations) > 1
         self.look = PALETTES[s.colors]
@@ -355,6 +389,7 @@ class _Work:
         source = ctx.archive.manifest
         self.source = source.get("device_name") or source.get("label") or "Messages"
         self.exported = f"{ctx.clock.day(ctx.exported_at).partition(', ')[2]} at {ctx.clock.time(ctx.exported_at)}"
+        self.only_pages, self.cut = only_pages, False  # for a preview: stop after these; whether there was more
         self.parts: list[_Part] = []
         self.canvas: Optional[DiskCanvas] = None
         self.thread: Optional[dict] = None
@@ -380,6 +415,8 @@ class _Work:
 
     def begin(self) -> None:
         """A new file, up to where its first message goes."""
+        if self.only_pages and self.parts:
+            raise _Enough
         self.parts.append(_Part(self.out_dir / f"{len(self.parts) + 1}.part", len(self.parts) + 1, self.split_month))
         self.canvas = DiskCanvas(self.part.path, self.page_size)
         self.photos: list[tuple] = []  # (message, attachment, picture, which of how many) for the appendix
@@ -395,6 +432,8 @@ class _Work:
         self.front_pages = self.part.pages
 
     def new_page(self) -> None:
+        if self.only_pages and self.part.pages >= self.only_pages:
+            raise _Enough
         self.part.pages += 1
         number = self.bates.take() if self.s.bates else ""
         self.part.bates = (self.part.bates[0] or number, number)
@@ -437,7 +476,8 @@ class _Work:
 
                     def draw() -> None:
                         c.setFillColor(look.quiet)
-                        line = fonts.fit(f"Page {number:,} of {s.first_page + part.closed_pages - 1:,}", 7.5, 200)
+                        last = "…" if self.cut else f"{s.first_page + part.closed_pages - 1:,}"
+                        line = fonts.fit(f"Page {number:,} of {last}", 7.5, 200)
                         fonts.draw(c, -line.width, 0, [line], 7.5, 10)
 
                     c.later(self.right, y, draw)
@@ -543,6 +583,16 @@ class _Work:
         self.close_part(last=True)
         self._stop()
 
+    def stop_here(self) -> None:
+        """Close a preview after its last page. If the file ended by itself, its numbers are the real ones."""
+        self._stop()
+        if self.canvas:
+            self.cut, self.part.closed_pages = True, self.part.pages
+            self.canvas.close()
+            self.canvas = None
+        else:
+            self.cut = True  # the first file is whole, and there are more
+
     def _stop(self) -> None:
         if self.pool:
             self.pool.shutdown(wait=True, cancel_futures=True)
@@ -618,12 +668,15 @@ class _Work:
 
         def fill(canvas, fonts, x, top, width) -> None:
             facts = []
-            if s.splits:
+            if self.cut:
+                facts = ["…"]
+            elif s.splits:
                 which = "" if not part.is_last else ", the last one" if part.number > 1 else ", the only one"
                 facts.append(f"File {part.number}{which}")
             spans = list(part.spans.values())
-            facts.append(f"{describe.counted(part.closed_pages, 'page')}, {describe.counted(sum(x.messages for x in spans), 'message')}")
-            if s.splits and spans:
+            if not self.cut:
+                facts.append(f"{describe.counted(part.closed_pages, 'page')}, {describe.counted(sum(x.messages for x in spans), 'message')}")
+            if s.splits and spans and not self.cut:
                 first, last = spans[0].first, spans[-1].last
                 if part.goes_on:
                     facts.append("starts with the rest of " + (f"No. {first['id']}" if s.numbered else "a message"))
@@ -634,7 +687,7 @@ class _Work:
                 else:
                     facts.append(f"{len(spans)} conversations")
             if s.bates:
-                facts.append(f"Bates {part.bates[0]} to {part.bates[1]}")
+                facts.append(f"Bates {part.bates[0]} to {'…' if self.cut else part.bates[1]}")
             lines = self.listed(facts, size, width - indent)[:4]
             canvas.setFillColor(self.look.quiet)
             y = -gap - leading + (leading - size) / 2 + size * 0.2
@@ -677,7 +730,7 @@ class _Work:
         read = f"on {self.day_of(source['created'])}" if source.get("created") else ""
         said = " ".join(x for x in (how, read) if x)
         return [("Source", ["  ·  ".join(dict.fromkeys(device))] + ([said[0].upper() + said[1:]] if said else [])),
-                ("Time zone", f"Times are in the time zone {ctx.clock.zone_name}."),
+                ("Time zone", f"{describe.time_zone(ctx.clock.zone_name)}."),
                 ("Made", f"By Unbubble {__version__} on {self.exported}")]
 
     def about_filter(self, excerpt: str) -> list[tuple[str, list[str] | str]]:
@@ -801,7 +854,7 @@ class _Work:
 
             def page(canvas, fonts, x, top, width, t=t) -> None:
                 at = self.starts.get(t["id"])
-                text = "not in this file" if at is None or at[0] != part.number else f"{at[1]:,}"
+                text = "…" if self.cut and at is None else "not in this file" if at is None or at[0] != part.number else f"{at[1]:,}"
                 line = fonts.fit(text, 9, 80)
                 canvas.setFillColor(self.look.text)
                 fonts.draw(canvas, width - line.width, -9.85, [line], 9, 14)

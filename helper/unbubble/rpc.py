@@ -11,10 +11,13 @@ import asyncio
 import base64
 import os
 import platform
+import shutil
 import sys
+import threading
 import traceback
+from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Coroutine, Optional
 
 from . import PROTOCOL_VERSION, __version__, device_store
 from .archive import Archive, ArchiveTooNew
@@ -178,8 +181,9 @@ class Rpc:
 
     # ---- capture --------------------------------------------------------------------------
 
-    def _start_job(self, kind: str, coro: Awaitable[str]) -> None:
+    def _start_job(self, kind: str, coro: Coroutine[Any, Any, str]) -> None:
         if HUB.job and not HUB.job.done():
+            coro.close()
             raise RpcError("busy", f"A {HUB.job_kind} is already running")
 
         async def runner() -> None:
@@ -254,7 +258,6 @@ class Rpc:
         self, path: Optional[str] = None, udid: Optional[str] = None, device_path: Optional[str] = None,
         recorded_at: Optional[str] = None, upload_id: Optional[str] = None,
     ) -> dict:
-        import threading
         from datetime import datetime
 
         from .recording import pull_device_video, read_recording, recording_created_at, write_archive
@@ -503,6 +506,26 @@ class Rpc:
         chosen = ExportOptions.from_dict({} if options is None else options)
         return await asyncio.to_thread(lambda: plan(HUB.archive(archive_id), chosen))
 
+    async def m_export_preview_pages(self, archive_id: str, options: Optional[dict] = None, pages: int = 4,
+                                     thread_id: Optional[int] = None) -> dict:
+        """The first pages of the PDF with these options, as a PDF in base64; nothing is saved."""
+        from .exporters import preview_pdf
+        from .options import ExportOptions
+
+        chosen = ExportOptions.from_dict({} if options is None else options)
+        if HUB.job_kind == "export" and HUB.job and not HUB.job.done():
+            raise RpcError("busy", "An export is running")
+
+        def make() -> dict:
+            worker = Archive(archive_id)  # its own connection, so that the page can go on browsing
+            try:
+                return preview_pdf(worker, chosen, max(1, min(int(pages), 12)), thread_id)
+            finally:
+                worker.close()
+
+        found = await asyncio.to_thread(make)
+        return {**found, "pdf": base64.b64encode(found["pdf"]).decode("ascii")}
+
     async def m_export_start(
         self, archive_id: str, options: Any = _ABSENT, destination: Optional[str] = None,
         formats: Any = _ABSENT, thread_ids: Any = _ABSENT, include_attachments: Any = _ABSENT,
@@ -510,7 +533,7 @@ class Rpc:
         """`options` is an `ExportOptions` as JSON. Pages made for Unbubble 1.2 send `formats`,
         `thread_ids` and `include_attachments` instead: there too, leaving `thread_ids` out saves
         every conversation, and an empty list or null is an error."""
-        from .exporters import NOTHING, check, export, plan
+        from .exporters import NOTHING, Stopped, check, export, plan
         from .options import ExportOptions
 
         older = {k: v for k, v in (("formats", formats), ("include_attachments", include_attachments)) if v is not _ABSENT}
@@ -526,21 +549,36 @@ class Rpc:
             raise NothingSelected(NOTHING)
         dest = Path(destination).expanduser() if destination else default_export_dir()
         loop = asyncio.get_running_loop()
+        stop = threading.Event()
 
         def progress(fraction: float, message: str) -> None:
             loop.call_soon_threadsafe(HUB.broadcast, "export.progress", {"fraction": round(fraction, 4), "message": message})
 
-        async def job() -> str:
+        def work() -> Any:
             # Exporters use their own connection so the UI can keep browsing while they run.
             worker = Archive(archive_id)
             try:
-                result = await asyncio.to_thread(export, worker, dest, chosen, progress)
+                return export(worker, dest, chosen, progress, stop.is_set)
+            except Stopped:
+                return None
             finally:
                 worker.close()
+
+        async def job() -> str:
+            working = asyncio.ensure_future(asyncio.to_thread(work))
+            try:
+                result = await asyncio.shield(working)
+            except asyncio.CancelledError:
+                stop.set()
+                # Only when it has really stopped, and removed its folder, is there room for another export.
+                await asyncio.wait([working])
+                raise
             HUB.exported.add(str(result.root.resolve()))
-            problems = result.problem_dicts()
-            HUB.broadcast("export.saved", {"path": str(result.root), "problems": problems[:50], "problem_count": len(problems),
-                                           "messages": result.messages, "left_out": result.left_out, "record": result.record or None})
+            problems, limits = result.problem_dicts(), [asdict(x) for x in result.limits]
+            HUB.broadcast("export.saved", {
+                "path": str(result.root), "formats": list(chosen.formats), "messages": result.messages, "conversations": result.threads,
+                "left_out": result.left_out, "problems": problems[:50], "problem_count": len(problems), "limits": limits[:50],
+                "limit_count": len(limits), "record": result.record or None})
             return archive_id
 
         self._start_job("export", job())
@@ -555,7 +593,19 @@ class Rpc:
 
     async def m_export_check_folder(self, path: str) -> dict:
         p = Path(path).expanduser()
-        return {"path": str(p), "cloud_synced": win.is_cloud_synced(p), "exists": p.exists()}
+        there = next((x for x in (p, *p.parents) if x.exists()), None)
+        try:
+            free = await asyncio.to_thread(lambda: shutil.disk_usage(there).free) if there else None
+        except OSError:
+            free = None
+        return {"path": str(p), "cloud_synced": win.is_cloud_synced(p), "exists": p.exists(), "free": free}
+
+    async def m_export_choose_file(self, kind: str) -> dict:
+        """The person picks a file on this computer. The page only learns where it is."""
+        wanted = {"certificate": ("Choose your certificate", "Certificates", ("p12", "pfx")), "zip": ("Choose an exported ZIP", "ZIP files", ("zip",))}
+        if kind not in wanted:
+            raise RpcError("bad_params", f"There is no such kind of file: {kind!r}")
+        return {"path": await asyncio.to_thread(win.choose_file, default_export_dir(), *wanted[kind])}
 
     async def m_export_verify(self, path: str, expect: Optional[str] = None) -> dict:
         """Compare an export, or its ZIP, with its evidence record (record.py). Only a folder with such

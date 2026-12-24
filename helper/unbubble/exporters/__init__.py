@@ -24,10 +24,11 @@ import errno
 import os
 import re
 import shutil
+import tempfile
 import time
 import unicodedata
 from contextlib import closing, contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterator, Optional
 
@@ -43,8 +44,8 @@ from .registry import Exporter, exporters, register
 if TYPE_CHECKING:
     from ..options import ExportOptions
 
-__all__ = ["ExportContext", "ExportResult", "Exporter", "NothingSelected", "Problem", "SelectionError", "check",
-           "export", "exporters", "plan", "register"]
+__all__ = ["ExportContext", "ExportResult", "Exporter", "ExportFailed", "NothingSelected", "Problem", "SelectionError",
+           "Stopped", "check", "export", "exporters", "plan", "preview_pdf", "register"]
 
 NOTHING = "No message matches, so there is nothing to export"
 Progress = Callable[[float, str], None]
@@ -52,6 +53,22 @@ Progress = Callable[[float, str], None]
 
 # Nothing else can be written after these, so they stop the export instead of being reported.
 _FATAL = {getattr(errno, name) for name in ("ENOSPC", "EDQUOT", "EROFS") if hasattr(errno, name)}
+
+
+class Stopped(BaseException):
+    """The person stopped the export. Not an Exception, so that no step mistakes it for a failure of its own."""
+
+
+class ExportFailed(OSError):
+    """The export ended before it was complete. `left` is the folder with what was written until then."""
+
+    def __init__(self, cause: Exception, left: Path) -> None:
+        reason = (cause.strerror if isinstance(cause, OSError) else None) or " ".join(str(cause).split()) or type(cause).__name__
+        super().__init__(getattr(cause, "errno", None), f"{reason.rstrip('.')}. What was written before that is in {left} and isn't complete")
+        self.left = left
+
+    def __str__(self) -> str:
+        return str(self.strerror)
 
 
 @dataclass(frozen=True)
@@ -226,7 +243,8 @@ def _attachment_name(name: str, limit: int = 100) -> str:
     return safe_filename(name, limit)
 
 
-def copy_attachments(ctx: ExportContext) -> None:
+def copy_attachments(ctx: ExportContext, pretend: bool = False) -> None:
+    """Copy the files of the selected messages. `pretend` only finds out where they would go, for a preview."""
     total = sum(t["attachment_count"] for t in ctx.threads) or 1
     done = 0
     prefixes = [(x.attachment_prefix, ctx.options.settings[name]) for name, x in exporters().items() if name in ctx.formats and x.attachment_prefix]
@@ -248,8 +266,9 @@ def copy_attachments(ctx: ExportContext) -> None:
                 if _runs_in_a_browser(src, name, row["mime"]):
                     dest = dest.with_name(dest.name + ".txt")
                     ctx.made_inert.add(row["id"])
-                os.makedirs(longpath(folder), exist_ok=True)
-                shutil.copy2(src, longpath(dest))
+                if not pretend:
+                    os.makedirs(longpath(folder), exist_ok=True)
+                    shutil.copy2(src, longpath(dest))
             except OSError as e:
                 if e.errno in _FATAL:
                     raise
@@ -257,7 +276,8 @@ def copy_attachments(ctx: ExportContext) -> None:
                 ctx.made_inert.discard(row["id"])
                 ctx.problems.append(Problem("attachment", f"{row['name'] or name} in {t['title']}", e.strerror or str(e)))
                 try:
-                    os.unlink(longpath(dest))  # never leave half a file
+                    if not pretend:
+                        os.unlink(longpath(dest))  # never leave half a file
                 except OSError:
                     pass
                 continue
@@ -319,30 +339,84 @@ def check(options: "ExportOptions") -> None:
                 raise e.inside(f"settings.{name}") from None
 
 
-def export(archive: Archive, dest_root: Path, options: "ExportOptions", progress: Progress = lambda f, s: None) -> ExportResult:
-    """Save the selected messages in a new folder inside `dest_root`."""
+def _source_name(archive: Archive) -> str:
+    return archive.manifest.get("device_name") or archive.manifest.get("label") or "Messages"
+
+
+def _give_up(root: Path) -> Path:
+    """Name the folder of a failed export so that nobody takes it for a whole one."""
+    n = 1
+    while True:
+        left = root.with_name(f"{root.name} (not complete{f' {n}' if n > 1 else ''})")
+        if not os.path.lexists(longpath(left)):
+            break
+        n += 1
+    try:
+        os.rename(longpath(root), longpath(left))
+        return left
+    except OSError:
+        return root  # a program has one of the files open
+
+
+def export(archive: Archive, dest_root: Path, options: "ExportOptions", progress: Progress = lambda f, s: None,
+           stop: Callable[[], bool] = lambda: False) -> ExportResult:
+    """Save the selected messages in a new folder inside `dest_root`. When `stop` says so, the folder
+    is removed again and `Stopped` is raised. When the export fails as a whole, the folder stays with
+    "(not complete)" in its name and `ExportFailed` is raised."""
     check(options)
     chosen, threads = _open(archive, options)
     with closing(chosen):
-        label = archive.manifest.get("device_name") or archive.manifest.get("label") or "Messages"
-        root = new_folder(dest_root, safe_filename(f"{label} — {time.strftime('%Y-%m-%d %H.%M')}", 100))
-        ctx = ExportContext(chosen, root, threads, options, options.make_clock(), int(time.time() * 1000), progress, _unique_names(threads))
+        def say(fraction: float, message: str) -> None:
+            if stop():
+                raise Stopped
+            progress(fraction, message)
 
-        progress(0.02, "Preparing export")
-        if options.include_attachments:
-            copy_attachments(ctx)
-        steps = [x for name, x in exporters().items() if name in options.formats]
-        first = [x for x in steps if not x.needs_others]
-        for i, exporter in enumerate(steps):
-            if i == len(first):
-                _finish(ctx, first)
-            start, span = 0.3 + 0.68 * i / len(steps), 0.68 / len(steps)
-            exporter.write(ctx, options.settings[exporter.name], lambda f, msg, start=start, span=span: progress(start + span * f, msg))
-        if len(first) == len(steps):
+        root = new_folder(dest_root, safe_filename(f"{_source_name(archive)} — {time.strftime('%Y-%m-%d %H.%M')}", 100))
+        try:
+            return _write(ExportContext(chosen, root, threads, options, options.make_clock(), int(time.time() * 1000), say, _unique_names(threads)))
+        except Exception as e:
+            raise ExportFailed(e, _give_up(root)) from e
+        except BaseException:  # stopped: this folder was made just now, and only for this
+            shutil.rmtree(longpath(root), ignore_errors=True)
+            raise
+
+
+def _write(ctx: ExportContext) -> ExportResult:
+    options, progress = ctx.options, ctx.progress
+    progress(0.02, "Preparing export")
+    if options.include_attachments:
+        copy_attachments(ctx)
+    steps = [x for name, x in exporters().items() if name in options.formats]
+    first = [x for x in steps if not x.needs_others]
+    for i, exporter in enumerate(steps):
+        if i == len(first):
             _finish(ctx, first)
-        progress(1.0, "Export complete")
-        return ExportResult(root, len(threads), ctx.problems, ctx.limits, chosen.totals["messages"], chosen.totals["left_out"],
-                            ctx.record)
+        start, span = 0.3 + 0.68 * i / len(steps), 0.68 / len(steps)
+        exporter.write(ctx, options.settings[exporter.name], lambda f, msg, start=start, span=span: progress(start + span * f, msg))
+    if len(first) == len(steps):
+        _finish(ctx, first)
+    progress(1.0, "Export complete")
+    totals = ctx.archive.totals
+    return ExportResult(ctx.root, len(ctx.threads), ctx.problems, ctx.limits, totals["messages"], totals["left_out"], ctx.record)
+
+
+def preview_pdf(archive: Archive, options: "ExportOptions", pages: int = 4, thread: Optional[int] = None) -> dict:
+    """The first pages of a PDF that an export with these options would write, made by the same code: of
+    the conversation `thread`, else of the first, or of all when they go into one PDF.
+    `more` says that there is more than these. What is only known at the end of a file, such as its
+    number of pages, is shown as "…" then. Nothing is copied or kept."""
+    from .pdf import preview
+
+    chosen, threads = _open(archive, options)
+    names = _unique_names(threads)  # of the whole export, so that a file is called what it will be called
+    if options.settings["pdf"].files != "combined":
+        threads = [next((t for t in threads if t["id"] == thread), threads[0])]
+    with closing(chosen), tempfile.TemporaryDirectory(prefix="unbubble-preview-", ignore_cleanup_errors=True) as folder:
+        ctx = ExportContext(chosen, Path(folder), threads, options, options.make_clock(), int(time.time() * 1000), lambda f, s: None, names)
+        if options.include_attachments:
+            # Every conversation starts on a new page, so no more of them than pages can come into view.
+            copy_attachments(replace(ctx, threads=threads[:pages]), pretend=True)
+        return preview(ctx, options.settings["pdf"], pages)
 
 
 def _finish(ctx: ExportContext, written: list[Exporter]) -> None:
@@ -369,7 +443,7 @@ def write_report(ctx: ExportContext) -> None:
     several = sum(t["message_count"] for t in ctx.threads) - ctx.archive.totals["messages"]
     lines = [f"Export of {summary.get('device_name') or summary.get('label') or 'Messages'}",
              f"Made by Unbubble {__version__} on {ctx.clock.stamp(ctx.exported_at)}",
-             f"Times are shown in the time zone {ctx.clock.zone_name}", "",
+             f"{describe.time_zone(ctx.clock.zone_name)}", describe.MESSAGE_NUMBERS, "",
              f"Conversations: {len(ctx.threads):,}",
              f"Messages: {sum(t['message_count'] for t in ctx.threads):,}"
              + (f" ({several:,} of them counted again, because they are in more than one conversation)" if several else ""),

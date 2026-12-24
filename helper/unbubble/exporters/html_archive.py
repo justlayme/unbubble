@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import quote
 
+from .. import describe
 from ..media import browser_image, needs_conversion
 from ..windows_support import stored_file
 from .registry import Exporter, register
@@ -62,7 +63,7 @@ def _url(path: Optional[str]) -> Optional[str]:
 
 
 def _compact(m: dict, ctx, previews: dict, address: Callable[[dict], Optional[str]] = lambda m: None) -> dict:
-    out: dict = {"t": m["ts"], "s": m["sender_label"], "i": m["sender_id"], "k": m["kind"]}
+    out: dict = {"n": m["id"], "t": m["ts"], "s": m["sender_label"], "i": m["sender_id"], "k": m["kind"]}
     if m["from_me"]:
         out["me"] = 1
     for src, dst in (("text", "x"), ("subject", "sub"), ("system_text", "y"), ("effect", "fx"), ("app", "app"),
@@ -74,7 +75,7 @@ def _compact(m: dict, ctx, previews: dict, address: Callable[[dict], Optional[st
     if shown := address(m):
         out["ad"] = shown
     if m["reply_to"]:
-        out["r"] = {"s": m["reply_to"]["sender_label"], "x": (m["reply_to"]["text"] or "")[:140]}
+        out["r"] = {"n": m["reply_to"]["id"], "s": m["reply_to"]["sender_label"], "x": (m["reply_to"]["text"] or "")[:140]}
     if m["attachments"]:
         out["a"] = []
         for a in m["attachments"]:
@@ -114,7 +115,7 @@ def write_html(ctx, settings, progress) -> None:
     manifest = ctx.archive.manifest
     index = {
         "label": manifest.get("device_name") or manifest.get("label") or "Messages",
-        "subtitle": f"Exported {ctx.clock.day(ctx.exported_at).partition(', ')[2]}. Times are in the time zone ",
+        "subtitle": f"Exported {ctx.clock.day(ctx.exported_at).partition(', ')[2]}. {describe.time_zone('')}",
         "zone": ctx.clock.zone_name,
         "h24": ctx.clock.hours == 24,
         "filter": [x.strip() for x in ctx.filter_lines()],

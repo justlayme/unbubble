@@ -69,6 +69,28 @@ class ExportOptions(Block):
         return Clock(self.time_zone, self.clock)
 
 
+@dataclass(frozen=True)
+class Purpose:
+    """What somebody wants an export for, as a starting point: the app's cards and `--for`."""
+
+    name: str
+    label: str
+    detail: str
+    options: Mapping[str, Any]
+
+
+PURPOSES = (
+    Purpose("court", "For court", "A numbered transcript as PDF, the original photos and files, and a record with the hash of every file.",
+            {"formats": ["pdf", "attachments", "evidence"], "settings": {"pdf": {"preset": "court"}}}),
+    Purpose("keep", "Keep a copy", "An archive that opens in any browser, offline, and a PDF of each conversation to read or print.",
+            {"formats": ["html", "pdf"]}),
+    Purpose("spreadsheet", "For a spreadsheet", "One Excel workbook with a row for each message, and real dates to sort and filter by.",
+            {"formats": ["xlsx"]}),
+    Purpose("ediscovery", "For e-discovery", "RSMF files for review software, a file for each conversation and day, and a record with the hash of every file.",
+            {"formats": ["rsmf", "evidence"]}),
+)
+
+
 def describe_options() -> dict:
     """What there is to choose, for a form or a help text: the formats, each with its settings, and
     the parts of a selection."""
@@ -78,6 +100,7 @@ def describe_options() -> dict:
                      # Names for several settings at once, by what they change; chosen as the setting "preset".
                      "presets": {name: dict(values) for name, values in getattr(x.settings, "PRESETS", {}).items()}}
                     for x in exporters().values()],
+        "purposes": [{"name": p.name, "label": p.label, "detail": p.detail, "options": dict(p.options)} for p in PURPOSES],
         "selection": Selection.describe(),
         "defaults": ExportOptions().to_dict(),
     }

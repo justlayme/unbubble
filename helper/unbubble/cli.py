@@ -67,6 +67,10 @@ def add_commands(sub: Any) -> None:
     p = command("export", "Save messages in a new folder.",
                 epilog="settings of the formats (--set NAME=VALUE):\n" + _settings_help() + "\n\n" + SEARCH_HELP + "\n\nexit codes:\n"
                 + (__doc__ or "").partition("Exit codes:")[2].strip("\n"))
+    from .options import PURPOSES
+
+    p.add_argument("--for", dest="purpose", choices=[x.name for x in PURPOSES], help="start from what the app chooses for a purpose. "
+                   + " ".join(f"{x.name}: {','.join(x.options['formats'])}." for x in PURPOSES) + " Other options add to it or replace it")
     p.add_argument("--formats", metavar="A,B", help="what to write (default: html,pdf,json,csv)")
     p.add_argument("--out", metavar="DIR", help="where the new folder goes (default: Unbubble Exports in your documents)")
     p.add_argument("--options", metavar="FILE", help="a JSON file with export options, as printed by --dry-run --json. Other options replace what it says")
@@ -205,9 +209,11 @@ def _selection(archive: Any, args: argparse.Namespace, base: Optional[dict] = No
 
 def _export_options(archive: Any, args: argparse.Namespace) -> Any:
     from .exporters.registry import exporters
-    from .options import ExportOptions
+    from .options import PURPOSES, ExportOptions
 
     data: dict = {"formats": ["html", "pdf", "json", "csv"]}
+    if args.purpose:
+        data = {k: dict(v) if isinstance(v, dict) else v for k, v in next(x.options for x in PURPOSES if x.name == args.purpose).items()}
     if args.options:
         try:
             saved = json.loads(Path(args.options).expanduser().read_text(encoding="utf-8-sig"))

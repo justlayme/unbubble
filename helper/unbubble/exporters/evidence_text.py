@@ -107,7 +107,7 @@ def log(facts: dict, clock: Clock) -> str:
     read, export, given = facts["acquisition"], facts["export"], facts["given"]
     lines = [
         "ACQUISITION AND EXPORT LOG", f"Written by Unbubble {export['app_version']}. Every time is from the clock of the computer, which wasn't compared with another.",
-        f"Times are shown in the time zone {export['time_zone']}, and in UTC.", "",
+        f"{describe.time_zone(export['time_zone'])}, and in UTC.", "",
         "TO FILL IN BY A PERSON",
         "Unbubble doesn't know these. Write them on a printed copy, or in a copy saved outside this folder: a change to this file shows up as a difference.",
         "", f"  Person who read the messages from the phone:  {BLANK}",

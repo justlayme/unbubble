@@ -231,7 +231,7 @@ def test_text_fields_and_what_is_left_out(archive, tmp_path):  # noqa: F811
     root = save(archive, tmp_path / "out", ["txt"], {"txt": {"files": "one", "fields": ["id", "text"]}}, clock=24)
     text = (root / "Messages.txt").read_text(encoding="utf-8-sig")
     for t, m in all_messages(archive):
-        assert f"\nid {m['id']}\n" in text
+        assert f"\nNo. {m['id']}\n" in text
     assert "Left out of this file by choice: times, senders," in text and "America/Chicago" in text and "Reaction" not in text
     whole = save(archive, tmp_path / "all", ["txt"])
     priya = (whole / "Text/Priya Nair.txt").read_text(encoding="utf-8-sig")

@@ -12,7 +12,7 @@ from .wording import FIELDS, KEY, message_lines, one_line
 
 _NAMES = {
     "time": "times", "sender": "senders", "address": "the other person's number or address", "line": "your number or address",
-    "service": "the service (iMessage, SMS or RCS)", "id": "message ids", "subject": "subject lines", "text": "the text",
+    "service": "the service (iMessage, SMS or RCS)", "id": "message numbers", "subject": "subject lines", "text": "the text",
     "attachments": "attachments", "reply": "what a reply answers", "reactions": "reactions", "edits": "earlier wordings and edit times",
     "effect": "effects", "status": "delivered and read times", "notes": "notes on anything unusual",
 }
@@ -21,7 +21,7 @@ _NAMES = {
 @dataclass(frozen=True)
 class Settings(Block):
     files: str = option("per_conversation", "One file for each conversation, or one for all", choices=("per_conversation", "one"))
-    fields: tuple[str, ...] = option(tuple(f for f in FIELDS if f not in ("line", "id")), "What to write about each message", choices=FIELDS)
+    fields: tuple[str, ...] = option(tuple(f for f in FIELDS if f != "line"), "What to write about each message", choices=FIELDS)
 
     def check(self) -> None:
         if not self.fields:
@@ -36,7 +36,7 @@ def _attachment(ctx, a: dict) -> str:
 def _about(ctx, settings: Settings) -> list[str]:
     source = ctx.archive.manifest
     out = [f"Exported from {one_line(source.get('device_name') or source.get('label') or 'Messages')} by Unbubble {__version__} "
-           f"on {ctx.clock.stamp(ctx.exported_at)}", f"Times are in the time zone {ctx.clock.zone_name}, with the difference from UTC after each."]
+           f"on {ctx.clock.stamp(ctx.exported_at)}", f"{describe.time_zone(ctx.clock.zone_name)}, with the difference from UTC after each."]
     if filtered := ctx.filter_lines():
         out += ["Filter used for this export:", *(f"  {one_line(x)}" for x in filtered)]
     absent = [_NAMES[f] for f in FIELDS if f not in settings.fields]
