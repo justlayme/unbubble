@@ -14,6 +14,7 @@ from typing import Any, Optional
 from .. import describe
 from ..clock import Clock, to_ms
 from ..provenance import DEVICE_FIELDS, ROLES
+from ..describe import page, quoted, visible
 from ..record import MANIFEST, SUMS, format_line
 
 WHAT_IT_SHOWS = ("The hashes show whether a file is still the one this record was made from. They don't show who made the record, that the "
@@ -37,15 +38,25 @@ def when(iso: Optional[str], clock: Clock) -> str:
     if not iso:
         return UNKNOWN
     moment = _moment(iso)
-    return f"{clock.stamp(to_ms(moment))} ({moment:%Y-%m-%d %H:%M:%S} UTC)"
+    return f"{clock.stamp(to_ms(moment))} ({moment:{'%Y-%m-%d %H:%M:%S' if clock.seconds else '%Y-%m-%d %H:%M'}} UTC)"
 
 
 def _size(n: Optional[int]) -> str:
     return UNKNOWN if n is None else describe.counted(n, "byte")
 
 
-def _row(label: str, value: Any) -> str:
-    return f"  {label}: {value if value not in (None, '') else UNKNOWN}"
+def _row(label: str, value: Any, given: bool = False) -> str:
+    """A fact on a line of its own. `given` for a value in somebody else's words, which is then quoted:
+    a name can hold anything, also text that looks like a line of this record."""
+    return f"  {label}: {UNKNOWN if value in (None, '') else quoted(value) if given else value}"
+
+
+def _given(value: Optional[str], otherwise: str = BLANK) -> str:
+    return f"{quoted(value)} (as given when exporting)" if value else otherwise
+
+
+def _not_written(problems: list[dict]) -> list[str]:
+    return [f"    {quoted(p['what'])}{' (' + p['format'].upper() + ')' if p['format'] else ''}: {p['reason']}" for p in problems]
 
 
 def _yes_no(value: Optional[bool]) -> Optional[str]:
@@ -61,16 +72,9 @@ def warnings(facts: dict) -> list[str]:
         out.append("This archive was made by a version of Unbubble that didn't record the hashes of the files it read, so those are not known.")
     elif not_hashed := sum(not f["sha256"] for f in files):
         out.append(f"{describe.counted(not_hashed, 'source file')} {'has' if not_hashed == 1 else 'have'} no hash. The list of source files says why.")
-    if facts["archive"]["unchanged_since_read"] is False:
-        out.append("Unbubble's own copy of the messages isn't the same file any more as when the messages were read. What changed isn't known.")
-    if read["method"] == "screen_recording":
-        out.append("The messages were read from a video by text recognition, which can make mistakes. Compare them with the video.")
-    hand = read["changed_by_hand"] or {}
-    changes = [f"{words}: {hand[k]:,}" for k, words in (
-        ("corrected", "messages corrected"), ("removed", "messages removed"), ("names", "names or titles changed"),
-        ("dates", "changes to the date of the recording")) if hand.get(k)]
-    if changes:
-        out.append(f"Changed by hand after the reading. {'; '.join(changes).capitalize()}.")
+    if facts["archive"]["unchanged_since_written"] is False:
+        out.append("Unbubble's own copy of the messages isn't the same file any more as when Unbubble last wrote it. What changed isn't known.")
+    out += read["about"]
     out += [str(w) for w in read["warnings"]]
     different = [p for p in facts["export"]["problems"] if p["kind"] == "attachment" and p["format"] == "evidence"]
     if different:
@@ -79,6 +83,8 @@ def warnings(facts: dict) -> list[str]:
     if other := len(facts["export"]["problems"]) - len(different):
         out.append(f"{describe.counted(other, 'item')} couldn't be written, copied or signed. The section on what wasn't written names each one.")
     export = facts["export"]
+    if export["incomplete"]:
+        out.append(f"Not every format has all of the messages that were chosen. {'; '.join(export['incomplete'])}.")
     if export["messages_left_out"]:
         out.append(f"This export isn't everything that was read. The filter left out {describe.counted(export['messages_left_out'], 'message')}.")
     rows = facts["rows_read"] or {}
@@ -103,7 +109,7 @@ def warnings(facts: dict) -> list[str]:
 # ---- the log ------------------------------------------------------------------------------------
 
 
-def log(facts: dict, clock: Clock) -> str:
+def log(facts: dict, clock: Clock, sent: Clock) -> str:
     read, export, given = facts["acquisition"], facts["export"], facts["given"]
     lines = [
         "ACQUISITION AND EXPORT LOG", f"Written by Unbubble {export['app_version']}. Every time is from the clock of the computer, which wasn't compared with another.",
@@ -111,18 +117,18 @@ def log(facts: dict, clock: Clock) -> str:
         "TO FILL IN BY A PERSON",
         "Unbubble doesn't know these. Write them on a printed copy, or in a copy saved outside this folder: a change to this file shows up as a difference.",
         "", f"  Person who read the messages from the phone:  {BLANK}",
-        f"  Person who made this export:                  {given['prepared_by'] or BLANK}{' (as given when exporting)' if given['prepared_by'] else ''}",
+        f"  Person who made this export:                  {_given(given['prepared_by'])}",
         f"  Who gave the phone, when and where:           {BLANK}",
         f"  Where the phone and this export were kept:    {BLANK}",
-        f"  Case or matter:                               {given['reference'] or BLANK}{' (as given when exporting)' if given['reference'] else ''}",
-        *([f"  Note (as given when exporting):               {given['note']}"] if given["note"] else []), "",
+        f"  Case or matter:                               {_given(given['reference'])}",
+        *([f"  Note (as given when exporting):               {quoted(given['note'])}"] if given["note"] else []), "",
         "WHAT TO KNOW", *(f"  - {w}" for w in facts["warnings"]), f"  - {WHAT_IT_SHOWS}", "",
         "1. READING THE MESSAGES",
     ]
     if not read["recorded"]:
         lines.append("  This archive was made by an older Unbubble, which recorded only what is listed here.")
     lines += [
-        _row("How", METHODS.get(read["method"] or "")), _row("Name of the archive in Unbubble", read["archive_name"]),
+        _row("How", METHODS.get(read["method"] or "")), _row("Name of the archive in Unbubble", read["archive_name"], given=True),
         _row("Started", when(read["started"], clock)), _row("Finished", when(read["finished"], clock)),
         *([] if read["recorded"] else [_row("Archive made", when(read["archive_created"], clock))]),
         _row("Unbubble version", read["app_version"]), _row("Computer", (read["computer"] or {}).get("system")),
@@ -139,18 +145,20 @@ def log(facts: dict, clock: Clock) -> str:
         lines.append("  Not known. This archive doesn't say which files it was made from, or their hashes.")
     main = [f for f in sources["files"] if f["role"] != "attachment"]
     for f in main:
-        lines += [f"  {ROLES.get(f['role'], f['role'])}: {f['name']}", f"    {_size(f['bytes'])}, file date on the computer {when(f['modified'], clock)}",
+        lines += [f"  {ROLES.get(f['role'], f['role'])}: {quoted(f['name'])}", f"    {_size(f['bytes'])}, file date on the computer {when(f['modified'], clock)}",
                   f"    SHA-256 {f['sha256'] or UNKNOWN}", *([f"    {f['note']}"] if f["note"] else [])]
     files = [f for f in sources["files"] if f["role"] == "attachment"]
     if sources["recorded"]:
         lines.append(f"  Photos and files sent with the messages in this export, and found in the source: {len(files):,}. Their hashes are in "
                      f"“Source files SHA256SUMS.txt” and in {MANIFEST}.")
-        lines += [f"    {f['name']}: {f['note']}" for f in files if f["note"]]
+        lines += [f"    {quoted(f['name'])}: {f['note']}" for f in files if f["note"]]
         if n := sources["attachments_not_in_this_export"]:
             lines.append(f"  {n:,} more photos and files belong to messages that aren't in this export, and aren't listed.")
     lines += ["", "  What became of the rows of the Messages database (all conversations)"]
     rows = facts["rows_read"]
-    if rows is None:
+    if read["method"] == "screen_recording":
+        lines.append("    There was no database: the messages were read from a video.")
+    elif rows is None:
         lines.append("    Not counted.")
     else:
         lines.append(f"    {rows['source_rows']:,} rows: {rows['messages']:,} messages, {rows['reaction_rows']:,} reactions added or removed, "
@@ -161,12 +169,14 @@ def log(facts: dict, clock: Clock) -> str:
     archive = facts["archive"]
     lines += ["", "  Unbubble's own copy of the messages (archive.db), from which this export was made",
               f"    SHA-256 {archive['sha256']}",
-              f"    The same as when the messages were read: {_yes_no(archive['unchanged_since_read']) or UNKNOWN}", "",
-              "4. THIS EXPORT", _row("Folder", export["folder"]), _row("Started", when(export["started"], clock)),
+              f"    The same as when the messages were read: {_same_as_read(archive)}", "",
+              "4. THIS EXPORT", _row("Folder", export["folder"], given=True), _row("Started", when(export["started"], clock)),
               _row("This record made", when(export["record_made"], clock)), _row("Unbubble version", export["app_version"]),
               _row("Computer", export["computer"]["system"]), _row("Formats", ", ".join(export["options"]["formats"])),
               _row("Photos and files saved", _yes_no(export["options"]["include_attachments"])),
-              _row("Messages", f"{export['messages']:,} in {describe.counted(len(export['conversations']), 'conversation')}"),
+              _row("Messages chosen" if export["incomplete"] else "Messages",
+                   f"{export['messages']:,} in {describe.counted(len(export['conversations']), 'conversation')}"),
+              *(_row("Not all of them written", x) for x in export["incomplete"]),
               _row("Messages left out by the filter", f"{export['messages_left_out']:,}"), "", "  Filter"]
     lines += [f"    {x}" for x in [*export["filter"], *export["filter_counts"]] or ["None: every message in the archive is included."]]
     lines += ["", "  Settings of each format"]
@@ -174,22 +184,33 @@ def log(facts: dict, clock: Clock) -> str:
         lines.append(f"    {name}: " + (", ".join(f"{k} = {_shown(v)}" for k, v in settings.items()) or "nothing to choose"))
     lines += ["", "  Conversations"]
     for c in export["conversations"]:
-        dates = f"{when(c['first'], clock)} to {when(c['last'], clock)}" if c["first"] else "no dates"
-        lines += [f"    {c['title']}", f"      {describe.counted(c['messages'], 'message')}, {c['left_out']:,} left out, "
+        dates = f"{when(c['first'], sent)} to {when(c['last'], sent)}" if c["first"] else "no dates"
+        lines += [f"    {quoted(c['title'])}", f"      {describe.counted(c['messages'], 'message')}, {c['left_out']:,} left out, "
                                       f"{describe.counted(c['attachments'], 'attachment')}", f"      {dates}"]
     lines += ["", "  Not written"]
-    lines += [f"    {p['what']}{' (' + p['format'].upper() + ')' if p['format'] else ''}: {p['reason']}" for p in export["problems"]] or ["    Nothing failed."]
+    lines += _not_written(export["problems"]) or ["    Nothing failed."]
     if export["limits"]:
         lines += ["", "  Written, but not as the phone shows it"]
-        lines += [f"    {p['what']} ({(p['format'] or '').upper()}): {p['reason']}" for p in export["limits"]]
+        lines += _not_written(export["limits"])
     lines += ["", "5. SIGNATURES", *_signature_rows(facts, clock), "", "6. HASHES",
               f"  {SUMS} lists every file in this folder except itself. {MANIFEST} has the same hashes and all of the facts above.",
               f"  The SHA-256 of {SUMS} is shown when the export finishes. Note it somewhere else, with the date:", f"  {BLANK}{BLANK[:20]}", ""]
-    return "\n".join(lines)
+    return page(lines)
+
+
+def _same_as_read(archive: dict) -> str:
+    if archive["unchanged_since_read"] is not False:
+        return _yes_no(archive["unchanged_since_read"]) or UNKNOWN
+    why = ("Messages, names or dates were corrected by hand in Unbubble after the reading, and it was written again"
+           if archive["written_again_after_corrections"] else "What changed it isn't known")
+    then = ". It was changed once more after that, and by what isn't known" if archive["written_again_after_corrections"] and not archive[
+        "unchanged_since_written"] else ""
+    return f"no. {why}{then}. When they were read, it had the SHA-256 {archive['sha256_when_read']}"
 
 
 def _shown(value: Any) -> str:
-    return "none" if value in ("", None) else _yes_no(value) or "" if isinstance(value, bool) else str(value)
+    return "none" if value in ("", None) else _yes_no(value) or "" if isinstance(value, bool) else ", ".join(map(str, value)) if isinstance(value, (list, tuple)) else (
+        str(value) if not isinstance(value, str) or re.fullmatch(r"[\w-]+", value, re.A) else quoted(value))
 
 
 def _signature_rows(facts: dict, clock: Clock) -> list[str]:
@@ -197,17 +218,17 @@ def _signature_rows(facts: dict, clock: Clock) -> list[str]:
     if not signed:
         return ["  The PDFs weren't signed."]
     c = signed["certificate"]
-    out = [_row("Certificate of", c["subject"]), _row("Issued by", "itself. Nobody else confirms who this is" if c["self_issued"] else c["issuer"]),
+    out = [_row("Certificate of", c["subject"], given=True), _row("Issued by", "itself. Nobody else confirms who this is" if c["self_issued"] else quoted(c["issuer"])),
            _row("SHA-256 of the certificate", c["certificate_sha256"]), _row("Valid", f"{when(c['valid_from'], clock)} to {when(c['valid_to'], clock)}"),
            "  A signature shows that the file wasn't changed after signing, and which certificate was used. Whether that identifies a person depends on who issued it.",
            f"  {describe.counted(len(signed['signed']), 'PDF')} signed:"]
-    out += [f"    {s['path']}, {when(s['time'], clock)}" for s in signed["signed"]]
-    return out + [f"    Not signed: {s['path']}: {s['reason']}" for s in signed["not_signed"]]
+    out += [f"    {quoted(s['path'])}, {when(s['time'], clock)}" for s in signed["signed"]]
+    return out + [f"    Not signed: {quoted(s['path'])}: {s['reason']}" for s in signed["not_signed"]]
 
 
 def _device_rows(facts: dict) -> list[str]:
     device = facts["device"]
-    shown = [_row(label, f"{device[key]:,}" if isinstance(device[key], int) else device[key]) for key, label, _ in DEVICE_FIELDS if key in device]
+    shown = [_row(label, f"{device[key]:,}" if isinstance(device[key], int) else device[key], given=key == "device_name") for key, label, _ in DEVICE_FIELDS if key in device]
     unknown = [label for key, label, _ in DEVICE_FIELDS if key not in device and key not in facts["device_withheld"]]
     withheld = [label for key, label, _ in DEVICE_FIELDS if key in facts["device_withheld"]]
     return [*shown, *(["  Left out by choice: " + ", ".join(withheld)] if withheld else []), *(["  Not known: " + ", ".join(unknown)] if unknown else [])]
@@ -215,7 +236,7 @@ def _device_rows(facts: dict) -> list[str]:
 
 def device(facts: dict, clock: Clock) -> str:
     read = facts["acquisition"]
-    return "\n".join([
+    return page([
         "DEVICE INFORMATION", "What the phone said about itself when its messages were read. Nothing here was checked in another way."
         if read["method"] == "iphone_usb" else "The messages weren't read from a phone, so no phone was asked for these details.", "",
         _row("Read", when(read["finished"] or read["archive_created"], clock)), _row("How", METHODS.get(read["method"] or "")), "", *_device_rows(facts), ""])
@@ -321,7 +342,9 @@ def declaration(facts: dict, clock: Clock) -> str:
            "screen_recording": "the messages were read by text recognition from a screen recording. [Say who made the recording, when, and that you compared the text with it.]"
            }.get(read["method"] or "", "the messages were read. [Say how.]")
     skipped = sum((facts["rows_read"] or {}).get("skipped", {}).values())
-    left_out = (f"The export has {describe.counted(export['messages'], 'message')} in {describe.counted(len(export['conversations']), 'conversation')}. "
+    left_out = ((f"{export['messages']:,} messages in {describe.counted(len(export['conversations']), 'conversation')} were chosen for the export, but not every "
+                 f"format in it has all of them: {'; '.join(export['incomplete'])}. ") if export["incomplete"] else
+                f"The export has {describe.counted(export['messages'], 'message')} in {describe.counted(len(export['conversations']), 'conversation')}. "
                 + (f"A filter was used, which left out {export['messages_left_out']:,}. The filter was “{'; '.join(export['filter'])}”. [Say why these messages were chosen.] "
                    if export["filter"] else "No filter was used. ")
                 + (f"{skipped:,} rows of the source were skipped, for the reasons in the log. " if skipped else "")
@@ -388,7 +411,7 @@ def _rtf(paragraphs: list[tuple[str, str]]) -> str:
         return "".join(out) + "}" * max(depth, 0)
 
     body, n = [], 0
-    for style, text in paragraphs:
+    for style, text in ((style, visible(text)) for style, text in paragraphs):
         if style == "title":
             body.append(f"\\pard\\sa200\\b\\fs32 {plain(text)}\\b0\\fs22\\par")
         elif style == "h":

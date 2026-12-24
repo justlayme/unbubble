@@ -98,7 +98,7 @@ def test_excel_has_every_message_as_text_with_real_dates(archive, tmp_path, sett
         row = rows[t["id"], m["id"]]
         shown = "This message was unsent" if m["kind"] == "unsent" else (m["text"] or m["system_text"] or "")
         assert (shown in row["Text"]) if m["kind"] == "unsent" else (row["Text"] or "") == shown, m["guid"]
-        assert (row["Notes"] or "").split("\n") == (m["notes"] or [""])
+        assert re.sub(r"(was unsent) 20.*", r"\1", row["Notes"] or "").split("\n") == (m["notes"] or [""])
         assert row["Time (UTC)"] == datetime.fromtimestamp(m["ts"] / 1000, timezone.utc).replace(tzinfo=None)
 
 
@@ -340,7 +340,7 @@ def test_rsmf_says_what_is_known(archive, tmp_path):  # noqa: F811
         ("first before", "first now"), ("last before", "last middle"), ("last middle", "last now")]
     assert "previous" not in events["BAD-VERSION"]["edits"][0] and "couldn't be decoded" in str(events["BAD-VERSION"]["custom"])
     assert events["UNSENT-ALL"]["deleted"] and events["UNSENT-ALL"]["body"].startswith("[This message was unsent") and "Body" in custom["UNSENT-ALL"]
-    assert "deleted" not in events["UNSENT-PART"] and custom["UNSENT-PART"]["Note"] == "Part of this message was unsent"
+    assert "deleted" not in events["UNSENT-PART"] and custom["UNSENT-PART"]["Note"] == "Part of this message was unsent 2023-11-20 4:22:00 PM UTC-06:00"
     assert events["REPLY-PART"]["parent"] == "EDGE-EDIT-PARTS" and custom["REPLY-GONE"]["Reply to message"] == "GONE-0001"
     assert "parent" not in events["REPLY-GONE"] and "attachments" not in events["ATT-GONE"] and "clip.MOV" in custom["ATT-GONE"]["Attachment not included"]
     assert events["GUID-00024"]["type"] == "leave" and events["GUID-00017"]["type"] == "unknown"

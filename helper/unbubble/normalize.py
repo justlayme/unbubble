@@ -711,12 +711,14 @@ def _normalize(
     # ---- reactions: replay adds/removes in order so the final state is what the user saw ---
     progress(0.92, "Applying reactions")
     state: dict[tuple, tuple] = {}
+    taken_back = replaced = 0
     for target, part, kind, emoji, rme, sender, ts, address, slot, removed in pending_reactions:
         who = ("me",) if rme else ("p", sender)
         key = (target, part, who, slot)
         if removed:
-            state.pop(key, None)
+            taken_back += state.pop(key, None) is not None
         else:
+            replaced += key in state
             state[key] = (target, part, kind, emoji, rme, sender, ts, address)
     out.executemany(
         "INSERT INTO reactions (message_guid, part, kind, emoji, from_me, sender_id, ts, handle) VALUES (?,?,?,?,?,?,?,?)",
@@ -772,6 +774,8 @@ def _normalize(
         "messages_in_several_conversations": in_several,
         "unknown_events": unknown_events,
         **{f"send_{state}": n for state, n in send_states.items() if state},
+        "reactions_taken_back": taken_back,
+        "reactions_replaced": replaced,
         "replies_without_parent": count(
             "SELECT COUNT(*) FROM messages WHERE reply_to_guid IS NOT NULL AND reply_to_guid NOT IN"
             " (SELECT guid FROM messages WHERE guid IS NOT NULL)"),

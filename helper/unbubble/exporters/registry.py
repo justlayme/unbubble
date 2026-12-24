@@ -49,6 +49,8 @@ class Exporter:
     per_conversation: tuple[str, str] | Callable[[Block], Optional[tuple[str, str]]] | None = None
     # (ctx, settings, thread, attachment row) -> words to put before the names of the copied files
     attachment_prefix: Optional[Callable] = None
+    # Whether it writes messages. The report says when a format has fewer of them than were chosen.
+    has_messages: bool = True
     # Runs after everything else, Export report.txt included, so that it can describe the finished
     # files (hashes, signatures). It can't be the only format.
     needs_others: bool = False

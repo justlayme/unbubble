@@ -16,7 +16,7 @@ import uuid
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Iterable, Iterator, Optional
 
 from . import describe, provenance, query, search_index
 from .clock import Clock
@@ -60,6 +60,7 @@ class Archive:
         self._version = 0
         self._labels: dict[int, dict[int, str]] = {}
         self._senders: Optional[dict[int, set[int]]] = None
+        self._recording: Optional[dict] = None
         self._opening = threading.RLock()
 
     # ---- lifecycle ------------------------------------------------------------------------
@@ -83,7 +84,10 @@ class Archive:
         manifest["status"] = "ready"
         manifest["format_version"] = ARCHIVE_FORMAT
         if (directory / "archive.db").exists():
-            manifest["archive_sha256"] = provenance.hash_file(directory / "archive.db")[0]
+            sha = provenance.hash_file(directory / "archive.db")[0]
+            # The first one is that of the reading, and stays when a correction writes the database again.
+            manifest.setdefault("first_archive_sha256", manifest.get("archive_sha256") or sha)
+            manifest["archive_sha256"] = sha
         path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
     @staticmethod
@@ -171,7 +175,7 @@ class Archive:
     # ---- queries --------------------------------------------------------------------------
 
     def summary(self) -> dict:
-        meta = {row["key"]: json.loads(row["value"]) for row in self.con.execute("SELECT key, value FROM meta")}
+        meta = {row["key"]: json.loads(row["value"]) for row in self.con.execute("SELECT key, value FROM meta WHERE key <> 'recording'")}
         busiest = [
             dict(r) for r in self.con.execute(
                 "SELECT id, title, message_count FROM threads ORDER BY message_count DESC LIMIT 5"
@@ -194,6 +198,19 @@ class Archive:
         """When, with what and from which phone it was read. It has personal identifiers, so it is
         kept out of `summary`; only the evidence record shows it."""
         return provenance.read_acquisition(self.con)
+
+    def _of_recording(self) -> dict:
+        """What only messages from a screen recording have, by message id. See `recording._write_db`."""
+        if self._recording is None:
+            row = self.con.execute("SELECT value FROM meta WHERE key = 'recording'").fetchone()
+            found = json.loads(row[0]) if row else {}
+            self._recording = {k: {int(i): v for i, v in found.get(k, {}).items()} for k in ("headings", "corrected")}
+            self._recording["by_hand"] = found.get("by_hand")
+        return self._recording
+
+    def changed_by_hand(self) -> Optional[dict]:
+        """How many of its messages, names and dates a person changed after the reading, by kind."""
+        return self._of_recording()["by_hand"]
 
     def people(self) -> dict[int, dict]:
         return {
@@ -425,6 +442,7 @@ class Archive:
             return []
         v2, v3 = self.format_version >= 2, self.format_version >= 3
         labels = self.speaker_labels(thread_id) if thread_id is not None else {}
+        recording = self._of_recording()
         ids = [r["id"] for r in rows]
         guids = [r["guid"] for r in rows]
         marks = ",".join("?" * len(ids))
@@ -555,6 +573,10 @@ class Archive:
                 "chat_guids": chats.get(r["id"], []) if v2 else None,
                 "also_in_threads": [t for t in threads.get(r["id"], []) if t != thread_id] if v2 else None,
             }
+            if r["id"] in recording["headings"]:
+                m["time_heading"] = recording["headings"][r["id"]]
+            if r["id"] in recording["corrected"]:
+                m["corrected"] = {"read_as": recording["corrected"][r["id"]]}
             m["notes"] = describe.message_notes(m)
             out.append(m)
         return out
@@ -697,17 +719,22 @@ class SelectedArchive(Archive):
 
     def _totals(self) -> dict:
         """`messages` are in the selection and `left_out` aren't, each counted once however many
-        conversations it is in. `undated` and `without_line` say how many of those left out can't be
-        judged by a date, or by a line of yours, because Messages stored none."""
-        out = {"messages": self._count(f"SELECT COUNT(*) FROM messages m{self._picked}"), "left_out": 0, "undated": 0, "without_line": 0}
+        conversations it is in. `unjudged` says how many of those left out a part of the selection
+        couldn't judge, because Messages didn't store what it goes by: see `Resolved.unjudged`."""
+        out: dict = {"messages": self._count(f"SELECT COUNT(*) FROM messages m{self._picked}"), "left_out": 0, "unjudged": {}}
         if self._picked:
-            outside = "SELECT COUNT(*) FROM messages m WHERE m.id NOT IN (SELECT id FROM temp.selected)"
-            out["left_out"] = self._count(outside)
-            if self.selection.start or self.selection.end:
-                out["undated"] = self._count(f"{outside} AND m.ts IS NULL")
-            if self.selection.lines:
-                out["without_line"] = self._count(f"{outside} AND m.line IS NULL")
+            out["left_out"] = self._count("SELECT COUNT(*) FROM messages m WHERE m.id NOT IN (SELECT id FROM temp.selected)")
+            if out["left_out"]:
+                out["unjudged"] = self.resolved.unjudged(
+                    lambda where, params: self.con.execute(f"SELECT COUNT(*) FROM messages m WHERE {where}", params).fetchone()[0])
         return out
+
+    def messages_in(self, thread_ids: Iterable[int]) -> int:
+        """How many selected messages these conversations have, each counted once."""
+        source = "SELECT DISTINCT message_id AS id, thread_id FROM thread_messages" if self.format_version >= 2 else "SELECT id, thread_id FROM messages"
+        picked = " AND id IN (SELECT id FROM temp.selected)" if self._picked else ""
+        return self.con.execute(f"SELECT COUNT(DISTINCT id) FROM ({source}) WHERE thread_id IN (SELECT value FROM json_each(?)){picked}",
+                                (json.dumps(list(thread_ids)),)).fetchone()[0]
 
     def left_out_of(self, thread_ids: list[int]) -> int:
         """How many messages of these conversations aren't selected, each counted once."""

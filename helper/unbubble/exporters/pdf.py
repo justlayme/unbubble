@@ -11,7 +11,6 @@ one a filter takes, so it means the same message in every format and every expor
 
 from __future__ import annotations
 
-import csv
 import math
 import os
 import shutil
@@ -28,10 +27,10 @@ from .. import __version__, describe
 from ..clock import MONTHS
 from ..media import browser_image, is_image
 from ..settings import Block, OptionsError, option
-from ..windows_support import longpath
+from ..windows_support import longpath, remove
 from . import Problem
 from .bidi import isolated
-from .jsoncsv import _cell
+from .jsoncsv import CsvSettings, Table, open_csv
 from .pdf_file import DiskCanvas
 from .pdf_layout import PALETTES, Bubble, Gap, Later, Line, Mark, Pager, Photo, Rule, Text
 from .pdf_text import LEGEND, Fonts
@@ -185,7 +184,9 @@ def preview(ctx, settings: Settings, pages: int) -> dict:
     """See `exporters.preview_pdf`."""
     with _ONE_AT_A_TIME:
         combined = settings.files == "combined"
-        work = _Work(ctx, ctx.root, "Preview", Fonts.get(), settings, _Bates(settings), ctx.threads if combined else ctx.threads[:1], pages)
+        fonts = Fonts.get()
+        fonts.check_stop = ctx.check_stop
+        work = _Work(ctx, ctx.root, "Preview", fonts, settings, _Bates(settings), ctx.threads if combined else ctx.threads[:1], pages)
         try:
             for t in work.conversations:
                 work.conversation(t, lambda n: None)
@@ -209,6 +210,7 @@ def _write_pdfs(ctx, settings: Settings, progress) -> None:
     out_dir = ctx.root / "PDF"
     out_dir.mkdir(parents=True, exist_ok=True)
     fonts, bates = Fonts.get(), _Bates(settings)
+    fonts.check_stop = ctx.check_stop
     parts: list[_Part] = []
     total = max(sum(t["message_count"] for t in ctx.threads), 1)
     done = 0
@@ -268,15 +270,14 @@ def _write_combined_pdf(ctx, out_dir: Path, base: str, fonts: Fonts, s: Settings
 
 def _write_index(ctx, parts: list[_Part], out_dir: Path) -> None:
     """Which pages and messages are in which file: a row for each conversation in it."""
-    with open(out_dir / "Index of PDF files.csv", "w", newline="", encoding="utf-8-sig") as fh:
-        table = csv.writer(fh)
-        table.writerow(["file", "pages_in_file", "first_bates", "last_bates", "bytes", "conversation", "starts_on_page", "messages",
+    with open_csv(out_dir / "Index of PDF files.csv") as fh:
+        table = Table(fh, CsvSettings(), ["file", "pages_in_file", "first_bates", "last_bates", "bytes", "conversation", "starts_on_page", "messages",
                         "first_message_id", "last_message_id", "first_time_local", "last_time_local", "time_zone"])
         for p in parts:
             for x in p.spans.values():
-                table.writerow([_cell(v) for v in (
+                table.row([
                     p.final.relative_to(out_dir).as_posix(), p.closed_pages, *p.bates, p.bytes, x.title, x.page, x.messages, x.first["id"],
-                    x.last["id"], ctx.clock.iso(x.first["ts"]), ctx.clock.iso(x.last["ts"]), ctx.clock.zone_name)])
+                    x.last["id"], ctx.clock.iso(x.first["ts"]), ctx.clock.iso(x.last["ts"]), ctx.clock.zone_name])
 
 
 def _limits(fonts: Fonts) -> list[str]:
@@ -356,7 +357,7 @@ def _scan(ctx, t: dict, fonts: Fonts) -> _Scan:
 _HOW = {
     "iphone": "read from the iPhone over a cable",
     "import": "read from a Messages database file",
-    "screen_recording": "read from a screen recording by recognising the text on it, which can make mistakes",
+    "screen_recording": "read from a screen recording by recognising the text on it",
 }
 
 
@@ -399,6 +400,7 @@ class _Work:
         self.writing: Optional[dict] = None  # id and ts of the message being put on the page
         self.front_pages = 0
         self.started = self.resuming = False  # the conversation has its heading; it goes on in another file
+        self.not_drawn = 0  # photos of the conversation that can't be drawn
         self.pool = ThreadPoolExecutor(min(4, os.cpu_count() or 1)) if s.photos != "none" else None
 
     # -- files and pages ------------------------------------------------------------------------
@@ -549,7 +551,7 @@ class _Work:
         if s.max_pages:
             wanted, room = sum(p.height for p in pieces), pager.room + (pager.columns - 1 - pager.column) * pager.height
             extra = 0 if wanted <= pager.room else math.ceil(max(wanted - room, 1) / (pager.full * pager.columns)) + (wanted > pager.full / 2)
-            appendix = self.appendix_pages(len(pictures) if s.photos == "appendix" else 0)
+            appendix = self.appendix_pages(sum(bool(p.path) for p in pictures) if s.photos == "appendix" else 0)
             pages = self.part.pages + appendix
             # A message longer than a whole file is split wherever it starts, so it can as well start here.
             if pages + extra > s.max_pages and (self.front_pages + extra <= s.max_pages or pages > s.max_pages):
@@ -604,7 +606,7 @@ class _Work:
         for p in self.parts:
             for path in (p.path, p.final):
                 if path:
-                    path.unlink(missing_ok=True)
+                    remove(path)
         if len(self.parts) > 1:
             shutil.rmtree(longpath(self.out_dir / self.base), ignore_errors=True)
 
@@ -730,6 +732,7 @@ class _Work:
         read = f"on {self.day_of(source['created'])}" if source.get("created") else ""
         said = " ".join(x for x in (how, read) if x)
         return [("Source", ["  ·  ".join(dict.fromkeys(device))] + ([said[0].upper() + said[1:]] if said else [])),
+                *([("Recording", about)] if (about := ctx.source_lines()) else []),
                 ("Time zone", f"{describe.time_zone(ctx.clock.zone_name)}."),
                 ("Made", f"By Unbubble {__version__} on {self.exported}")]
 
@@ -895,6 +898,7 @@ class _Work:
             self.thread, self.scan = t, scan
             self.begin()
         self.resuming = self.started = True
+        self.not_drawn = 0
 
         last_day = last_speaker = None
         marked: object = ()
@@ -928,10 +932,15 @@ class _Work:
             self.touch(self.writing).messages += 1
             pager.place(lead + pieces, lambda again=again: [again, Gap(2)])
             self.writing = None
+            self.not_drawn += sum(not p.path for p in pictures)
             if self.part is not before:
                 marked = None  # it went on in a new file, whose bookmarks start with the next message
             last_day = day
             last_speaker = None if m["kind"] == "system" else self.speaker(m)
+        if n := self.not_drawn:
+            ctx.limits.append(Problem("conversation", t["title"], f"{describe.counted(n, 'photo')} couldn't be drawn in the PDF, because "
+                                      f"{'it' if n == 1 else 'they'} couldn't be read as {'a picture' if n == 1 else 'pictures'}. "
+                                      f"{'Its name is' if n == 1 else 'Their names are'} at the message, with the place of each file that was saved.", "pdf"))
 
     def mark_month(self, t: dict, month: Optional[tuple[int, int]]) -> None:
         level = int(self.combined)
@@ -976,14 +985,14 @@ class _Work:
     def when(self, ts: Optional[int]) -> str:
         clock, d = self.ctx.clock, self.ctx.clock.at(ts)
         if d is None or self.s.message_time == "time":
-            return clock.time(ts) or "no date stored"
-        return clock.stamp(ts) if self.s.message_time == "exact" else f"{d:%Y-%m-%d} {clock.time(ts)}"
+            return clock.short(ts) or "no date stored"
+        return clock.stamp(ts) if self.s.message_time == "exact" else f"{d:%Y-%m-%d} {clock.short(ts)}"
 
     def moment(self, ts: int, m: dict) -> str:
         """Another time of the same message: with its day only when that is a different one."""
         clock = self.ctx.clock
         if self.s.message_time == "time" and clock.day(ts) != clock.day(m["ts"]):
-            return f"{clock.day(ts)} at {clock.time(ts)}"
+            return f"{clock.day(ts)} at {clock.short(ts)}"
         return self.when(ts)
 
     def edit_lines(self, m: dict) -> list[str]:
@@ -1004,7 +1013,7 @@ class _Work:
     def facts(self, m: dict) -> list[str]:
         """The small print of a message, after its time."""
         out = []
-        if m["service"] and (m["service"] != "iMessage" or self.s.names == "address"):
+        if m["service"] and m["kind"] != "system" and (m["service"] != "iMessage" or self.s.names == "address"):
             out.append(m["service"])
         address = self.address(m)
         if address and not (self.s.names == "address" and not m["from_me"]):
@@ -1017,7 +1026,9 @@ class _Work:
             if m["read_ts"] is not None:
                 out.append(f"read {'' if m['from_me'] else 'by you '}{self.moment(m['read_ts'], m)}")
         if m["reactions"]:
-            out.append("reactions: " + ", ".join(f"{r['emoji'] or r['kind']} {isolated(r['sender_label'])}" for r in m["reactions"]))
+            exact = self.s.message_time == "exact"
+            out.append("reactions: " + ", ".join(f"{r['emoji'] or r['kind']} {isolated(r['sender_label'])}" + (
+                f" ({self.moment(r['ts'], m)})" if exact and r["ts"] is not None else "") for r in m["reactions"]))
         return out
 
     def message(self, t: dict, m: dict, pictures: list, last_speaker: object) -> list:
@@ -1032,17 +1043,24 @@ class _Work:
         return f"Replying to {number}{isolated(m['reply_to']['sender_label'])}: {quoted}"
 
     def extras(self, m: dict) -> list[str]:
-        out = [f"{isolated(m['sender_label'])} unsent a message"] if m["kind"] == "unsent" else []
+        def show(ts: int) -> str:
+            return self.moment(ts, m)
+
+        out = [f"[{describe.unsent_line(m, show)}]"] if m["kind"] == "unsent" else []
         if m["app"] and m["app"] != "link":
             out.append(f"[{m['app']}]")
-        return out + [f"[{note}]" for note in m["notes"]]
+        return out + [f"[{note}]" for note in describe.timed_notes(m, show)]
 
     def bubbles(self, t: dict, m: dict, pictures: list, last_speaker: object) -> list:
         s = self.s
         number = [f"No. {m['id']}"] if s.numbered else []
         if m["kind"] == "system":
             text = "  ·  ".join([isolated(m["system_text"] or ""), *number, self.when(m["ts"])])
-            return [self.text(text, self.small, self.small_leading, align="center", before=2), Gap(6)]
+            out = [self.text(text, self.small, self.small_leading, align="center", before=2)]
+            for a in m["attachments"]:
+                out += self.attachment(m, a, False, pictures, center=True)
+            out += [self.text(x, self.small, self.small_leading, align="center", before=1) for x in [*self.extras(m), *self.facts(m), *self.edit_lines(m)]]
+            return [*out, Gap(6)]
         mine = m["from_me"]
         out: list = []
         if s.names != "short" or (t["is_group"] and not mine and last_speaker != self.speaker(m)):
@@ -1091,18 +1109,17 @@ class _Work:
                           side_size=self.small, side_color=look.quiet)]
         if not beside:
             out.append(Text([when], self.small, self.small_leading, look.quiet, indent=indent))
-        if not system:
-            if reply := self.reply_line(m):
-                out.append(self.small_text(reply, indent=indent))
-            for a in m["attachments"]:
-                out += self.attachment(m, a, False, pictures, indent)
-            for part, bold in ((m["subject"], True), (m["text"], False)):
-                if part:
-                    lines = self.fonts.wrap(part, self.size, wide - indent, None, bold)
-                    out.append(Text(lines, self.size, self.leading, look.text, bold=bold, indent=indent, before=1))
-            details = self.facts(m)
-            for x in [*self.extras(m), *(["  ·  ".join(details)] if details else []), *(x[:1].upper() + x[1:] for x in self.edit_lines(m))]:
-                out.append(self.small_text(x, indent=indent, before=1))
+        if reply := self.reply_line(m):
+            out.append(self.small_text(reply, indent=indent))
+        for a in m["attachments"]:
+            out += self.attachment(m, a, False, pictures, indent)
+        for part, bold in ((m["subject"], True), (m["text"], False)) if not system else ():
+            if part:
+                lines = self.fonts.wrap(part, self.size, wide - indent, None, bold)
+                out.append(Text(lines, self.size, self.leading, look.text, bold=bold, indent=indent, before=1))
+        details = self.facts(m)
+        for x in [*self.extras(m), *(["  ·  ".join(details)] if details else []), *(x[:1].upper() + x[1:] for x in self.edit_lines(m))]:
+            out.append(self.small_text(x, indent=indent, before=1))
         out.append(Rule(look.rule, before=5, after=4, thickness=0.25))
         return out
 
@@ -1114,7 +1131,7 @@ class _Work:
 
         def ready() -> tuple[dict, list[_Picture]]:
             m, waiting = ahead.popleft()
-            return m, [p for p in (w.result() for w in waiting) if p]
+            return m, [w.result() for w in waiting]
 
         for m in messages:
             waiting = []
@@ -1130,36 +1147,43 @@ class _Work:
         while ahead:
             yield ready()
 
-    def attachment(self, m: dict, a: dict, mine: bool, pictures: list["_Picture"], indent: float = 0.0) -> list:
+    def attachment(self, m: dict, a: dict, mine: bool, pictures: list["_Picture"], indent: float = 0.0, center: bool = False) -> list:
         """The photo, or a line about the file. What was left out of the export stays out of the PDF too."""
         ctx, s = self.ctx, self.s
+
+        def line(text: str, **more) -> Text:
+            return self.text(text, self.small, self.small_leading, indent=indent, align="center" if center else "right" if mine else "left", **more)
+
         state = ctx.attachment_state(a)
         if state not in ("copied", "copy_failed"):
-            return [self.small_text(f"[{ctx.attachment_label(a)}]", mine, indent)]
+            return [line(f"[{ctx.attachment_label(a)}]")]
         name = a["name"] or "Attachment"
         label = f"{name} — saved as {ctx.copied[a['id']]}" if state == "copied" else ctx.attachment_label(a)
         picture = next((p for p in pictures if p.attachment is a), None)
         if not picture:
             left_out = s.photos == "none" and is_image(Path(a["name"] or ""), a["mime"])
             text = f"[Photo: {label}, not shown here by choice]" if left_out else f"[Attachment: {label}]"
-            return [self.small_text(text, mine, indent)]
+            return [line(text)]
+        if not picture.path:
+            return [line(f"[Photo: {label}. It couldn't be drawn here, because it couldn't be read as a picture]")]
         key = f"{self.thread['id']}-{a['id']}"
         if s.photos == "appendix":
             at, who = (m["id"], m["ts"]), self.name(m)
-            nth = 1 + next(i for i, p in enumerate(pictures) if p is picture)
+            drawn = [p for p in pictures if p.path]
+            nth = 1 + next(i for i, p in enumerate(drawn) if p is picture)
 
             def add() -> None:  # to the end of the file that this line comes into
-                self.photos.append((*at, who, picture, nth, len(pictures), key))
+                self.photos.append((*at, who, picture, nth, len(drawn), key))
                 self.photo_bytes += picture.bytes
 
-            return [Mark(f"a{key}", add), self.small_text(f"[Photo at the end of this file: {label}]", mine, indent, link=f"p{key}")]
+            return [Mark(f"a{key}", add), line(f"[Photo at the end of this file: {label}]", link=f"p{key}")]
         wide = self.pager.width - indent
         most = (wide, self.pager.full * 0.7) if s.photos == "large" else (min(200.0, wide), 240.0)
         scale = min(most[0] / picture.width, most[1] / picture.height, 1)
         border = self.look.rule if s.layout == "transcript" else None
-        out: list = [Photo(picture.path, picture.width * scale, picture.height * scale, mine, indent, border=border)]
+        out: list = [Photo(picture.path, picture.width * scale, picture.height * scale, mine, indent, center=center, border=border)]
         if state != "copied" or s.layout == "transcript" or s.photos == "large":
-            out.append(self.small_text(f"[{label}]", mine, indent))
+            out.append(line(f"[{label}]"))
         return out
 
     def appendix(self) -> None:
@@ -1201,23 +1225,23 @@ class _Work:
 @dataclass
 class _Picture:
     attachment: dict
-    path: Path
-    width: int
-    height: int
-    bytes: int
+    path: Optional[Path] = None  # None when the file can't be read as a picture
+    width: int = 0
+    height: int = 0
+    bytes: int = 0
 
 
-def _picture(a: dict, found: tuple, cache: Path, edge: int, gray: bool) -> Optional[_Picture]:
+def _picture(a: dict, found: tuple, cache: Path, edge: int, gray: bool) -> _Picture:
     from reportlab.lib.utils import ImageReader
 
-    made = browser_image(found[0], found[1], cache, max_edge=edge, gray=gray)
+    made = browser_image(found[0], found[1], cache, max_edge=edge, gray=gray)  # raises when the disk is full
     if not made:
-        return None
+        return _Picture(a)
     try:
         width, height = ImageReader(str(made[0])).getSize()
-        return _Picture(a, made[0], width, height, made[0].stat().st_size) if width and height else None
     except Exception:
-        return None
+        return _Picture(a)
+    return _Picture(a, made[0], width, height, made[0].stat().st_size) if width and height else _Picture(a)
 
 
 register(Exporter("pdf", "PDF", write_pdfs, Settings, order=50, per_conversation=("PDF", ".pdf"),

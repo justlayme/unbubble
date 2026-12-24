@@ -67,7 +67,7 @@ def write(ctx, settings: Settings, progress) -> None:
         write_report(ctx)
 
     hashes = record.hash_files(root, record.list_files(root), lambda n, of: progress(
-        0.15 + 0.35 * n / of, f"Making the hash of each file ({n:,} of {of:,})"))
+        0.15 + 0.35 * n / of, f"Making the hash of each file ({n:,} of {of:,})"), ctx.check_stop)
     sources = _sources(ctx, settings)
     if changed := _changed_since_read(ctx, sources, hashes):
         ctx.problems += [Problem("attachment", name, "the file isn't the same any more as when the messages were read", "evidence") for name in changed]
@@ -75,9 +75,9 @@ def write(ctx, settings: Settings, progress) -> None:
         hashes |= record.hash_files(root, ["Export report.txt"])
 
     facts = _facts(ctx, settings, sources, signatures, hashes)
-    written = {LOG: text.log(facts, ctx.clock), DEVICE: text.device(facts, ctx.clock), SOURCES: text.source_sums(facts), HOW_TO: text.how_to_check(facts)}
+    written = {LOG: text.log(facts, ctx.clock.of_the_computer(), ctx.clock), DEVICE: text.device(facts, ctx.clock.of_the_computer()), SOURCES: text.source_sums(facts), HOW_TO: text.how_to_check(facts)}
     if settings.declaration:
-        written[DECLARATION] = text.declaration(facts, ctx.clock)
+        written[DECLARATION] = text.declaration(facts, ctx.clock.of_the_computer())
     for name, content in written.items():
         with open(longpath(root / name), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(content)
@@ -172,7 +172,8 @@ def _facts(ctx, settings: Settings, sources: _Sources, signatures: Optional[dict
         device.pop("device_name", None)  # then it is what somebody called the archive, not what a phone said
     withheld = [] if settings.personal_details else sorted(personal & device.keys())
     device = {k: v for k, v in device.items() if k not in withheld}
-    now_sha = provenance.hash_file(archive.dir / "archive.db")[0]
+    now_sha, recorded_sha = provenance.hash_file(archive.dir / "archive.db")[0], manifest.get("archive_sha256")
+    first_sha = manifest.get("first_archive_sha256") or recorded_sha
     options = ctx.options.to_dict(secrets=False)
     options["settings"] = {name: options["settings"][name] for name in ctx.options.formats}
     options["settings"]["evidence"].pop("sign_certificate")  # where it is on the computer; `signatures` says which one it was
@@ -187,11 +188,15 @@ def _facts(ctx, settings: Settings, sources: _Sources, signatures: Optional[dict
             "archive_created": iso_from_ms(manifest.get("created")), "computer_time_zone": read.get("computer_time_zone"),
             "app_version": read.get("app_version"), "computer": read.get("computer"), "encrypted_backup": read.get("encrypted_backup"),
             "incremental": read.get("incremental"), "database_modified": iso_from_ms(read.get("database_modified")),
-            "changed_by_hand": read.get("changed_by_hand"), "warnings": manifest.get("warnings") or [],
+            "changed_by_hand": read.get("changed_by_hand") or archive.changed_by_hand(), "about": ctx.source_lines(),
+            "warnings": manifest.get("warnings") or [],
         },
         "device": device, "device_withheld": withheld,
         "archive": {"format_version": archive.format_version, "sha256": now_sha,
-                    "unchanged_since_read": now_sha == manifest["archive_sha256"] if manifest.get("archive_sha256") else None},
+                    "sha256_when_read": first_sha, "unchanged_since_read": now_sha == first_sha if first_sha else None,
+                    # Unbubble writes it again when somebody corrects a recording. Any other change isn't Unbubble's.
+                    "written_again_after_corrections": first_sha != recorded_sha,
+                    "unchanged_since_written": now_sha == recorded_sha if recorded_sha else None},
         "sources": {"recorded": sources.known,
                     "files": [{k: v for k, v in {**asdict(f), "modified": iso_from_ms(f.modified), "hashed": iso_from_ms(f.hashed)}.items()
                                if k != "attachment_id" or v is not None} for f in [*sources.main, *sources.attachments]],
@@ -202,7 +207,8 @@ def _facts(ctx, settings: Settings, sources: _Sources, signatures: Optional[dict
             "app_version": __version__, "computer": provenance.computer(), "time_zone": ctx.clock.zone_name,
             "options": options, "filter": ctx.filter_lines(),
             "filter_counts": describe.left_out_lines(archive.totals, archive.left_out_of([t["id"] for t in ctx.threads])) if ctx.filter_lines() else [],
-            "messages": archive.totals["messages"], "messages_left_out": archive.totals["left_out"],
+            "messages": archive.totals["messages"], "messages_left_out": archive.totals["left_out"], "messages_not_judged": archive.totals["unjudged"],
+            "written": ctx.written_counts(), "incomplete": ctx.incomplete(),
             "conversations": [{"id": t["id"], "title": t["title"], "messages": t["message_count"], "left_out": t["left_out"],
                                "attachments": t["attachment_count"], "first": iso_from_ms(t["first_ts"]), "last": iso_from_ms(t["last_ts"])}
                               for t in ctx.threads],
@@ -224,7 +230,7 @@ def _package(ctx, sums: dict[str, str], progress) -> None:
         free = shutil.disk_usage(ctx.root).free
         if free < needed * 1.02 + 50_000_000:
             raise OSError(f"it needs up to {needed / 1e9:,.1f} GB and the disk has {free / 1e9:,.1f} GB free")
-        path, sha = record.write_package(ctx.root, sums, lambda n, of: progress(n / of, f"Making the ZIP ({n:,} of {of:,})"))
+        path, sha = record.write_package(ctx.root, sums, lambda n, of: progress(n / of, f"Making the ZIP ({n:,} of {of:,})"), ctx.check_stop)
         ctx.record.update({"package": str(path), "package_sha256": sha})
     except OSError as e:
         # The folder is complete and its record is closed, so this is told to the person only.

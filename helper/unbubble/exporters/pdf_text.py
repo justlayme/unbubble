@@ -26,7 +26,7 @@ from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -250,6 +250,8 @@ class Fonts:
     _instance: Optional["Fonts"] = None
 
     def __init__(self) -> None:
+        # Raises when the person stopped the export. One message can take long to lay out.
+        self.check_stop: Callable[[], None] = lambda: None
         self.regular_font = self._register("GMRegular", _REGULAR_CANDIDATES)
         bold = self._register("GMBold", _BOLD_CANDIDATES)
         self.regular = self.regular_font.fontName if self.regular_font else "Helvetica"
@@ -528,7 +530,9 @@ class Fonts:
             base = bidi.base_level(line)
         lines: list[list[_Unit]] = [[]]
         used, can_break = 0.0, 0
-        for unit in units:
+        for n, unit in enumerate(units):
+            if n % 10_000 == 0:
+                self.check_stop()
             current = lines[-1]
             if max_width is not None and current and not unit.space and used + unit.width > max_width:
                 cut = can_break or len(current)
@@ -607,7 +611,9 @@ class Fonts:
                 out += self._wrap_plain(paragraph.expandtabs(4), size, width, name)
                 continue
             rtl = bidi.needs_bidi(paragraph) and bool(bidi.base_level(paragraph) if base is None else base)
-            for runs in self._drawn_lines(paragraph, size, base, name, width):
+            for n, runs in enumerate(self._drawn_lines(paragraph, size, base, name, width)):
+                if n % 200 == 0:
+                    self.check_stop()
                 out.append(Line(runs, sum(self._advance(chars, font or name, size) for font, chars in runs), rtl))
         return out
 
@@ -623,7 +629,10 @@ class Fonts:
             return [Line([(None, text)] if text else [], whole)]
         out: list[Line] = []
         line, used, gap = "", 0.0, ""
-        for word in re.findall(r" +|[^ ]+", text):
+        for n, found in enumerate(re.finditer(r" +|[^ ]+", text)):
+            word = found[0]
+            if n % 2000 == 0:
+                self.check_stop()
             if word[0] == " ":
                 gap = word
                 continue
@@ -632,15 +641,17 @@ class Fonts:
                 out.append(Line([(None, line)], used))
                 line, used, gap, space = "", 0.0, "", 0.0
             line, used, gap = line + gap + word, used + space + wide, ""
-            while used > width:  # one word wider than a line, such as a link
-                n = len(line)
-                while n > 1 and pdfmetrics.stringWidth(line[:n], name, size) > width:
-                    n = min(n - 1, max(1, int(n * width / pdfmetrics.stringWidth(line[:n], name, size)) + 1))
-                if n >= len(line):
-                    break
-                out.append(Line([(None, line[:n])], pdfmetrics.stringWidth(line[:n], name, size)))
-                line = line[n:]
-                used = pdfmetrics.stringWidth(line, name, size)
+            if used > width:  # one word wider than a line, such as a link
+                start, used = 0, 0.0
+                for at, ch in enumerate(line):
+                    wide = self._advance(ch, name, size)
+                    if used + wide > width and at > start:
+                        out.append(Line([(None, line[start:at])], used))
+                        start, used = at, 0.0
+                        if len(out) % 500 == 0:
+                            self.check_stop()
+                    used += wide
+                line = line[start:]
         if line or not out:
             out.append(Line([(None, line)], used))
         return out

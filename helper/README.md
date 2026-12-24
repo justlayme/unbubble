@@ -49,6 +49,8 @@ The PDF puts Hebrew and Arabic in reading order and joins Arabic letters. Writin
 
 Other options add to a purpose or replace what it says. All formats share the filter, the time zone sentence (`describe.time_zone`), and the number of a message (`describe.MESSAGE_NUMBERS`): `No.` in documents, `message_id` in tables, `id` in the JSON.
 
+When a format lacks some of the messages that were chosen, the result, `Export report.txt` and the evidence record say how many it has (`ExportContext.incomplete`).
+
 An export that is stopped removes its folder. One that fails as a whole, such as on a full disk, is renamed to end in `(not complete)`, and the error says where it is.
 
 ## Choosing what to export
@@ -89,7 +91,7 @@ Each format has its own settings, shown by `unbubble export --help` and set with
 
 **Plain text** (`txt`): `files` and `fields` choose the files and what to write about each message; the file names what was left out. What somebody wrote is always set in by four spaces, so a message can't look like another message or like a remark of Unbubble's.
 
-**CSV** (`csv`): `delimiter`, `header`, `columns` (in the order given), `files`, `quote_all`. Every cell with a comma, semicolon, tab or line break is quoted, whichever separator the file uses. Choose the semicolon for a spreadsheet that splits on it: a file made with another separator lands in the wrong columns there, and then the apostrophe that guards formulas can be missing from the cells it makes.
+**CSV** (`csv`): `delimiter`, `header`, `columns` (in the order given), `files`, `quote_all`. Every cell with a comma, semicolon, tab or line break is quoted, whichever separator the file uses. An apostrophe is put before text that a spreadsheet could take for a formula, also after a separator inside a cell, because a spreadsheet that splits on another one would make a cell of what follows. `about.csv` counts the cells this changed; the JSON has every text as stored. `unsent_utc` and `reactions_utc` have the times of those, where Messages kept them.
 
 **Attachments** (`attachments`): the files in a folder for each conversation, with date (24 hour clock, in the export's time zone) and sender in front of the names, and `Attachments index.csv` with the message, times, sender, type, size, SHA-256 and, for a file that isn't there, the reason. Other formats in the same export link to the same files. The index follows the CSV settings. A file in two conversations is saved once and listed in both.
 
@@ -127,7 +129,9 @@ Serial number, UDID, phone number and similar details appear only in the evidenc
 
     unbubble verify <export folder | ZIP> [--expect <the hash you noted>] [--json]
 
-finds changed, missing, added and renamed files (`record.py`), and also a list that disagrees with `manifest.json`. Files such as `.DS_Store` are named, but aren't counted as a difference. The app has the same as `export.verify`.
+finds changed, missing, added and renamed files (`record.py`), and also a list that disagrees with `manifest.json`. Files that computers add by themselves, such as `.DS_Store` and the `._` files of a Mac, are named, but aren't counted as a difference. `Verification.headline` is the result in a sentence; show that and `about_hash`, not words of your own. `fits` says whether the noted hash is the one of the list, of the ZIP, or of neither. The app has the same as `export.verify`.
+
+A **screen recording** is read by text recognition, and people correct it. Every export says so, says how many messages were corrected, confirmed or removed by hand, and shows with each corrected message what was read first. `recording.json`, in the folder of the archive, keeps both, and the hash of the archive as it was first read stays in the evidence record.
 
 To sign the PDFs, set `evidence.sign_certificate` to a `.p12` or `.pfx` file of yours. The password is asked for, or read from `UNBUBBLE_EVIDENCE_SIGN_PASSWORD`. It isn't accepted on the command line or in an options file, and is never saved. `signing.py` uses pyHanko and nothing is sent over the internet, so there is no trusted timestamp. PDFs that somebody sent as attachments aren't signed.
 
@@ -137,17 +141,19 @@ The interface is in `../web`. `cd web && npm run build:app` builds it into `unbu
 
 | Method | For |
 | --- | --- |
-| `hello` | `features` has `export-options` when the methods below exist. Without it the page shows its older, simple dialog |
+| `hello` | `features` has `export-options` when the methods below exist. Without it the page shows its older, simple dialog. `last-export` and `verify-cancel` stand for `export.acknowledge` and `export.verify_cancel` |
 | `archive.find`, `archive.facets`, `archive.counts` | search and filters |
 | `export.formats` | the purposes, formats, and every setting with its type, choices, limits and default |
 | `export.preview` | what an export would save, counted, or an error with `where` it is |
 | `export.preview_pages` | the first pages of the PDF, from the code that writes it (`preview_pdf`). Totals that are only known at the end show as "…" |
-| `export.start`, `job.cancel` | `export.progress`, then `export.saved`, `export.failed` or `export.cancelled`. The last comes when the files are gone |
+| `export.start`, `job.cancel` | `export.progress`, then `export.saved`, `export.failed` or `export.cancelled`. The last comes when the files are gone. Asking twice does nothing more, and an export that was complete before it heard of it is reported as saved |
+| `export.acknowledge` | somebody has seen how the export with this `export_id` ended. Until then `hello` has it as `last_export`, for a page that was closed meanwhile |
 | `export.check_folder`, `export.choose_folder`, `export.choose_file` | whether a folder syncs to a cloud, the free space, and the system's own choosers |
-| `export.verify` | checks an export against its evidence record |
+| `export.verify`, `export.verify_cancel` | checks an export against its evidence record |
 
 - `web/src/exportCopy.ts` has the words for every setting. A test fails when a new setting has none.
 - `web/src/exportChoices.ts` keeps only what differs from the purpose, and remembers it in the browser. Case details, dates, people and chosen messages are never remembered.
+- Errors have a code that `web/src/copy.ts` explains: `bad_destination` (the folder can't be used, found out before the export starts), `archive_in_use` (it is being exported, so it can't be deleted), `archive_too_new`, `archive_damaged`.
 - Each thread has its own connection to an archive (`Archive.con`). With a shared one, two requests at once could block each other for ever.
 - A site that embeds the interface needs `frame-src blob:` in its own Content-Security-Policy for the PDF preview.
 

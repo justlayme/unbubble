@@ -222,9 +222,10 @@ def rpc_calls(scenario):
         async def call(method, **params):
             nonlocal n
             n += 1
-            await rpc.handle({"id": n, "method": method, "params": params})
+            mine = n  # another call can be made while this one waits
+            await rpc.handle({"id": mine, "method": method, "params": params})
             await asyncio.sleep(0.05)
-            return next(r for r in replies if r.get("id") == n)
+            return next(r for r in replies if r.get("id") == mine)
 
         try:
             await scenario(call, HUB, replies)
@@ -341,3 +342,227 @@ def test_requests_at_the_same_time_dont_block_each_other(phone):  # noqa: F811
     a = talk(phone, 400)
     done = subprocess.run([sys.executable, "-c", _AT_ONCE, a.id], capture_output=True, text=True, timeout=90, cwd=Path(__file__).parents[1])
     assert done.stdout.strip() == "done", done.stdout + done.stderr
+
+
+# ---- stopping, coming back, and folders that can't be used ----------------------------------------
+
+
+@pytest.fixture()
+def held(monkeypatch):
+    """An export that waits in the middle until it is told to go on."""
+    import threading
+
+    writing, go_on = threading.Event(), threading.Event()
+    real = ex.copy_attachments
+
+    def slow(ctx, *args, **kw):
+        writing.set()
+        go_on.wait(5)
+        real(ctx, *args, **kw)
+
+    monkeypatch.setattr(ex, "copy_attachments", slow)
+    return writing, go_on
+
+
+async def _ended(hub):
+    while not hub.job.done():
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)
+
+
+def test_asking_twice_to_stop_doesnt_break_off_the_clearing_up(phone, tmp_path, held):  # noqa: F811
+    a, out = talk(phone), tmp_path / "out"
+    writing, go_on = held
+
+    async def scenario(call, hub, replies):
+        await call("export.start", archive_id=a.id, destination=str(out), options={"formats": ["json"]})
+        await asyncio.to_thread(writing.wait, 5)
+        for _ in range(3):
+            assert (await call("job.cancel"))["result"]["cancelled"]
+        assert (await call("hello"))["result"]["job"]["stopping"] is True
+        assert hub.running and len(list(out.iterdir())) == 1 and not [r for r in replies if r.get("event") == "export.cancelled"]
+        go_on.set()
+        await _ended(hub)
+        assert len([r for r in replies if r.get("event") == "export.cancelled"]) == 1 and list(out.iterdir()) == []
+
+    rpc_calls(scenario)
+
+
+def test_stopping_an_export_that_is_complete_reports_it(phone, tmp_path, monkeypatch):  # noqa: F811
+    """What is asked in the moment after the last file was written comes too late."""
+    import threading
+
+    a = talk(phone)
+    written, go_on = threading.Event(), threading.Event()
+    real = ex.export
+
+    def slow_end(*args, **kw):
+        result = real(*args, **kw)
+        written.set()
+        go_on.wait(5)
+        return result
+
+    monkeypatch.setattr(ex, "export", slow_end)
+
+    async def scenario(call, hub, replies):
+        await call("export.start", archive_id=a.id, destination=str(tmp_path / "out"), options={"formats": ["json"]})
+        await asyncio.to_thread(written.wait, 5)
+        await call("job.cancel")
+        go_on.set()
+        await _ended(hub)
+        events = [r["event"] for r in replies if "event" in r]
+        assert "export.saved" in events and "export.cancelled" not in events
+
+    rpc_calls(scenario)
+
+
+def test_how_an_export_ended_waits_for_the_person(phone, tmp_path):  # noqa: F811
+    from unbubble.rpc import Rpc
+
+    a = talk(phone)
+
+    async def scenario(call, hub, replies):
+        await call("export.start", archive_id=a.id, destination=str(tmp_path / "out"), options={"formats": ["json"]})
+        await _ended(hub)
+        later = []
+
+        async def send(msg):
+            later.append(msg)
+
+        page = Rpc(send, "direct")  # the page was closed, and is opened again
+        await page.handle({"id": 1, "method": "hello", "params": {}})
+        await asyncio.sleep(0.05)
+        page.close()
+        last = later[0]["result"]["last_export"]
+        assert last["event"] == "export.saved" and Path(last["data"]["path"]).is_dir() and last["data"]["archive_id"] == a.id
+        assert last["id"] == next(r["data"]["export_id"] for r in replies if r.get("event") == "export.saved")
+        await call("export.acknowledge", export_id="another")
+        assert (await call("hello"))["result"]["last_export"]
+        await call("export.acknowledge", export_id=last["id"])
+        assert (await call("hello"))["result"]["last_export"] is None
+
+    rpc_calls(scenario)
+
+
+def test_messages_being_exported_cant_be_deleted(phone, tmp_path, held):  # noqa: F811
+    a = talk(phone)
+    writing, go_on = held
+
+    async def scenario(call, hub, replies):
+        await call("export.start", archive_id=a.id, destination=str(tmp_path / "out"), options={"formats": ["json"]})
+        await asyncio.to_thread(writing.wait, 5)
+        assert (await call("archive.delete", archive_id=a.id))["error"]["code"] == "archive_in_use" and a.dir.is_dir()
+        go_on.set()
+        await _ended(hub)
+        assert (await call("archive.delete", archive_id=a.id))["result"]["deleted"] and not a.dir.exists()
+
+    rpc_calls(scenario)
+
+
+def test_a_folder_that_cant_be_used_is_refused_before_the_export(phone, tmp_path):  # noqa: F811
+    a = talk(phone)
+    (tmp_path / "file").write_text("x")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    wanted = {"exports": "whole path", str(tmp_path / "file"): "in the way", str(tmp_path / "file/below"): "in the way"}
+    if sys.platform != "win32":
+        wanted[str(locked)] = "doesn't allow"
+
+    async def scenario(call, hub, replies):
+        for path, says in wanted.items():
+            reply = await call("export.start", archive_id=a.id, destination=path, options={"formats": ["json"]})
+            assert reply["error"]["code"] == "bad_destination" and says in reply["error"]["message"], path
+        assert not hub.running
+
+    rpc_calls(scenario)
+    locked.chmod(0o700)
+
+
+def test_which_folders_are_copied_to_a_server():
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    from unbubble.windows_support import _in_cloud
+
+    for path in (r"C:\Users\Jo\OneDrive\Exports", r"C:\Users\Jo\OneDrive - Contoso Ltd\x", r"G:\My Drive\x", r"C:\Users\Jo\Dropbox (Personal)", r"C:\Users\Jo\iCloudDrive"):
+        assert _in_cloud(PureWindowsPath(path).parts), path
+    for path in ("/Users/jo/Library/Mobile Documents/com~apple~CloudDocs/x", "/Users/jo/Library/CloudStorage/GoogleDrive-jo@example.com/My Drive",
+                 "/Users/jo/Dropbox/x", "/Users/jo/Google Drive"):
+        assert _in_cloud(PurePosixPath(path).parts), path
+    for path in (r"C:\Users\Jo\OneDriveBackup\x", r"D:\Exports", r"C:\Users\Jo\Documents\My Drive notes"):
+        assert not _in_cloud(PureWindowsPath(path).parts), path
+    assert not _in_cloud(PurePosixPath("/Users/jo/Documents/Unbubble Exports").parts)
+
+
+def test_file_names_have_nothing_unseen():
+    from unbubble.util import safe_filename
+
+    assert safe_filename("invoice\u202egpj.exe") == "invoicegpj.exe"
+    assert safe_filename("a\u200fb\u2067c\x7fd\x9be\u0085f\u2028g") == "abcde f g"
+    assert safe_filename("👩\u200d💻 Ana") == "👩\u200d💻 Ana"  # what joins an emoji stays
+
+
+def test_a_setting_with_half_a_character_is_refused(phone):  # noqa: F811
+    from unbubble.settings import OptionsError
+
+    with pytest.raises(OptionsError) as e:
+        options(formats=["pdf"], settings={"pdf": {"header": "a\ud83d"}})
+    assert e.value.where == "settings.pdf.header"
+
+
+# ---- what the app itself shows --------------------------------------------------------------------
+
+
+def test_the_app_knows_what_the_helper_says():
+    """The two are written in different languages, so a name that changes in one is looked up in the other."""
+    from unbubble import describe
+    from unbubble.record import Verification
+
+    wire = (ROOT / "web" / "src/connect/protocol.ts").read_text(encoding="utf-8")
+    told = wire[wire.index("export interface Verification "):]
+    told = told[:told.index("\n}")]
+    assert [k for k in Verification("x").to_dict() if f"  {k}: " not in told] == []
+    shown = (ROOT / "web" / "src/components/Verify.tsx").read_text(encoding="utf-8")
+    assert all(part in shown for part in ("f.headline", "f.about_hash", "f.path", "system_files"))
+    assert f'"{describe.PART_UNSENT}"' in (ROOT / "web" / "src/components/Conversation.tsx").read_text(encoding="utf-8")
+    says = (ROOT / "web" / "src/copy.ts").read_text(encoding="utf-8")
+    assert [c for c in ("archive_too_new", "archive_damaged", "archive_in_use", "bad_destination") if f'case "{c}"' not in says] == []
+
+
+def test_a_damaged_archive_is_called_that(phone):  # noqa: F811
+    a = talk(phone)
+    a.close()
+    (a.dir / "archive.db").write_bytes(b"not a database " * 1000)
+
+    async def scenario(call, hub, replies):
+        for method in ("archive.summary", "archive.threads", "archive.counts"):
+            assert (await call(method, archive_id=a.id))["error"]["code"] == "archive_damaged", method
+
+    rpc_calls(scenario)
+
+
+def test_a_check_of_an_export_can_be_stopped(phone, tmp_path, monkeypatch):  # noqa: F811
+    import threading
+
+    from unbubble import record
+
+    root = export(talk(phone), tmp_path / "out", ExportOptions.from_dict({"formats": ["json", "evidence"]})).root
+    reading, go_on = threading.Event(), threading.Event()
+    real = record.hash_stream
+
+    def slow(fh, check_stop=lambda: None):
+        reading.set()
+        go_on.wait(5)
+        return real(fh, check_stop)
+
+    monkeypatch.setattr(record, "hash_stream", slow)
+
+    async def scenario(call, hub, replies):
+        check = asyncio.create_task(call("export.verify", path=str(root)))
+        await asyncio.to_thread(reading.wait, 5)
+        await call("export.verify_cancel")
+        go_on.set()
+        assert (await check)["error"]["code"] == "cancelled"
+        assert (await call("export.verify", path=str(root)))["result"]["ok"]
+
+    rpc_calls(scenario)

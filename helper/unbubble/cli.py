@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-from .describe import counted
+from .describe import counted, visible
 from .query import QueryError
 from .selection import ATTACHMENT_TYPES, NothingSelected, Selection, SelectionError
 from .settings import OptionsError
@@ -291,7 +291,7 @@ def _progress(args: argparse.Namespace) -> Any:
 
 def _export(archive: Any, args: argparse.Namespace) -> int:
     from .exporters import check, export, plan
-    from .util import default_export_dir
+    from .util import BadDestination, default_export_dir, prepare_folder
 
     options = _export_options(archive, args)
     check(options)
@@ -302,15 +302,22 @@ def _export(archive: Any, args: argparse.Namespace) -> int:
         else:
             _print_plan(found)
         return OK if found["messages"] else NOTHING
+    out = Path(args.out).expanduser().absolute() if args.out else default_export_dir()
+    try:
+        prepare_folder(out)
+    except BadDestination as e:
+        _fail(args.json, "bad_destination", str(e), BAD_OPTIONS, "--out")
     progress = _progress(args)
-    result = export(archive, Path(args.out).expanduser() if args.out else default_export_dir(), options, progress)
+    result = export(archive, out, options, progress)
     if args.json:
-        print(json.dumps({"path": str(result.root), "conversations": result.threads, "messages": result.messages, "left_out": result.left_out,
+        print(json.dumps({"path": str(result.root), "conversations": result.threads, "messages": result.messages, "left_out": result.left_out, "incomplete": result.incomplete,
                           "record": result.record or None, "problems": result.problem_dicts(), "limits": [p.__dict__ for p in result.limits],
                           "options": options.to_dict(secrets=False)}))
     else:
         progress(1.0, "Done")
-        print(f"{chr(10) if sys.stderr and sys.stderr.isatty() else ''}Saved {counted(result.messages, 'message')} in {counted(result.threads, 'conversation')} to {result.root}")
+        print(f"{chr(10) if sys.stderr and sys.stderr.isatty() else ''}{'Chosen:' if result.incomplete else 'Saved'} {counted(result.messages, 'message')} in {counted(result.threads, 'conversation')}{'. The export is in' if result.incomplete else ' to'} {result.root}")
+        if result.incomplete:
+            print("Not every format has all of them:\n" + "\n".join(f"  {x}" for x in result.incomplete))
         if result.left_out:
             print(f"The filter left out {counted(result.left_out, 'message')}")
         if result.problems:
@@ -343,21 +350,19 @@ def _verify(args: argparse.Namespace) -> int:
         return OK if result.ok else DIFFERENT
     if sys.stderr and sys.stderr.isatty():
         print(file=sys.stderr)
-    print("Every file is the same as when the list was made, and none is missing or added." if result.ok else "NOT the same as when the list was made.")
-    print(f"{result.matching:,} of {counted(result.listed, 'listed file')} match")
+    print(f"{result.headline}.")
     for title, rows in (("Changed", [f"{c['path']} ({c['reason']})" for c in result.changed]), ("Missing", result.missing), ("Added", result.added),
                         ("Renamed", [f"{r['from']}  is now  {r['to']}" for r in result.renamed]), ("The list itself", result.record_problems),
-                        ("Files that computers add by themselves, not in the list", result.system_files)):
+                        ("Not in the list, but of a kind that computers add by themselves", result.system_files)):
         if rows:
             print(f"{title}: {len(rows):,}")
-            print("".join(f"  {r}\n" for r in rows), end="")
+            print("".join(f"  {visible(r)}\n" for r in rows), end="")
     print(f"\nSHA-256 of SHA256SUMS.txt: {result.record_sha256}")
     if result.package_sha256:
         print(f"SHA-256 of the ZIP:        {result.package_sha256}")
+    print(result.about_hash)
     if result.as_expected is None:
-        print("Compare this with the hash noted when the export was made (--expect does it). Without that, a match only shows that the files and the list fit together.")
-    else:
-        print("This is the hash you gave." if result.as_expected else f"NOT the hash you gave: {result.expected}")
+        print("--expect HASH does that.")
     print("A match doesn't show who made the export, or that the messages are genuine.")
     return OK if result.ok else DIFFERENT
 
@@ -365,8 +370,9 @@ def _verify(args: argparse.Namespace) -> int:
 def _print_plan(found: dict) -> None:
     files = found["attachments"]
     print(f"This would save {counted(found['messages'], 'message')} in {counted(found['conversations'], 'conversation')} as {', '.join(found['formats'])}")
-    print(f"Left out by the filter: {counted(found['left_out'], 'message')}"
-          + (f" ({found['undated_left_out']:,} of them have no date stored)" if found["undated_left_out"] else ""))
+    print(f"Left out by the filter: {counted(found['left_out'], 'message')}")
+    for line in found["unjudged_lines"]:
+        print(f"  {line}")
     print(f"Attachments: {counted(files['on_device'], 'file')}, {files['bytes'] / 1e6:,.1f} MB"
           + ("" if files["included"] else ", left out by choice") + (f"; {files['missing']:,} more aren't on this device" if files["missing"] else ""))
     print(f"Time zone: {found['time_zone']}")

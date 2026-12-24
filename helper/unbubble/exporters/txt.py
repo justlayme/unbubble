@@ -7,6 +7,7 @@ from typing import Optional
 
 from .. import __version__, describe
 from ..settings import Block, OptionsError, option
+from ..windows_support import longpath, remove
 from .registry import Exporter, register
 from .wording import FIELDS, KEY, message_lines, one_line
 
@@ -35,8 +36,9 @@ def _attachment(ctx, a: dict) -> str:
 
 def _about(ctx, settings: Settings) -> list[str]:
     source = ctx.archive.manifest
-    out = [f"Exported from {one_line(source.get('device_name') or source.get('label') or 'Messages')} by Unbubble {__version__} "
-           f"on {ctx.clock.stamp(ctx.exported_at)}", f"{describe.time_zone(ctx.clock.zone_name)}, with the difference from UTC after each."]
+    out = [f"Exported from {describe.visible(source.get('device_name') or source.get('label') or 'Messages')} by Unbubble {__version__} "
+           f"on {ctx.clock.of_the_computer().stamp(ctx.exported_at)}", f"{describe.time_zone(ctx.clock.zone_name)}, with the difference from UTC after each."]
+    out += ctx.source_lines()
     if filtered := ctx.filter_lines():
         out += ["Filter used for this export:", *(f"  {one_line(x)}" for x in filtered)]
     absent = [_NAMES[f] for f in FIELDS if f not in settings.fields]
@@ -48,7 +50,7 @@ def _about(ctx, settings: Settings) -> list[str]:
 def _conversation(ctx, t: dict, settings: Settings, fh) -> None:
     title = one_line(t["title"])
     lines = [title, "=" * max(8, min(len(title), 78))]
-    lines += ["People: " + "; ".join(f"{one_line(p['name'])} ({one_line(', '.join(p['addresses']))})" for p in t["participants"])
+    lines += ["People: " + "; ".join(one_line(describe.person(p)) for p in t["participants"])
               if t["participants"] else "People: none stored"]
     lines += [f"{describe.counted(t['message_count'], 'message')}, {t['from_me_count']:,} sent by you, {describe.counted(t['attachment_count'], 'attachment')}",
               f"From {ctx.clock.day(t['first_ts'])} to {ctx.clock.day(t['last_ts'])}"]
@@ -67,7 +69,7 @@ def _conversation(ctx, t: dict, settings: Settings, fh) -> None:
 def write_txt(ctx, settings: Settings, progress) -> None:
     def new(path):
         # The mark at the start (utf-8-sig) is how older editors on Windows and the Mac recognise UTF-8.
-        return open(path, "w", encoding="utf-8-sig")
+        return open(longpath(path), "w", encoding="utf-8-sig")
 
     def say(i: int, t: dict) -> None:
         progress(i / max(len(ctx.threads), 1), f"Writing text · {t['title']}")
@@ -79,7 +81,7 @@ def write_txt(ctx, settings: Settings, progress) -> None:
             say(i, t)
             name = f"{ctx.thread_dirs[t['id']]}.txt"
             partial = out / f"{name}.part"
-            with ctx.conversation(t, "txt", lambda partial=partial: partial.unlink(missing_ok=True)):
+            with ctx.conversation(t, "txt", lambda partial=partial: remove(partial)):
                 with new(partial) as fh:
                     _conversation(ctx, t, settings, fh)
                 ctx.place(partial, out / name)

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import sys
+import tempfile
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
@@ -133,7 +135,8 @@ _RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f
 
 def safe_filename(name: str, limit: int = 80) -> str:
     """A file or folder name that's valid on Windows, macOS and Linux."""
-    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name)
+    # Also what can't be seen, or turns the letters after it around: "gpj.exe" could look like "exe.jpg".
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]', "", name)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     cleaned = cleaned[:limit].rstrip(" .")  # Windows drops trailing dots and spaces
     if not cleaned:
@@ -141,3 +144,28 @@ def safe_filename(name: str, limit: int = 80) -> str:
     if cleaned.split(".")[0].upper() in _RESERVED:
         cleaned = f"_{cleaned}"
     return cleaned
+
+
+class BadDestination(ValueError):
+    """An export can't be saved there. The message is for the person who chose the folder."""
+
+
+def prepare_folder(path: Path) -> None:
+    """Make the folder if it isn't there, and see whether files can be saved in it, before hours of work."""
+    from .windows_support import longpath
+
+    if not path.is_absolute():
+        raise BadDestination(f"“{path}” doesn't say where the folder is. Choose the folder, or give its whole path")
+    there = longpath(path)
+    try:
+        os.makedirs(there, exist_ok=True)
+        with tempfile.TemporaryFile(dir=there) as fh:
+            fh.write(b"x")
+            fh.flush()
+    except (FileExistsError, NotADirectoryError):
+        raise BadDestination(f"“{path}” can't be a folder, because a file with this name is in the way") from None
+    except OSError as e:
+        why = ("this computer doesn't allow Unbubble to save files there" if isinstance(e, PermissionError) else
+               "the disk can only be read" if e.errno == errno.EROFS else "the disk is full" if e.errno == errno.ENOSPC else
+               "the disk or folder isn't there. Is it connected?" if isinstance(e, FileNotFoundError) else e.strerror or type(e).__name__)
+        raise BadDestination(f"Nothing can be saved in “{path}”: {why}") from None

@@ -13,8 +13,8 @@ from .. import describe
 
 FIELDS = ("time", "sender", "address", "line", "service", "id", "subject", "text", "attachments", "reply", "reactions",
           "edits", "effect", "status", "notes")
-KEY = ('Lines that start with four spaces are what was written. Lines that start with "  * " are details, '
-       "in the words of Unbubble.")
+KEY = ('Lines that start with four spaces are what was written. Lines that start with "  * " are details and lines '
+       "about the conversation, in the words of Unbubble.")
 
 
 def one_line(text: Optional[str]) -> str:
@@ -66,8 +66,7 @@ def status_lines(m: dict, clock) -> list[str]:
 
 
 def unsent_line(m: dict, clock) -> str:
-    when = clock.stamp((m["unsend"] or {}).get("ts"))
-    return "This message was unsent" + (f", {when}" if when else "")
+    return describe.unsent_line(m, clock.stamp)
 
 
 def reply_line(m: dict, number: bool = True) -> str:
@@ -108,7 +107,9 @@ def message_lines(m: dict, clock, fields: tuple[str, ...], attachment: Callable[
         if "text" in fields and own_text(m):
             detail("Text:")
     if "text" in fields:
-        if own_text(m):
+        if own_text(m) and m["kind"] == "system":
+            detail(own_text(m))  # nobody wrote it: Unbubble made it from the codes that Messages stores
+        elif own_text(m):
             out.extend(set_in(own_text(m)))
         if m["kind"] == "unsent":
             detail(unsent_line(m, clock))
@@ -131,6 +132,6 @@ def message_lines(m: dict, clock, fields: tuple[str, ...], attachment: Callable[
         for line in status_lines(m, clock):
             detail(line)
     if "notes" in fields:
-        for note in m["notes"]:
+        for note in describe.timed_notes(m, clock.stamp):
             detail(f"Note: {note}")
     return out

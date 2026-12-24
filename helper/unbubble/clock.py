@@ -65,9 +65,14 @@ def parse_when(text: str) -> tuple[datetime, timedelta]:
 
 
 class Clock:
-    def __init__(self, zone: str, hours: int = 12) -> None:
+    def __init__(self, zone: str, hours: int = 12, seconds: bool = True) -> None:
         self.zone_name, self.hours = zone, hours
+        self.seconds = seconds  # False when the source has none: then they are never shown
         self.zone = ZoneInfo(zone)
+
+    def of_the_computer(self) -> "Clock":
+        """For times that this computer made, such as that of the export, which always have seconds."""
+        return Clock(self.zone_name, self.hours)
 
     # ---- showing a time -------------------------------------------------------------------
 
@@ -90,7 +95,7 @@ class Clock:
         d = self.at(ts)
         if not d:
             return self._missing(ts, "")
-        tail = f":{d.minute:02}" + (f":{d.second:02}" if seconds else "")
+        tail = f":{d.minute:02}" + (f":{d.second:02}" if seconds and self.seconds else "")
         if self.hours == 24:
             return f"{d.hour:02}{tail}"
         return f"{d.hour % 12 or 12}{tail} {'AM' if d.hour < 12 else 'PM'}"
@@ -100,6 +105,15 @@ class Clock:
         d = self.at(ts)
         return f"UTC{d.isoformat()[-6:]}" if d else ""
 
+    def is_repeated(self, ts: Optional[int]) -> bool:
+        """Whether clocks here showed this time twice, before and after they were set back."""
+        d = self.at(ts)
+        return d is not None and d.replace(fold=0).utcoffset() > d.replace(fold=1).utcoffset()
+
+    def short(self, ts: Optional[int]) -> str:
+        """ "3:04 PM", for a place that has the day already. With the offset in the hour that clocks went through twice."""
+        return self.time(ts) + (f" {self.offset(ts)}" if self.is_repeated(ts) else "")
+
     def stamp(self, ts: Optional[int]) -> str:
         """The whole time on its own: "2024-03-01 3:04:22 PM UTC-06:00" """
         d = self.at(ts)
@@ -108,7 +122,7 @@ class Clock:
     def iso(self, ts: Optional[int]) -> Optional[str]:
         """Local time with its offset, for machines: "2024-03-01T15:04:22-06:00" """
         d = self.at(ts)
-        return d.isoformat() if d else None
+        return (d.isoformat() if self.seconds or d.second else d.isoformat(timespec="minutes")) if d else None
 
     # ---- from the wall to the archive ----------------------------------------------------
 

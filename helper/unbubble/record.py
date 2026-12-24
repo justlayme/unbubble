@@ -14,16 +14,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import lzma
 import os
 import re
+import stat
 import unicodedata
 import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import IO, Any, Callable, Iterable, Optional
 
+from .describe import counted
 from .settings import OptionsError
 from .windows_support import longpath
 
@@ -32,7 +36,13 @@ MANIFEST = "Evidence/manifest.json"
 Progress = Callable[[float, str], None]
 
 # Files that computers put into folders by themselves. They are named in the result, but aren't a difference.
+# A Mac also puts what a disk can't hold about a file into a second one, "._name" beside "name". That
+# is only believed of a file that starts like one and has the other beside it.
 _SYSTEM_FILES = {".ds_store", "thumbs.db", "desktop.ini", ".localized"}
+_APPLE_DOUBLE = b"\x00\x05\x16\x07"
+
+# More than any export needs. A ZIP of a few bytes can claim to hold a list without an end.
+MAX_LIST = 256 << 20
 
 
 class NoRecord(ValueError):
@@ -71,16 +81,18 @@ def parse_sums(text: str) -> tuple[dict[str, str], list[str]]:
 # ---- files --------------------------------------------------------------------------------------
 
 
-def hash_stream(fh: IO[bytes]) -> str:
+def hash_stream(fh: IO[bytes], check_stop: Callable[[], None] = lambda: None) -> str:
     digest = hashlib.sha256()
     while chunk := fh.read(1 << 20):
+        check_stop()
         digest.update(chunk)
     return digest.hexdigest()
 
 
 def list_files(root: Path) -> dict[str, bool]:
-    """Every file below `root` as {path with /: whether it is a link}. Links aren't followed: what
-    they lead to isn't in the folder."""
+    """Every file below `root` as {path with /: whether it is something other than a file, such as a
+    link}. Links aren't followed: what they lead to isn't in the folder. Nor is a pipe opened, which
+    could wait forever."""
     out: dict[str, bool] = {}
     waiting = [""]
     while waiting:
@@ -92,11 +104,12 @@ def list_files(root: Path) -> dict[str, bool]:
                 if e.is_dir(follow_symlinks=False) and not junction:
                     waiting.append(path)
                 else:
-                    out[path] = e.is_symlink() or junction
+                    out[path] = junction or not e.is_file(follow_symlinks=False)
     return dict(sorted(out.items()))
 
 
-def hash_files(root: Path, names: Iterable[str], progress: Callable[[int, int], None] = lambda n, of: None) -> dict[str, tuple[str, int]]:
+def hash_files(root: Path, names: Iterable[str], progress: Callable[[int, int], None] = lambda n, of: None,
+               check_stop: Callable[[], None] = lambda: None) -> dict[str, tuple[str, int]]:
     """{path: (SHA-256, size)}"""
     from .provenance import hash_file
 
@@ -104,6 +117,11 @@ def hash_files(root: Path, names: Iterable[str], progress: Callable[[int, int], 
     with ThreadPoolExecutor(4) as pool:
         for n, (name, found) in enumerate(zip(names, pool.map(lambda x: hash_file(longpath(root / x)), names)), start=1):
             out[name] = found
+            try:
+                check_stop()
+            except BaseException:
+                pool.shutdown(cancel_futures=True)
+                raise
             if n % 50 == 0:
                 progress(n, len(names))
     return out
@@ -114,11 +132,13 @@ def hash_files(root: Path, names: Iterable[str], progress: Callable[[int, int], 
 _PACKED = re.compile(r"\.(jpe?g|png|gif|heic|heif|webp|mp4|mov|m4v|m4a|mp3|amr|caf|3gp|zip|docx|xlsx|pptx|pdf)$", re.I)
 
 
-def write_package(root: Path, sums: dict[str, str], progress: Callable[[int, int], None] = lambda n, of: None) -> tuple[Path, str]:
+def write_package(root: Path, sums: dict[str, str], progress: Callable[[int, int], None] = lambda n, of: None,
+                  check_stop: Callable[[], None] = lambda: None) -> tuple[Path, str]:
     """The whole export as one ZIP next to its folder, and the ZIP's own hash in a file beside it.
-    Every file is hashed again on its way in, so what is in the ZIP is what the list says."""
+    Every file is hashed again on its way in, so what is in the ZIP is what the list says. Both are
+    there at the end, or neither: nothing of it is left when it fails or `check_stop` raises."""
     final = _free_name(root)
-    partial = final.with_name(final.name + ".part")
+    partial, side = final.with_name(final.name + ".part"), final.with_name(final.name + ".sha256")
     try:
         with zipfile.ZipFile(longpath(partial), "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as package:
             for n, (name, wanted) in enumerate(sums.items(), start=1):
@@ -128,21 +148,26 @@ def write_package(root: Path, sums: dict[str, str], progress: Callable[[int, int
                 digest = hashlib.sha256()
                 with open(source, "rb") as src, package.open(info, "w", force_zip64=info.file_size > 1 << 30) as out:
                     while chunk := src.read(1 << 20):
+                        check_stop()
                         digest.update(chunk)
                         out.write(chunk)
                 if digest.hexdigest() != wanted:
                     raise OSError(f"{name} changed while the ZIP was being made")
+                check_stop()
                 if n % 50 == 0:
                     progress(n, len(sums))
         with open(longpath(partial), "rb") as fh:
-            sha = hash_stream(fh)
+            sha = hash_stream(fh, check_stop)
+        with open(longpath(side), "x", encoding="utf-8", newline="\n") as fh:
+            fh.write(format_line(sha, final.name))
         os.replace(longpath(partial), longpath(final))
     except BaseException:
-        partial.unlink(missing_ok=True)
+        for path in (partial, side):
+            try:
+                os.unlink(longpath(path))
+            except OSError:
+                pass
         raise
-    side = final.with_name(final.name + ".sha256")
-    with open(longpath(side), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(format_line(sha, final.name))
     return final, sha
 
 
@@ -172,14 +197,53 @@ class Verification:
     record_sha256: str = ""  # of SHA256SUMS.txt
     package_sha256: Optional[str] = None  # of the ZIP
     expected: Optional[str] = None  # the hash that was given to compare with
-    as_expected: Optional[bool] = None
+    fits: Optional[str] = None  # what that hash belongs to: "list" (SHA256SUMS.txt), "package" (the ZIP) or "neither"
+
+    @property
+    def files_match(self) -> bool:
+        """Every listed file is here and the same, and no other is. This says nothing about the hash that was given."""
+        return not (self.changed or self.missing or self.added or self.renamed)
+
+    @property
+    def as_expected(self) -> Optional[bool]:
+        return None if self.fits is None else self.fits != "neither"
 
     @property
     def ok(self) -> bool:
-        return not (self.changed or self.missing or self.added or self.renamed or self.record_problems) and self.as_expected is not False
+        return self.files_match and not self.record_problems and self.as_expected is not False
+
+    @property
+    def headline(self) -> str:
+        """The result in a sentence, which never says more than was checked."""
+        if not self.files_match:
+            return f"The files aren't the same as in their list: {self.matching:,} of {counted(self.listed, 'listed file')} match"
+        if self.record_problems:
+            return f"All {counted(self.listed, 'listed file')} match, but something is wrong with the record itself"
+        if self.as_expected is False:
+            return "The files match their list, but the hash you gave isn't the one of this list" + (" or this ZIP" if self.package_sha256 else "")
+        n = len(self.system_files)
+        also = f"; {counted(n, 'other file')} {'is' if n == 1 else 'are'} here" if n else ", and no other file is here"
+        noted = "" if self.fits else ". The list itself wasn't compared with a noted hash"
+        return f"All {counted(self.listed, 'listed file')} match{also}{noted}"
+
+    @property
+    def about_hash(self) -> str:
+        """What the hash that was given says, or what is missing without one."""
+        if self.fits is None:
+            return ("Only the files and the list were compared. Somebody who changed both would not be noticed: for that, compare the SHA-256 of the "
+                    "list with the one that was noted when the export was made.")
+        if self.fits == "list":
+            return "The hash you gave is the one of this list."
+        if self.fits == "package":
+            return "The hash you gave is the one of this ZIP."
+        if self.package_sha256:
+            return "The hash you gave is neither the one of this ZIP nor the one of the list in it. This may be another export than the one the hash was noted for."
+        return ("The hash you gave isn't the one of this list. It may be the one of the ZIP, which was noted at the same time: check the ZIP itself with it. "
+                "Otherwise this is another export than the one the hash was noted for, or the list was changed.")
 
     def to_dict(self) -> dict:
-        return {"ok": self.ok, **asdict(self)}
+        return {"ok": self.ok, "files_match": self.files_match, "as_expected": self.as_expected, "headline": self.headline,
+                "about_hash": self.about_hash, **asdict(self)}
 
 
 def _key(name: str) -> str:
@@ -190,7 +254,7 @@ def _key(name: str) -> str:
 class _Folder:
     def __init__(self, root: Path) -> None:
         self.root, self.files, self.twice = root, list_files(root), []
-        self.package_sha256 = None
+        self.package_sha256, self.prefix = None, ""
 
     def open(self, name: str) -> IO[bytes]:
         return open(longpath(self.root / name), "rb")
@@ -202,13 +266,13 @@ class _Folder:
 class _Zip:
     """The files in an evidence ZIP, named from the export folder inside it."""
 
-    def __init__(self, path: Path) -> None:
-        with open(path, "rb") as fh:
-            self.package_sha256 = hash_stream(fh)
+    def __init__(self, path: Path, check_stop: Callable[[], None]) -> None:
+        with open(longpath(path), "rb") as fh:
+            self.package_sha256 = hash_stream(fh, check_stop)
         try:
-            self.zip = zipfile.ZipFile(path)
-        except (zipfile.BadZipFile, NotImplementedError) as e:
-            raise NoRecord(f"This ZIP can't be opened, so its files can't be checked: {e}") from e
+            self.zip = zipfile.ZipFile(longpath(path))
+        except _UNREADABLE as e:
+            raise NoRecord(f"This isn't a ZIP that can be opened, so its files can't be checked: {_plain(e)}") from e
         entries = [i for i in self.zip.infolist() if not i.is_dir()]
         lists = sorted((i.filename for i in entries if i.filename.rpartition("/")[2] == SUMS), key=lambda n: n.count("/"))
         self.prefix = lists[0][:-len(SUMS)] if lists else ""
@@ -219,7 +283,7 @@ class _Zip:
             if name in self.entries:
                 self.twice.append(name)
             self.entries[name] = i
-        self.files = {n: (i.external_attr >> 16) & 0o170000 == 0o120000 for n, i in self.entries.items()}
+        self.files = {n: (i.external_attr >> 16) & 0o170000 not in (0, 0o100000) for n, i in self.entries.items()}
 
     def open(self, name: str) -> IO[bytes]:
         return self.zip.open(self.entries[name])
@@ -228,9 +292,34 @@ class _Zip:
         self.zip.close()
 
 
-def verify(path: Path, expect: Optional[str] = None, progress: Progress = lambda f, s: None) -> Verification:
+# What reading a damaged, protected or unusual file or ZIP can raise.
+_UNREADABLE = (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, lzma.LZMAError, NotImplementedError, RuntimeError, EOFError, ValueError)
+
+
+def _plain(e: Exception) -> str:
+    if isinstance(e, PermissionError):
+        return "this computer doesn't allow Unbubble to read it"
+    if isinstance(e, NotImplementedError):
+        return "it is packed in a way that Unbubble doesn't know"
+    if isinstance(e, RuntimeError) and "password" in str(e):
+        return "it is locked with a password. Unpack it first, and check the folder"
+    if isinstance(e, (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError)):
+        return f"it is damaged ({e or type(e).__name__})"
+    return str(e) or type(e).__name__
+
+
+def _read(fh: IO[bytes], name: str) -> bytes:
+    raw = fh.read(MAX_LIST + 1)
+    if len(raw) > MAX_LIST:
+        raise ValueError(f"{name} is larger than {MAX_LIST >> 20} MB, which no list of an export is")
+    return raw
+
+
+def verify(path: Path, expect: Optional[str] = None, progress: Progress = lambda f, s: None,
+           check_stop: Callable[[], None] = lambda: None) -> Verification:
     """Compare an export folder, or an evidence ZIP, with the hashes recorded in it. `expect` is the
-    hash of `SHA256SUMS.txt` or of the ZIP that somebody noted when the export was made."""
+    hash of `SHA256SUMS.txt` or of the ZIP that somebody noted when the export was made. `check_stop`
+    raises something when the answer isn't wanted any more."""
     path = Path(path)
     if expect is not None:
         expect = "".join(expect.split()).lower()
@@ -238,28 +327,37 @@ def verify(path: Path, expect: Optional[str] = None, progress: Progress = lambda
             raise OptionsError("must be a SHA-256 hash: 64 digits, 0 to 9 and a to f", "expect")
     if path.name == SUMS:
         path = path.parent
-    if not path.exists():
-        raise NoRecord(f"There is nothing at {path}")
-    with closing(_Folder(path) if path.is_dir() else _Zip(path)) as source:
-        return _verify(source, path, expect, progress)
+    try:
+        mode = os.stat(longpath(path)).st_mode
+    except OSError as e:
+        raise NoRecord(f"There is nothing at {path}" if isinstance(e, FileNotFoundError) else f"{path} can't be read: {_plain(e)}") from e
+    if not stat.S_ISDIR(mode) and not stat.S_ISREG(mode):
+        raise NoRecord(f"{path} is neither a folder nor a file")
+    try:
+        source = _Folder(path) if stat.S_ISDIR(mode) else _Zip(path, check_stop)
+    except OSError as e:
+        raise NoRecord(f"{path} can't be read: {_plain(e)}") from e
+    with closing(source):
+        return _verify(source, path, expect, progress, check_stop)
 
 
-def _verify(source: Any, path: Path, expect: Optional[str], progress: Progress) -> Verification:
+def _verify(source: Any, path: Path, expect: Optional[str], progress: Progress, check_stop: Callable[[], None]) -> Verification:
     if SUMS not in source.files or source.files[SUMS]:
         raise NoRecord(f"There is no {SUMS} here, so there is nothing to check against. Choose the export folder itself")
     try:
         with source.open(SUMS) as fh:
-            raw = fh.read()
-        listed, bad = parse_sums(raw.decode("utf-8", "replace"))
-    except (OSError, zipfile.BadZipFile) as e:
-        raise NoRecord(f"{SUMS} can't be read: {e}") from e
+            raw = _read(fh, SUMS)
+    except _UNREADABLE as e:
+        raise NoRecord(f"{SUMS} can't be read: {_plain(e)}") from e
+    listed, bad = parse_sums(raw.decode("utf-8", "replace"))
     out = Verification(str(path), len(listed), record_sha256=hashlib.sha256(raw).hexdigest(), package_sha256=source.package_sha256)
     out.record_problems += [f"A line of {SUMS} can't be used: {line}" for line in bad]
     out.record_problems += [f"The ZIP has this file twice: {name}" for name in source.twice]
     if not listed:
         out.record_problems.append(f"{SUMS} doesn't list any file")
     if expect:
-        out.expected, out.as_expected = expect, expect in (out.record_sha256, out.package_sha256)
+        out.expected = expect
+        out.fits = "list" if expect == out.record_sha256 else "package" if expect == out.package_sha256 else "neither"
     if source.package_sha256:
         _check_package_hash(path, out)
 
@@ -272,14 +370,31 @@ def _verify(source: Any, path: Path, expect: Optional[str], progress: Progress) 
 
     def hashed(name: str) -> tuple[Optional[str], str]:
         if source.files[name]:
-            return None, "it is now a link to another file"
+            return None, "it is now a link or something else that isn't a file"
         try:
             with source.open(name) as fh:
-                return hash_stream(fh), ""
-        except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError, RuntimeError, EOFError, ValueError) as e:
-            return None, f"it can't be read: {e}"
-        except Exception as e:  # zlib.error and the like: damaged content in a ZIP
-            return None, f"it can't be read: {type(e).__name__}: {e}"
+                return hash_stream(fh, check_stop), ""
+        except _UNREADABLE as e:
+            return None, f"it can't be read: {_plain(e)}"
+
+    names = {_key(n) for n in {*listed, *source.files}}
+    names |= {n[:i] for n in names for i, c in enumerate(n) if c == "/"}  # and the folders they are in
+
+    def is_system_file(name: str) -> bool:
+        folder, slash, last = name.rpartition("/")
+        if source.files[name]:
+            return False
+        if last.lower() in _SYSTEM_FILES:
+            return True
+        # When a Mac makes a ZIP, these come into a folder of their own instead of beside the file.
+        folder = folder.removeprefix("../__MACOSX/").removeprefix(source.prefix.rstrip("/")).lstrip("/") if folder.startswith("../__MACOSX/") else folder
+        if not last.startswith("._") or _key(f"{folder}/{last[2:]}" if folder else last[2:]) not in names:
+            return False
+        try:
+            with source.open(name) as fh:
+                return fh.read(4) == _APPLE_DOUBLE
+        except _UNREADABLE:
+            return False
 
     manifest_seen = None
     for n, (name, wanted) in enumerate(listed.items()):
@@ -307,10 +422,12 @@ def _verify(source: Any, path: Path, expect: Optional[str], progress: Progress) 
             old = by_hash[found].pop(0)
             out.missing.remove(old)
             out.renamed.append({"from": old, "to": name})
-        elif (last := name.rpartition("/")[2].lower()) in _SYSTEM_FILES or last.startswith("._"):
+        elif is_system_file(name):
             out.system_files.append(name)
         else:
             out.added.append(name)
+    if MANIFEST not in listed:
+        out.record_problems.append(f"{MANIFEST}, the second copy of the hashes, isn't in the list. Every export with a record has one")
     if manifest_seen:
         _compare_manifest(source, manifest_seen, listed, out)
     progress(1.0, "Checked")
@@ -321,8 +438,8 @@ def _compare_manifest(source: Any, name: str, listed: dict[str, str], out: Verif
     """The hashes are written down twice. If the two disagree, somebody changed one of them."""
     try:
         with source.open(name) as fh:
-            second = {f["path"]: f["sha256"] for f in json.loads(fh.read())["files"]}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            second = {f["path"]: f["sha256"] for f in json.loads(_read(fh, MANIFEST))["files"]}
+    except (*_UNREADABLE, KeyError, TypeError, AttributeError):
         out.record_problems.append(f"{MANIFEST} can't be read, so the two lists of hashes can't be compared")
         return
     differ = [p for p in sorted({*second, *listed} - {MANIFEST}) if second.get(p) != listed.get(p)]
@@ -333,8 +450,13 @@ def _compare_manifest(source: Any, name: str, listed: dict[str, str], out: Verif
 
 def _check_package_hash(path: Path, out: Verification) -> None:
     side = path.with_name(path.name + ".sha256")
-    if not side.is_file():
+    if not os.path.isfile(longpath(side)):
         return
-    noted, bad = parse_sums(side.read_text(encoding="utf-8", errors="replace"))
+    try:
+        with open(longpath(side), "rb") as fh:
+            noted, bad = parse_sums(fh.read(1 << 16).decode("utf-8", "replace"))
+    except OSError as e:
+        out.record_problems.append(f"{side.name} can't be read: {_plain(e)}")
+        return
     if bad or list(noted.values()) != [out.package_sha256]:
         out.record_problems.append(f"The ZIP isn't the one whose hash is in {side.name}")

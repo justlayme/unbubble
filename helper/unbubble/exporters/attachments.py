@@ -11,10 +11,9 @@ import hashlib
 import os
 from dataclasses import dataclass
 
-from ..describe import ATTACHMENT_STATES, MISSING_REASONS
+from ..describe import ATTACHMENT_STATES, MISSING_REASONS, counted
 from ..selection import attachment_type
 from ..settings import Block, option
-from ..util import iso_from_ms
 from ..windows_support import longpath
 from .jsoncsv import Table, open_csv
 from .registry import Exporter, register
@@ -65,7 +64,7 @@ def write_index(ctx, settings: Settings, progress) -> None:
                     state = ctx.attachment_state({"id": a["id"], "missing": a["missing"]})
                     reason = a["missing_reason"] if ctx.archive.format_version >= 2 else None
                     rows.append([
-                        file, t["title"], ctx.clock.iso(a["message_ts"]), ctx.clock.zone_name, iso_from_ms(a["message_ts"]),
+                        file, t["title"], ctx.clock.iso(a["message_ts"]), ctx.clock.zone_name, ctx.utc(a["message_ts"]),
                         _sender(ctx, t, a), int(bool(a["message_from_me"])), a["name"],
                         attachment_type(a["mime"], a["uti"], a["name"], a["is_sticker"]), a["mime"],
                         os.path.getsize(longpath(ctx.root / file)) if file else None, a["bytes"], hashes.get(a["id"]),
@@ -74,8 +73,11 @@ def write_index(ctx, settings: Settings, progress) -> None:
                         t["id"], a["message_id"], a["message_guid"], a["guid"]])
                 for row in rows:
                     table.row(row)
+    if n := table.guarded:
+        ctx.remarks.append(f"In Attachments index.csv, {counted(n, 'cell')} got an apostrophe, so that a spreadsheet doesn't run the text as "
+                           "a formula. The setting for this of the CSV format turns that off.")
 
 
-register(Exporter("attachments", "Attachments with an index", write_index, Settings, order=5, attachment_prefix=prefix,
+register(Exporter("attachments", "Attachments with an index", write_index, Settings, order=5, attachment_prefix=prefix, has_messages=False,
                   detail="The photos and files in a folder for each conversation, with a list of who sent them and when."
                          " The list follows the CSV settings."))

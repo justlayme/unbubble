@@ -85,6 +85,8 @@ def _fit(value: Any, hint: Any, meta: typing.Mapping) -> Any:
         elif kind is float and type(value) in (int, float) and math.isfinite(value):
             return _in_range(float(value), meta)
         elif type(value) is kind:
+            if kind is str and any("\ud800" <= c <= "\udfff" for c in value):  # it couldn't be written to any file
+                raise OptionsError("has half of a character in it. Type the text again")
             return _in_range(value, meta)
     wanted = " or ".join(dict.fromkeys(_type_name(k) for k in variants if k is not type(None)))
     raise OptionsError(f"must be {wanted}" + ("" if meta.get("secret") else f", not {value!r}"))

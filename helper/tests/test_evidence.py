@@ -286,9 +286,12 @@ def test_a_corrected_recording_says_so(tmp_path, data_dir):  # noqa: F811
         update_archive(Archive(archive_id).dir, edits=edits)
     a = Archive(archive_id)
     assert [(f.role, f.name, f.sha256) for f in a.sources()] == [("screen_recording", "screen.mp4", sha(video))]
-    text = log(save(a, tmp_path / "out").root)
+    root = save(a, tmp_path / "out").root
+    text, archive = log(root), manifest(root)["archive"]
     assert "Messages corrected: 1; messages removed: 1." in text and "can make mistakes" in text and "One part was blurred" in text
-    assert "The same as when the messages were read: yes" in text
+    assert "The same as when the messages were read: no. Messages, names or dates were corrected by hand in Unbubble" in text
+    assert archive["sha256_when_read"] in text and archive["sha256_when_read"] != archive["sha256"] == sha(a.dir / "archive.db")
+    assert archive["written_again_after_corrections"] and archive["unchanged_since_written"] and not archive["unchanged_since_read"]
 
 
 # ---- checking -----------------------------------------------------------------------------------
@@ -365,7 +368,27 @@ def test_verify_catches_a_changed_list(saved):
     sums.write_text(sums.read_text(encoding="utf-8").replace(before, sha(m)), encoding="utf-8")
     assert record.verify(root).ok
     r = record.verify(root, saved.record["sha256"])
-    assert not r.ok and r.as_expected is False
+    assert not r.ok and r.files_match and r.fits == "neither"
+    assert r.headline.startswith("The files match their list, but the hash you gave isn't the one of this list")
+
+
+def test_the_hash_of_the_zip_isnt_that_of_the_folder(saved):
+    package = Path(saved.record["package"])
+    assert [record.verify(p, saved.record[k]).fits for p, k in (
+        (package, "package_sha256"), (package, "sha256"), (saved.root, "sha256"))] == ["package", "list", "list"]
+    r = record.verify(saved.root, saved.record["package_sha256"])
+    assert r.fits == "neither" and r.files_match and not r.changed and "It may be the one of the ZIP" in r.about_hash
+    assert "isn't the one of this list or this ZIP" in record.verify(package, "0" * 64).headline
+    (saved.root / VICTIM).write_text("{}")
+    assert record.verify(saved.root, saved.record["sha256"]).headline.startswith("The files aren't the same as in their list: ")
+
+
+def test_a_record_without_its_second_list_is_no_whole_record(saved):
+    (saved.root / record.MANIFEST).unlink()
+    sums = saved.root / record.SUMS
+    sums.write_text("".join(x for x in sums.read_text(encoding="utf-8").splitlines(True) if record.MANIFEST not in x), encoding="utf-8")
+    r = record.verify(saved.root)
+    assert not r.ok and r.files_match and record.MANIFEST in r.record_problems[0] and "wrong with the record itself" in r.headline
 
 
 def test_verify_reads_a_damaged_or_altered_zip(saved, tmp_path):
@@ -390,8 +413,60 @@ def test_verify_reads_a_damaged_or_altered_zip(saved, tmp_path):
 def test_files_computers_add_are_named_but_no_difference(saved):
     (saved.root / ".DS_Store").write_bytes(b"x")
     (saved.root / "Data/Thumbs.db").write_bytes(b"x")
+    double = b"\x00\x05\x16\x07" + b"\x00\x02\x00\x00" + bytes(16)
+    (saved.root / "Data/._threads.json").write_bytes(double)
+    (saved.root / "._Data").write_bytes(double)
     r = record.verify(saved.root)
-    assert r.ok and r.system_files == [".DS_Store", "Data/Thumbs.db"]
+    assert r.ok and r.system_files == [".DS_Store", "._Data", "Data/._threads.json", "Data/Thumbs.db"]
+    assert r.headline == f"All {r.listed} listed files match; 4 other files are here. The list itself wasn't compared with a noted hash"
+    # A name like that of such a file isn't enough.
+    (saved.root / "Data/._messages.csv").write_bytes(b"new evidence")
+    (saved.root / "Data/._nothing beside it.txt").write_bytes(double)
+    r = record.verify(saved.root)
+    assert not r.ok and r.added == ["Data/._messages.csv", "Data/._nothing beside it.txt"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such files")
+def test_a_pipe_in_the_folder_is_never_waited_for(saved):
+    os.mkfifo(saved.root / "pipe")
+    (saved.root / VICTIM).unlink()
+    os.mkfifo(saved.root / VICTIM)
+    r = record.verify(saved.root)
+    assert r.added == ["pipe"] and [c["path"] for c in r.changed] == [VICTIM]
+    with pytest.raises(record.NoRecord, match="neither a folder nor a file"):
+        record.verify(saved.root / "pipe")
+
+
+def test_what_cant_be_checked_is_said_in_plain_words(saved, tmp_path, monkeypatch):
+    package = Path(saved.record["package"])
+    raw = bytearray(package.read_bytes())
+    for mark, flags in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):  # say of every entry that it needs a password
+        at = raw.find(mark)
+        while at >= 0:
+            raw[at + flags] |= 1
+            at = raw.find(mark, at + 4)
+    locked = tmp_path / "locked.zip"
+    locked.write_bytes(raw)
+    with pytest.raises(record.NoRecord, match="locked with a password. Unpack it first"):
+        record.verify(locked)
+    (tmp_path / "no.zip").write_bytes(b"not a zip")
+    with pytest.raises(record.NoRecord, match="isn't a ZIP that can be opened"):
+        record.verify(tmp_path / "no.zip")
+    monkeypatch.setattr(record, "MAX_LIST", 100)
+    with pytest.raises(record.NoRecord, match="is larger than"):
+        record.verify(package)
+
+
+def test_a_check_can_be_stopped(saved):
+    class Enough(Exception):
+        pass
+
+    def stop() -> None:
+        raise Enough
+
+    for path in (saved.root, Path(saved.record["package"])):
+        with pytest.raises(Enough):
+            record.verify(path, check_stop=stop)
 
 
 def test_names_with_odd_characters_survive_the_list(tmp_path):
@@ -534,12 +609,12 @@ def test_command_line(phone, tmp_path, certificate, capsys, monkeypatch):
     assert code == 0 and "open-sesame" not in out
     root, noted = Path(saved["path"]), saved["record"]["sha256"]
     code, out = run(capsys, "verify", root, "--expect", noted)
-    assert code == 0 and "none is missing or added" in out and "This is the hash you gave" in out
+    assert code == 0 and "listed files match, and no other file is here" in out and "The hash you gave is the one of this list" in out
     code, out = run(capsys, "verify", saved["record"]["package"], "--json")
     assert code == 0 and json.loads(out)["ok"]
     (root / "new.txt").write_text("x")
     code, out = run(capsys, "verify", root)
-    assert code == 6 and "NOT the same" in out and "new.txt" in out
+    assert code == 6 and "The files aren't the same as in their list" in out and "new.txt" in out
     assert run(capsys, "verify", tmp_path)[0] == 5 and run(capsys, "verify", root, "--expect", "12")[0] == 2
 
 

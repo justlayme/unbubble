@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -88,7 +89,7 @@ class _Conversation:
         self.people = {p["id"]: p for p in ctx.archive.people().values()}
         self.labels = ctx.archive.speaker_labels(t["id"])
         self.others = [p["id"] for p in t["participants"]]
-        self.fields = tuple(f for f in FIELDS if f != "id")
+        self.files: list[Path] = []
 
     # ---- the parts ------------------------------------------------------------------------
 
@@ -119,25 +120,40 @@ class _Conversation:
                 out[name] = (a, self.ctx.root / file)
         return out
 
-    def write(self) -> int:
-        part, n, written = None, 1, 0
+    def write(self) -> list[Path]:
+        """The files it wrote. A day can come back: where clocks were set back at midnight, its last hour is
+        lived twice, and messages of the next day are in between. So parts are numbered for each day over
+        the whole conversation."""
+        part, written, saved = None, 0, {}  # key -> files so far
+
+        def save(more: bool = False) -> None:
+            n = saved.get(part.key, 0) + 1
+            saved[part.key] = n
+            self._save(part, n if n > 1 or more else 0)
+
         for m in self.ctx.archive.iter_thread(self.t["id"]):
             key, files = self._key(m), self._files(m)
             size = sum(Path(longpath(p)).stat().st_size for _, p in files.values())
             if part and key != part.key:
-                self._save(part, n if n > 1 else 0)
-                part, n = None, 1
+                save()
+                part = None
             elif part and (len(part.messages) >= self.settings.max_events or part.bytes and part.bytes + size > MAX_BYTES):
-                self._save(part, n)
-                part, n = None, n + 1
+                save(more=True)
+                part = None
             part = part or _Part(key)
             part.messages.append(m)
             part.files.update({name: path for name, (_, path) in files.items()})
             part.bytes += size
             written += 1
         if part:
-            self._save(part, n if n > 1 else 0)
-        return written
+            save()
+        if written != self.t["message_count"]:
+            raise ValueError(f"{written:,} of {self.t['message_count']:,} messages were read")
+        # What counts is what is on the disk, so the files are opened again.
+        found = sum(map(_events_in, self.files))
+        if found != written:
+            raise ValueError(f"the files hold {found:,} of {written:,} messages")
+        return self.files
 
     # ---- the manifest ---------------------------------------------------------------------
 
@@ -212,9 +228,11 @@ class _Conversation:
         if not text:
             # A reviewer must not see an empty message without a word about why.
             says = [unsent_line(m, clock)] if m["kind"] == "unsent" else [app_of(m)] if app_of(m) else []
-            says += [ctx.attachment_label(a) for a in absent] + ([] if saved else m["notes"])
+            says += [ctx.attachment_label(a) for a in absent] + ([] if saved else describe.timed_notes(m, clock.stamp))
             ours = " ".join(f"[{x}]" for x in dict.fromkeys(says))
-        e["body"] = text or ours
+        # A review screen shows the body before anything else, so what never went out says so there.
+        sending = describe.not_sent(m)
+        e["body"] = f"[{sending}] {text or ours}".strip() if sending else text or ours
         if m["kind"] == "unsent":
             e["deleted"] = True
         if not system:
@@ -233,10 +251,12 @@ class _Conversation:
             e["read_receipts"] = receipts
         elsewhere = m["reply_to_guid"] and m["reply_to_guid"] not in here
         e["custom"] = _custom([
-            ("Body", "written by Unbubble, because the message has no text" if ours else ""),
+            ("Message number", m["id"]),
+            ("Body", "written by Unbubble, because the message has no text" if ours else
+             "written by Unbubble from what Messages stored about this update" if system else sending and "its first words, in brackets, are Unbubble's"),
             ("Subject", m["subject"]), ("Service", m["service"]), ("From address", m["handle"]), ("Sent to", m["sent_to"]),
             ("Your number or address", m["line"]), ("App", app_of(m)), ("Effect", m["effect"]),
-            ("Update", m["event"]), ("Unsent", clock.stamp((m["unsend"] or {}).get("ts"))),
+            ("Update", m["event"]), ("Unsent", clock.stamp(describe.unsent_ts(m))),
             ("Reply to message", m["reply_to_guid"] if elsewhere else None),
             ("Reply to part", None if m["reply_to_part"] is None else m["reply_to_part"] + 1),
             ("Reply to text", m["reply_to"]["text"] if elsewhere and m["reply_to"] else None), *marks,
@@ -244,7 +264,7 @@ class _Conversation:
             *(("Edit history", describe.version_text(v) + (f" ({clock.stamp(v['ts'])}" + (f", part {v['part'] + 1})" if v.get("part") is not None else ")") if v["ts"] else ""))
               for v in m["edits"] or []),
             *(("Attachment not included", ctx.attachment_label(a)) for a in absent),
-            *(("Note", note) for note in m["notes"])])
+            *(("Note", note) for note in describe.timed_notes(m, clock.stamp))])
         if not e["custom"]:
             del e["custom"]
         return e
@@ -269,7 +289,7 @@ class _Conversation:
         lines = {one_line(m["line"]) for m in part.messages if m["line"]}
         group = self.t["is_group"]
         about = _custom([
-            *(("Excerpt", x) for x in [self.ctx.excerpt(self.t)]), *(("Filter", x.strip()) for x in self.ctx.filter_lines()),
+            *(("Excerpt", x) for x in [self.ctx.excerpt(self.t)]), *(("Filter", x.strip()) for x in self.ctx.filter_lines()), *(("Source", x) for x in self.ctx.source_lines()),
             ("You", f'In lines about the conversation, "You" is {self.owner}'), ("Time zone of the days", self.ctx.clock.zone_name),
             ("Participants", "Everyone Messages lists here or who wrote here. Who was in the group on a given day isn't stored." if group else ""),
             ("Made by", f"Unbubble {__version__}, {self.ctx.clock.stamp(self.ctx.exported_at)}")])
@@ -316,13 +336,13 @@ class _Conversation:
         subject = f"{self.title}{', ' + what if what else ''}"
         boundary = f"rsmf-{uuid.uuid4().hex}"
         clock = self.ctx.clock
-        text = [subject, f"{describe.time_zone(clock.zone_name)}."] + ([x] if (x := self.ctx.excerpt(self.t)) else [])
+        text = [subject, f"{describe.time_zone(clock.zone_name)}."] + ([x] if (x := self.ctx.excerpt(self.t)) else []) + self.ctx.source_lines()
         if any(m["kind"] == "system" for m in part.messages):
             text.append(f'In lines about the conversation, "You" is {self.owner}.')
         for m in part.messages:
-            text += ["", *message_lines(self._named(m), clock, self.fields, self.ctx.attachment_label)]
+            text += ["", *message_lines(self._named(m), clock, FIELDS, self.ctx.attachment_label)]
         path = self.folder / f"{self.name}{' ' + what if what else ''}.rsmf"
-        with tempfile.TemporaryFile() as packed, open(path, "wb") as fh:
+        with tempfile.TemporaryFile() as packed, open(longpath(path), "xb") as fh:
             with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as z:
                 z.writestr("rsmf_manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
                 for name, file in part.files.items():
@@ -338,25 +358,48 @@ class _Conversation:
                 fh.write(base64.encodebytes(chunk).replace(b"\n", b"\r\n"))
             fh.write(f"--{boundary}--\r\n".encode())
             size = fh.tell()
+        self.files.append(path)
         if size > 200 * 1024 * 1024:
             self.ctx.limits.append(Problem("conversation", self.title, f"{path.name} has {size / 1024 ** 2:,.0f} MB because of one large attachment. "
                                            "Relativity advises at most 200 MB.", "rsmf"))
 
 
+def _events_in(path: Path) -> int:
+    """How many events the manifest in a finished file has."""
+    with open(longpath(path), "rb") as fh, tempfile.TemporaryFile() as packed:
+        for line in fh:
+            # No text can hold this line: an equals sign is written as =3D there.
+            if line == b'Content-Disposition: attachment; filename="rsmf.zip"\r\n':
+                break
+        next(fh, None)  # the empty line after the headers
+        rest = b""
+        for line in fh:
+            if line.startswith(b"--"):
+                break
+            rest += line.strip()
+            if len(rest) >= 1 << 16:
+                whole = len(rest) // 4 * 4
+                packed.write(binascii.a2b_base64(rest[:whole]))
+                rest = rest[whole:]
+        packed.write(binascii.a2b_base64(rest))
+        with zipfile.ZipFile(packed) as z:
+            return len(json.loads(z.read("rsmf_manifest.json"))["events"])
+
+
 def write_rsmf(ctx, settings: Settings, progress) -> None:
     out = ctx.root / "RSMF"
     out.mkdir(parents=True, exist_ok=True)
+    ctx.file_counts["rsmf"] = 0
     for i, t in enumerate(ctx.threads):
         progress(i / max(len(ctx.threads), 1), f"Writing RSMF · {t['title']}")
         name = ctx.thread_dirs[t["id"]]
         partial = out / f"{name}.part"
-        with ctx.conversation(t, "rsmf", lambda partial=partial: shutil.rmtree(partial, ignore_errors=True)):
-            partial.mkdir()
-            written = _Conversation(ctx, settings, t, partial).write()
-            if written != t["message_count"]:
-                raise ValueError(f"{written:,} of {t['message_count']:,} messages were written")
+        with ctx.conversation(t, "rsmf", lambda partial=partial: shutil.rmtree(longpath(partial), ignore_errors=True)):
+            os.mkdir(longpath(partial))
+            files = _Conversation(ctx, settings, t, partial).write()
             ctx.place(partial, out / name)
+            ctx.file_counts["rsmf"] += len(files)
 
 
-register(Exporter("rsmf", "RSMF for e-discovery", write_rsmf, Settings, order=60,
+register(Exporter("rsmf", "RSMF for e-discovery", write_rsmf, Settings, order=60, per_conversation=("RSMF", ".rsmf"),
                   detail="For review systems that read Relativity's short message format 2.0."))

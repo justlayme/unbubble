@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field, fields
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from . import query, search_index
 from .clock import Clock, parse_when
@@ -111,21 +111,54 @@ class Selection(Block):
         return all(getattr(self, f.name) is None for f in fields(self) if f.name != "search_in")
 
 
+@dataclass(frozen=True)
+class Limit:
+    """One part of a selection, as SQL on `messages m`."""
+
+    kind: str  # the field of the selection, "dates" for both of its dates
+    condition: str
+    params: tuple
+    unknown: str  # true for a message that this part can't judge, because what it goes by isn't stored
+
+
 @dataclass
 class Resolved:
     """A selection checked against one archive."""
 
     selection: Selection
-    condition: str = "1"  # on `messages m`
-    params: list = field(default_factory=list)
+    limits: list[Limit] = field(default_factory=list)
     first: Optional[int] = None  # the dates as UTC milliseconds, both included
     last: Optional[int] = None
     tree: Any = None  # the search
     people: list[str] = field(default_factory=list)  # names, for the description
 
-    def add(self, condition: str, *params: Any) -> None:
-        self.condition = f"{self.condition} AND {condition}" if self.condition != "1" else condition
-        self.params += params
+    def add(self, kind: str, condition: str, *params: Any, unknown: str = "0") -> None:
+        self.limits.append(Limit(kind, condition, params, unknown))
+
+    @property
+    def condition(self) -> str:
+        return " AND ".join(x.condition for x in self.limits) or "1"
+
+    @property
+    def params(self) -> list:
+        return [p for x in self.limits for p in x.params]
+
+    def unjudged(self, count: Callable[[str, list], int]) -> dict[str, int]:
+        """How many messages are left out only because something isn't stored, by what it is that can't
+        be judged. Whatever another part of the selection leaves out anyway isn't counted; a message
+        that two parts can't judge is counted for both. `count` runs a query on `messages m`."""
+        out = {}
+        for one in self.limits:
+            if one.unknown == "0":
+                continue
+            where, params = [f"({one.unknown})", f"NOT COALESCE({one.condition}, 0)"], [*one.params]
+            for x in self.limits:
+                if x is not one:
+                    where.append(f"(COALESCE({x.condition}, 0) OR ({x.unknown}))")
+                    params += x.params
+            if n := count(" AND ".join(where), params):
+                out[one.kind] = n
+        return out
 
 
 def _some(n: int, one: str, many: str) -> str:
@@ -144,24 +177,22 @@ def resolve(archive: "Archive", s: Selection, clock: Clock, tree: Any = None) ->
 
     if s.threads is not None:
         known(s.threads, "threads", "conversations", "conversations", "threads")
-        out.add("m.id IN (SELECT message_id FROM thread_messages WHERE thread_id IN (SELECT value FROM json_each(?)))"
+        out.add("threads", "m.id IN (SELECT message_id FROM thread_messages WHERE thread_id IN (SELECT value FROM json_each(?)))"
                 if version >= 2 else "m.thread_id IN (SELECT value FROM json_each(?))", json.dumps(s.threads))
     if s.messages is not None:
         known(s.messages, "messages", "messages", "messages", "messages")
-        out.add("m.id IN (SELECT value FROM json_each(?))", json.dumps(s.messages))
+        out.add("messages", "m.id IN (SELECT value FROM json_each(?))", json.dumps(s.messages))
     try:
         out.first, out.last = clock.bounds(s.start, s.end)
     except OptionsError as e:
         raise SelectionError(e.message, "start" if s.start else "end") from None
-    if out.first is not None:
-        out.add("m.ts >= ?", out.first)
-    if out.last is not None:
-        out.add("m.ts <= ?", out.last)
+    if ends := [(sql, ts) for sql, ts in (("m.ts >= ?", out.first), ("m.ts <= ?", out.last)) if ts is not None]:
+        out.add("dates", f"({' AND '.join(sql for sql, _ in ends)})", *(ts for _, ts in ends), unknown="m.ts IS NULL")
     if s.people is not None:
         ids = tuple(p for p in s.people if p != "me")
         known(ids, "people", "people", "people", "people")
         parts = ["(NOT m.from_me AND m.sender_id IN (SELECT value FROM json_each(?)))"] + (["m.from_me"] if "me" in s.people else [])
-        out.add(f"({' OR '.join(parts)})", json.dumps(ids))
+        out.add("people", f"({' OR '.join(parts)})", json.dumps(ids), unknown="NOT m.from_me AND m.sender_id IS NULL")
         named = archive.people()
         out.people = [f"{named[p]['name']} ({', '.join(named[p]['addresses'])})" if named[p]["addresses"] else named[p]["name"] for p in ids]
         out.people = (["you"] if "me" in s.people else []) + out.people
@@ -169,17 +200,18 @@ def resolve(archive: "Archive", s: Selection, clock: Clock, tree: Any = None) ->
         if "any" in s.attachments:
             # A message can refer to an attachment that Messages has no record of. It had one all the same.
             lost = " OR m.lost_attachments > 0" if version >= 3 else ""
-            out.add(f"(m.id IN (SELECT message_id FROM attachments){lost})")
+            out.add("attachments", f"(m.id IN (SELECT message_id FROM attachments){lost})")
         else:
-            out.add("m.id IN (SELECT message_id FROM attachments WHERE attachment_type(mime, uti, name, is_sticker)"
-                    " IN (SELECT value FROM json_each(?)))", json.dumps(s.attachments))
+            out.add("attachments", "m.id IN (SELECT message_id FROM attachments WHERE attachment_type(mime, uti, name, is_sticker)"
+                    " IN (SELECT value FROM json_each(?)))", json.dumps(s.attachments), unknown="m.lost_attachments > 0" if version >= 3 else "0")
     if s.services is not None:
         stored = {r[0] for r in con.execute("SELECT DISTINCT service FROM messages WHERE service IS NOT NULL")}
         wanted = {x.casefold() for x in s.services}
         for x in s.services:
             if x.casefold() not in {y.casefold() for y in stored}:
                 raise SelectionError(f"no message in this archive has the service {x!r}. There is: {', '.join(sorted(stored)) or 'none'}", "services")
-        out.add("m.service IN (SELECT value FROM json_each(?))", json.dumps([y for y in stored if y.casefold() in wanted]))
+        out.add("services", "m.service IN (SELECT value FROM json_each(?))", json.dumps([y for y in stored if y.casefold() in wanted]),
+                unknown="m.service IS NULL")
     if s.lines is not None:
         if version < 2:
             raise SelectionError("this archive was made by an older Unbubble, which didn't record your own number of each message", "lines")
@@ -188,14 +220,20 @@ def resolve(archive: "Archive", s: Selection, clock: Clock, tree: Any = None) ->
             if address_key(x) not in {address_key(y) for y in stored}:
                 raise SelectionError(f"no message in this archive was sent from or received on {x!r}. There is: {', '.join(sorted(stored)) or 'none recorded'}", "lines")
         keys = {address_key(x) for x in s.lines}
-        out.add("m.line IN (SELECT value FROM json_each(?))", json.dumps([y for y in stored if address_key(y) in keys]))
+        out.add("lines", "m.line IN (SELECT value FROM json_each(?))", json.dumps([y for y in stored if address_key(y) in keys]), unknown="m.line IS NULL")
     if s.search is not None and tree is None:
         tree = query.parse(s.search)
     if tree is not None:
         archive.open_index()
         out.tree = tree
         only = f"{{{' '.join(s.search_in)}}} : " if set(s.search_in) != set(search_index.FIELDS) else ""
-        out.add("m.id IN (SELECT rowid FROM search.message_search WHERE message_search MATCH ?)", only + tree.fts())
+        # What the search looks in and couldn't be read. Archives before formats 2 and 3 didn't record it.
+        unread = [sql for name, since, sql in (
+            ("text", 2, "m.notice IN ('undecodable', 'damaged_text')"), ("files", 3, "m.lost_attachments > 0"), ("earlier", 3, "m.edit_record IS NOT NULL"),
+            ("earlier", 2, "EXISTS (SELECT 1 FROM json_each(m.edits) e WHERE json_extract(e.value, '$.text') IS NULL OR json_extract(e.value, '$.damaged'))"))
+            if name in s.search_in and version >= since]
+        out.add("search", "m.id IN (SELECT rowid FROM search.message_search WHERE message_search MATCH ?)", only + tree.fts(),
+                unknown=" OR ".join(unread) or "0")
     return out
 
 

@@ -11,6 +11,7 @@ from urllib.parse import quote
 from .. import describe
 from ..media import browser_image, needs_conversion
 from ..windows_support import stored_file
+from . import Problem
 from .registry import Exporter, register
 
 VIEWER_DIR = Path(__file__).parent / "viewer"
@@ -32,7 +33,8 @@ PAGE = """<!doctype html>
     <header>
       <h1></h1>
       <p class="source"></p>
-      <details class="filtered" hidden><summary></summary><ul></ul></details>
+      <details class="filtered recorded" hidden><summary>Read from a screen recording</summary><ul></ul></details>
+      <details class="filtered left-out" hidden><summary></summary><ul></ul></details>
       <input class="filter" type="search" placeholder="Find a conversation" aria-label="Find a conversation">
     </header>
     <ul class="threads"></ul>
@@ -72,6 +74,8 @@ def _compact(m: dict, ctx, previews: dict, address: Callable[[dict], Optional[st
             out[dst] = m[src]
     if m["edited"] and m["edited_ts"]:
         out["et"] = m["edited_ts"]
+    if (unsent := describe.unsent_ts(m)) is not None:
+        out["ut"] = unsent
     if shown := address(m):
         out["ad"] = shown
     if m["reply_to"]:
@@ -88,7 +92,7 @@ def _compact(m: dict, ctx, previews: dict, address: Callable[[dict], Optional[st
             entry = {"n": a["name"], "m": a["mime"], "f": _url(file), "p": _url(previews.get(a["id"])), "st": state, "lb": label}
             out["a"].append({k: v for k, v in entry.items() if v})
     if m["reactions"]:
-        out["re"] = [{"e": r["emoji"], "k": r["kind"], "s": r["sender_label"]} for r in m["reactions"]]
+        out["re"] = [{"e": r["emoji"], "k": r["kind"], "s": r["sender_label"], "t": r["ts"]} for r in m["reactions"]]
     return out
 
 
@@ -100,6 +104,7 @@ def write_html(ctx, settings, progress) -> None:
 
     # Browser-safe previews for formats Chrome/Edge/Firefox can't show (HEIC).
     previews: dict[int, str] = {}
+    unreadable: set[int] = set()
     if ctx.copied:
         media_dir = viewer / "media"
         rows = ctx.archive.con.execute("SELECT id, mime, src_path FROM attachments WHERE missing = 0").fetchall()
@@ -111,6 +116,8 @@ def write_html(ctx, settings, progress) -> None:
                 converted = browser_image(src, row["mime"], media_dir, max_edge=2048)
                 if converted:
                     previews[row["id"]] = converted[0].relative_to(ctx.root).as_posix()
+                else:
+                    unreadable.add(row["id"])
 
     manifest = ctx.archive.manifest
     index = {
@@ -119,6 +126,8 @@ def write_html(ctx, settings, progress) -> None:
         "zone": ctx.clock.zone_name,
         "h24": ctx.clock.hours == 24,
         "filter": [x.strip() for x in ctx.filter_lines()],
+        "about": ctx.source_lines(),
+        "partUnsent": describe.PART_UNSENT,
         "leftOut": ctx.archive.totals["left_out"],
         "threads": [],
         "failed": [],
@@ -127,6 +136,7 @@ def write_html(ctx, settings, progress) -> None:
     for i, t in enumerate(ctx.threads):
         progress(i / max(len(ctx.threads), 1), f"Building browsable archive · {t['title']}")
         n = 0
+        no_picture: set[int] = set()
 
         def undo(t: dict = t) -> None:
             for left in (viewer / "t").glob(f"{t['id']}-*.js"):
@@ -137,6 +147,7 @@ def write_html(ctx, settings, progress) -> None:
             address = ctx.address_shower(t)
             batch: list[dict] = []
             for m in ctx.archive.iter_thread(t["id"]):
+                no_picture.update(a["id"] for a in m["attachments"] if a["id"] in unreadable)
                 batch.append(_compact(m, ctx, previews, address))
                 if len(batch) >= CHUNK:
                     _write_chunk(viewer, t["id"], n, batch)
@@ -151,6 +162,9 @@ def write_html(ctx, settings, progress) -> None:
                 "excerpt": ctx.excerpt(t),
                 "addresses": ", ".join(a for p in t["participants"] for a in p["addresses"])[:200],
             })
+            if some := len(no_picture):
+                ctx.limits.append(Problem("conversation", t["title"], f"{describe.counted(some, 'photo')} couldn't be made ready for browsers that don't "
+                                          "know the format, so such a browser shows no picture. The link opens the saved file.", "html"))
 
     (viewer / "index.js").write_text("window.GM_INDEX = " + json.dumps(index, ensure_ascii=False) + ";\n", encoding="utf-8")
     (ctx.root / "Open Messages.html").write_text(PAGE, encoding="utf-8")

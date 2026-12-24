@@ -107,7 +107,7 @@ def test_a_court_transcript_names_everything(alex, tmp_path):  # noqa: F811
                  f"{second} You +13125550199 2024-03-09 10:02:00 AM UTC-06:00", f"Replying to No. {first}, Alex Kim: where are you",
                  "delivered 2024-03-09 10:02:02 AM UTC-06:00", "read 2024-03-10 11:02:00 AM UTC-05:00",
                  "Edited 2024-03-09 10:02:30 AM UTC-06:00; earlier versions: at work (2024-03-09 10:02:00 AM UTC-06:00)",
-                 "Alex Kim unsent a message", "Page 2 of 2"):
+                 "[This message was unsent 2024-03-09 10:0", "Page 2 of 2"):
         assert said in body, said
     rows = _csv(result.root)
     assert [int(rows[g]["message_id"]) for g in ("ASK", "EDIT")] == [first, second]

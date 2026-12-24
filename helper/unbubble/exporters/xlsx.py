@@ -10,18 +10,21 @@ from __future__ import annotations
 import pickle
 import tempfile
 import unicodedata
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional, Sequence
 
-from .. import __version__
+from .. import __version__, describe
 from ..clock import Clock
 from ..describe import ATTACHMENT_STATES, MISSING_REASONS
 from ..media import browser_image
 from ..selection import attachment_type
 from ..settings import Block, option
+from ..windows_support import longpath, remove
+from . import Problem
 from .registry import Exporter, register
 from .wording import app_of, edit_lines, own_text, reactions, reply_line, status_lines, unsent_line
 
@@ -124,7 +127,7 @@ class Book:
     def __init__(self, path: Path, title: str, exported: datetime, clock: Clock, tmp: str) -> None:
         import xlsxwriter
 
-        self.book = xlsxwriter.Workbook(str(path), {"constant_memory": True, "tmpdir": tmp, "strings_to_formulas": False,
+        self.book = xlsxwriter.Workbook(longpath(path), {"constant_memory": True, "tmpdir": tmp, "strings_to_formulas": False,
                                                     "strings_to_numbers": False, "strings_to_urls": False})
         self.book.set_properties({"title": title, "author": f"Unbubble {__version__}", "created": exported})
         self.used: set[str] = set()
@@ -133,7 +136,7 @@ class Book:
         # Shown with an apostrophe in Excel, so that it stays text even when somebody edits the cell.
         self.quoted = self.book.add_format({**top, "text_wrap": True, "quote_prefix": True})
         self.number = self.book.add_format({**top, "num_format": "#,##0"})
-        self.date = self.book.add_format({**top, "num_format": "yyyy-mm-dd h:mm:ss AM/PM" if clock.hours == 12 else "yyyy-mm-dd hh:mm:ss"})
+        self.date = self.book.add_format({**top, "num_format": f"yyyy-mm-dd {'h' if clock.hours == 12 else 'hh'}:mm{':ss' if clock.seconds else ''}{' AM/PM' if clock.hours == 12 else ''}"})
         self.left = self.book.add_format({**top, "align": "left", "num_format": "#,##0"})
         self.left_date = self.book.add_format({**top, "align": "left", "num_format": self.date.num_format})
         self.link = self.book.add_format({**top, "text_wrap": True, "font_color": "#0563C1", "underline": 1})
@@ -215,7 +218,7 @@ PART = "Part of a long text"
 def _message_columns(zone: str) -> list[Column]:
     return [
         Column("Conversation", 22, True), Column(f"Time ({zone})", 22, True), Column("UTC offset", 11, True), Column("Sender", 20, True),
-        Column("Direction", 11, True), Column("Text", 70), Column(PART, 9), Column("Attachments", 34), Column("Subject", 20), Column("Reply to", 34),
+        Column("Direction", 16, True), Column("Text", 70), Column(PART, 9), Column("Attachments", 34), Column("Subject", 20), Column("Reply to", 34),
         Column("Reactions", 26), Column("Edits", 40), Column("Status", 34), Column("Notes", 36), Column("Effect", 12), Column("App", 12),
         Column("Service", 10, True), Column("From address", 20, True), Column("Sent to", 20, True), Column("Your number or address", 20, True),
         Column("Time (UTC)", 22, True), Column("Conversation id", 10, True), Column("Message id", 10, True), Column("Message GUID", 38, True),
@@ -228,6 +231,15 @@ def _attachment_columns(zone: str) -> list[Column]:
         Column("Saved file", 50), Column("State", 30), Column("Type", 12), Column("Media type", 18), Column("Bytes recorded by Messages", 14),
         Column("Conversation id", 10, True), Column("Message id", 10, True), Column("Attachment id", 10, True), Column("Picture", 20),
     ]
+
+
+def _direction(m: dict) -> str:
+    """Where a message went. "Sent" only when Messages has nothing against it."""
+    if m["kind"] == "system":
+        return "Update"
+    if not m["from_me"]:
+        return "Received"
+    return describe.not_sent(m) or ("From you, not marked as sent" if m["send_state"] == "unconfirmed" else "Sent")
 
 
 def _when(clock: Clock, ts: Optional[int]) -> Any:
@@ -257,6 +269,7 @@ class _Writer:
         self.numbers: Optional[Table] = None
         self.failed: list[str] = []
         self.without_link = 0
+        self.no_picture: Counter = Counter()  # conversation -> photos that couldn't be read for a small picture
 
     # ---- rows, without writing anything ---------------------------------------------------
 
@@ -281,9 +294,9 @@ class _Writer:
         edits = "\n".join(f"{what}{': ' + wording if wording else ''}" for what, wording in edit_lines(m, clock))
         return [
             t["title"], _when(clock, m["ts"]), clock.offset(m["ts"]), m["sender_label"],
-            "Update" if m["kind"] == "system" else "Sent" if m["from_me"] else "Received", text, None,
+            _direction(m), text, None,
             "\n".join(ctx.attachment_label(a) for a in m["attachments"]), m["subject"], reply_line(m), "\n".join(reactions(m, clock)), edits,
-            "\n".join(status_lines(m, clock)), "\n".join(m["notes"]), m["effect"], app_of(m), m["service"], m["handle"], m["sent_to"], m["line"],
+            "\n".join(status_lines(m, clock)), "\n".join(describe.timed_notes(m, clock.stamp)), m["effect"], app_of(m), m["service"], m["handle"], m["sent_to"], m["line"],
             _when(self.utc, m["ts"]), t["id"], m["id"], m["guid"]], files
 
     # ---- writing --------------------------------------------------------------------------
@@ -314,12 +327,14 @@ class _Writer:
                 table.close()
         self.conversations.add([
             Link(_reference(*where), t["title"]), "Group" if t["is_group"] else "One person",
-            "\n".join(f"{p['name']} ({', '.join(p['addresses'])})" for p in t["participants"]), n, t["from_me_count"], t["attachment_count"],
+            "\n".join(describe.person(p) for p in t["participants"]), n, t["from_me_count"], t["attachment_count"],
             _when(self.ctx.clock, t["first_ts"]), _when(self.ctx.clock, t["last_ts"]), t["left_out"], t["id"]])
 
     def _file(self, values: list) -> tuple[str, int]:
         picture = self._picture(values[12]) if self.settings.pictures and values[7] in ("photo", "sticker") and values[5] else None
         at = self.attachments.add(values, height=66 if picture else None)
+        if self.settings.pictures and not picture and values[7] in ("photo", "sticker") and values[5]:
+            self.no_picture[values[0]] += 1
         if picture:
             self.attachments.sheet.insert_image(at[1], 13, str(picture), {
                 "x_offset": 3, "y_offset": 3, "x_scale": 0.5, "y_scale": 0.5, "object_position": 1, "description": f"Small picture of {values[4]}"[:250]})
@@ -342,6 +357,10 @@ class _Writer:
 
     def finish(self, title: str, thread: Optional[dict] = None) -> None:
         ctx, about = self.ctx, self.ctx.about()
+        for name, n in self.no_picture.items():
+            ctx.limits.append(Problem("conversation", name, f"{describe.counted(n, 'photo')} couldn't be shown as a small picture, because "
+                                      f"{'it' if n == 1 else 'they'} couldn't be read as {'a picture' if n == 1 else 'pictures'}. The link to "
+                                      f"{'the' if n == 1 else 'each'} saved file is there.", "xlsx"))
         source = about["source"]
         shown = thread["message_count"] if thread else sum(t["message_count"] for t in ctx.threads)
         # A message in two conversations has a row in each, so the rows are more than the messages.
@@ -355,6 +374,7 @@ class _Writer:
             ("Messages left out by the filter", left_out)]
         if thread and ctx.excerpt(thread):
             rows.append(("Excerpt", ctx.excerpt(thread)))
+        rows += [("About the source", line) for line in about["about_the_source"]]
         rows += [("Filter", line.strip()) for line in about["filter"] or ["None: every message in the archive is included."]]
         rows += [("Not written", f"{name}. See Export report.txt.") for name in self.failed]
         tables = [x for x in (self.messages, self.conversations, self.attachments, self.numbers) if x]
@@ -418,7 +438,7 @@ def write_xlsx(ctx, settings: Settings, progress: Callable[[float, str], None]) 
         say(i, t)
         name = ctx.thread_dirs[t["id"]]
         partial = out / f"{name}.part"
-        with ctx.conversation(t, "xlsx", lambda partial=partial: partial.unlink(missing_ok=True)):
+        with ctx.conversation(t, "xlsx", lambda partial=partial: remove(partial)):
             with _workbook(ctx, settings, partial, t["title"], "../") as writer:
                 writer.add(t)
                 writer.finish(t["title"], t)

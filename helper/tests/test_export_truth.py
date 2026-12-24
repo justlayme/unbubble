@@ -645,7 +645,7 @@ def test_writing_this_pdf_cannot_show_right_is_named(alex, tmp_path, monkeypatch
     limit, = out.result.limits
     assert "Devanagari" in limit.reason and "4 characters (2 different)" in limit.reason and limit.what == "Alex Kim"
     assert not out.result.problems and "Written, but not as the phone shows it" in out.report
-    assert "Alex Kim (PDF): The Devanagari writing" in out.report and "The HTML copy" in out.report
+    assert "“Alex Kim” (PDF): The Devanagari writing" in out.report and "The HTML copy" in out.report
     assert "Please note: The Devanagari writing" in pdf_words(out)
 
 
@@ -702,4 +702,5 @@ def test_csv_header_only_grows():
 
     assert MESSAGE_COLUMNS[:14] == ["thread_id", "thread", "time_utc", "sender", "from_me", "service", "kind", "text",
                                     "reply_to", "reactions", "edited", "unsent", "effect", "attachments"]
-    assert MESSAGE_COLUMNS[26:] == ["subject", "sent_to", "send_state", "edited_utc", "event", "time_local", "time_zone", "message_id"]
+    assert MESSAGE_COLUMNS[26:] == ["subject", "sent_to", "send_state", "edited_utc", "event", "time_local", "time_zone", "message_id",
+                                    "unsent_utc", "reactions_utc"]
