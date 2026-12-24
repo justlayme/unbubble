@@ -39,7 +39,7 @@ export function explain(code: string, hint?: string, fallback?: string): Explana
     case "recording":
       return { title: "That recording couldn't be read", body: fallback ?? "Try another recording.", action: { label: "Try again", kind: "retry" } };
     case "device":
-      return { title: "Couldn't see your iPhone's videos", body: fallback ?? "Unlock your iPhone and make sure it trusts this PC.", action: { label: "Try again", kind: "retry" } };
+      return { title: "Couldn't see your iPhone's videos", body: fallback ?? "Unlock your iPhone and make sure it trusts this computer.", action: { label: "Try again", kind: "retry" } };
     case "bad_selection":
       return { title: "Choose what to save", body: fallback ?? "Pick at least one conversation." };
     case "nothing_selected":

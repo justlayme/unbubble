@@ -138,7 +138,7 @@ export function Connect({ error, passwordFor, onDismissError, onCaptureStarted, 
           )}
           <h1>Plug in your iPhone.</h1>
           <p>
-            Unbubble copies every iMessage and text conversation from your iPhone to this PC, with photos,
+            Unbubble copies every iMessage and text conversation from your iPhone to this computer, with photos,
             reactions and edits. Only your messages are copied, so there's no full backup.
           </p>
           <ol className="steps" aria-label="Steps">
@@ -320,7 +320,7 @@ function HelperSetup() {
   if (status.state === "awaiting_approval") {
     return (
       <>
-        <p className="sub">Check that your PC shows this code, then choose Yes.</p>
+        <p className="sub">Check that your computer shows this code, then choose Yes.</p>
         <div className="code" aria-label={`Pairing code ${status.code.split("").join(" ")}`}>{status.code}</div>
         <p className="sub">This only happens the first time this browser connects.</p>
       </>
@@ -332,11 +332,11 @@ function HelperSetup() {
         <h2>{status.state === "lost" ? "Unbubble stopped" : "Get Unbubble"}</h2>
         <p className="sub" style={{ marginTop: 10 }}>
           A small, free, open-source app for Windows that reads your iPhone over the cable. No account, and your messages
-          stay on your PC until you choose to upload.
+          stay on your computer until you choose to upload.
         </p>
       </div>
       {status.state === "denied" && (
-        <Notice explanation={{ title: "Connection not allowed", body: "Your PC declined the connection. Connect again and choose Yes." }} />
+        <Notice explanation={{ title: "Connection not allowed", body: "Your computer declined the connection. Connect again and choose Yes." }} />
       )}
       <div className="actions">
         <a className="btn btn-primary" href={WINDOWS_DOWNLOAD}>
@@ -349,7 +349,7 @@ function HelperSetup() {
       <p className="sub">
         Windows 10 and 11.{" "}
         {prefersRelay()
-          ? "Your PC will ask you to confirm a code once."
+          ? "Your computer will ask you to confirm a code once."
           : "Your browser may ask to let this site connect to apps on your device. Choose Allow."}
       </p>
     </>

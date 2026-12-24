@@ -153,7 +153,7 @@ export function LegacyExportDialog({ open, archiveId, current, totalThreads, onC
             {dest?.cloud && (
               <p className="notice" role="note">
                 <strong>This folder syncs to OneDrive</strong>
-                Your messages would be uploaded to the cloud. Choose a folder outside OneDrive to keep them only on this PC.
+                Your messages would be uploaded to the cloud. Choose a folder outside OneDrive to keep them only on this computer.
               </p>
             )}
             {error && <Notice explanation={error} />}

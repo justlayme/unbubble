@@ -16,7 +16,7 @@ import { getClient, useConnectStatus, useHelperEvents, usePoll, withTransition }
  * Turn an iPhone screen recording of a Messages thread into a conversation.
  *
  * iOS doesn't let any app scroll Messages for you, so the person records while they scroll; the
- * video is read on this PC (nothing is uploaded anywhere) and saved like any other export, so the
+ * video is read on this computer (nothing is uploaded anywhere) and saved like any other export, so the
  * library, search, CSV/HTML/PDF/JSON and the upload all work the same.
  */
 
@@ -173,7 +173,7 @@ export function Recording({ onBack, onDone, resume, incoming, onIncomingTaken }:
         <h1>Record it, scroll it, done.</h1>
         <p>
           Screen-record a conversation on your iPhone while you scroll back through it. Unbubble reads every message, who sent
-          it and when, right here on this PC.
+          it and when, right here on this computer.
         </p>
         <ol className="steps" aria-label="How to record">
           {HOW_TO.map((s) => (
@@ -193,13 +193,13 @@ export function Recording({ onBack, onDone, resume, incoming, onIncomingTaken }:
           <PhoneVideos onPick={(udid, v) => start({ udid, device_path: v.path }, v.likely_screen_recording ? "Screen recording from your iPhone" : v.name)} />
           <div className="actions">
             <button className="btn btn-quiet" onClick={choose}>
-              Choose a video on this PC
+              Choose a video on this computer
             </button>
           </div>
           {error && <Notice explanation={error} onRetry={() => setError(null)} />}
         </div>
         <div className="foot">
-          Read on this PC, never uploaded. Light or dark mode, one-to-one or group chats. Photos and emoji are kept as markers.
+          Read on this computer, never uploaded. Light or dark mode, one-to-one or group chats. Photos and emoji are kept as markers.
         </div>
       </section>
     </main>
@@ -254,10 +254,10 @@ function DropTarget({ onFile }: { onFile: (f: File) => void }) {
               <button className="btn-link" onClick={() => input.current?.click()}>
                 browse for it
               </button>
-              . Nothing leaves this PC.
+              . Nothing leaves this computer.
             </>
           ) : (
-            "Nothing leaves this PC. It's read here and saved as a conversation."
+            "Nothing leaves this computer. It's read here and saved as a conversation."
           )}
         </p>
         {canDrop && (
@@ -345,7 +345,7 @@ function Uploading({ step }: { step: Extract<Step, { name: "uploading" }> }) {
     <main className="stage">
       <section className="lede">
         <h1>Bringing it over.</h1>
-        <p>The video is copied to Unbubble on this PC. It never leaves your computer.</p>
+        <p>The video is copied to Unbubble on this computer. It never leaves your computer.</p>
       </section>
       <section className="mirror" data-capturing="" aria-live="polite" aria-busy="true">
         <div className="mirror-body">
@@ -389,7 +389,7 @@ function Reading({ step, onCancel }: { step: Extract<Step, { name: "reading" }>;
     <main className="stage">
       <section className="lede">
         <h1>Reading your recording.</h1>
-        <p>Every screen of the conversation is read here, on this PC.</p>
+        <p>Every screen of the conversation is read here, on this computer.</p>
         <ul className="phases" style={{ marginTop: 36 }} aria-label="Progress">
           {phases.map((p, i) => (
             <li key={p.id} data-state={i < current ? "done" : i === current ? "now" : "todo"}>

@@ -185,7 +185,7 @@ export function UnbubbleApp({ onUpload, uploadLabel = "Upload", onBack, brand }:
         <div className="drop-veil" aria-hidden="true">
           <div>
             <h2>Drop to read it.</h2>
-            <p>Your screen recording is read on this PC and becomes a conversation you can export.</p>
+            <p>Your screen recording is read on this computer and becomes a conversation you can export.</p>
           </div>
         </div>
       )}
