@@ -31,10 +31,13 @@ Times come from Messages' own headers ("Today 9:41 AM", "Saturday 1:30 AM",
 
 from __future__ import annotations
 
+import os
 import re
-import unicodedata
+import sqlite3
 import struct
 import threading
+import unicodedata
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
@@ -1600,23 +1603,49 @@ def update_archive(directory: Path, *, recorded_at: Optional[str] = None,
     by_hand["corrected"] = sum(m.get("read_as") is not None for m in data["messages"])
     by_hand["reviewed"] = sum("read_as" in m and m["read_as"] is None for m in data["messages"])
     by_hand["removed"] = len(removed)
-    path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+    # The correction and the database made from it change together: both are written beside the ones in
+    # use and take their place at the end, so a correction that can't be finished changes nothing.
+    corrected = path.with_name(SIDECAR + ".new")
+    corrected.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
     if _shown(data) == before:
+        os.replace(corrected, path)
         return {k: Archive(directory.name).manifest.get(k) for k in ("threads", "messages", "people", "first_ts", "last_ts")}
-    db = directory / "archive.db"
-    for suffix in ("", "-wal", "-shm"):
-        p = Path(str(db) + suffix)
-        if p.exists():
-            p.unlink()
-    meta = _write_db(directory, data)
+    try:
+        meta = _write_db(directory, data)
+        os.replace(corrected, path)
+    finally:
+        corrected.unlink(missing_ok=True)
     label = f"{data.get('title_override') or data['title']} (screen recording)"
     Archive.finalize(directory, label=label, recorded_at=data["recorded_at"], recorded_at_assumed=data.get("recorded_at_assumed"), **meta)
     return meta
 
 
 def _write_db(directory: Path, data: dict) -> dict:
+    """Make `archive.db` from what was read. An older one stays until the new one is complete."""
+    db, partial = directory / "archive.db", directory / "archive.db.new"
+    _remove_db(partial)  # left by a computer that was switched off
+    try:
+        with closing(sqlite3.connect(partial)) as con:  # closing also brings everything into the one file
+            meta = _fill_db(con, directory, data)
+        try:
+            os.replace(partial, db)
+        except PermissionError:  # Windows doesn't replace a file that something has open
+            raise RecordingError("This conversation is open somewhere else, so nothing was changed. "
+                                 "Wait for its export to finish, or close other Unbubble windows, and try again.") from None
+        for suffix in ("-wal", "-shm"):  # they belong to the database that was replaced
+            Path(str(db) + suffix).unlink(missing_ok=True)
+        return meta
+    finally:
+        _remove_db(partial)
+
+
+def _remove_db(db: Path) -> None:
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        Path(str(db) + suffix).unlink(missing_ok=True)
+
+
+def _fill_db(con: sqlite3.Connection, directory: Path, data: dict) -> dict:
     import json
-    import sqlite3
 
     from . import provenance
     from .normalize import ARCHIVE_FORMAT, ARCHIVE_SCHEMA
@@ -1626,7 +1655,6 @@ def _write_db(directory: Path, data: dict) -> dict:
     recorded_at = datetime.fromisoformat(day) if day else datetime.now()
     names: dict[str, str] = data.get("names", {})
     title = data.get("title_override") or names.get(data["title"]) or data["title"]
-    con = sqlite3.connect(directory / "archive.db")
     con.executescript(ARCHIVE_SCHEMA)
     people: dict[str, int] = {}
     rows = []
@@ -1679,7 +1707,6 @@ def _write_db(directory: Path, data: dict) -> dict:
         provenance.write(con, [provenance.SourceFile(**f) for f in data["source_files"]], {
             **data["acquisition"], "changed_by_hand": by_hand})
     con.commit()
-    con.close()
     return {"threads": 1, "messages": len(rows), "people": len(people), "first_ts": first, "last_ts": last}
 
 

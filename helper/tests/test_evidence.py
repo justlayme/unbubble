@@ -230,10 +230,11 @@ def test_the_log_says_how_it_was_made_and_what_is_missing(phone, tmp_path):
 def test_personal_details_can_be_left_out(phone, tmp_path):
     root = save(read(phone), tmp_path / "out", personal_details=False).root
     everything = b"".join(f.read_bytes() for f in (root / "Evidence").iterdir())
-    for private in (SERIAL, UDID, NUMBER, IMEI, str(tmp_path)):
+    folder = json.dumps(str(tmp_path))[1:-1]  # as the manifest writes it, where Windows' \\ is doubled
+    for private in (SERIAL, UDID, NUMBER, IMEI, str(tmp_path), folder):
         assert private.encode() not in everything, private
     assert "Left out by choice: " in log(root) and "iPhone 17 Pro" in log(root)
-    assert "device_withheld" in manifest(root) and str(tmp_path) in json.dumps(manifest(save(read(phone), tmp_path / "out2").root))
+    assert "device_withheld" in manifest(root) and folder in json.dumps(manifest(save(read(phone), tmp_path / "out2").root))
 
 
 def test_an_archive_from_before_says_what_is_not_known(tmp_path, data_dir):  # noqa: F811
@@ -263,7 +264,7 @@ def test_a_photo_changed_after_reading_is_reported(phone, tmp_path):
     (phone.files / "0").write_bytes(b"\xff\xd8 something else")
     result = save(a, tmp_path / "out")
     assert [p.kind for p in result.problems] == ["attachment"] and "isn't the same any more" in result.problems[0].reason
-    assert "isn't the same any more" in (result.root / "Export report.txt").read_text() and "no longer the same" in log(result.root)
+    assert "isn't the same any more" in (result.root / "Export report.txt").read_text(encoding="utf-8") and "no longer the same" in log(result.root)
     assert record.verify(result.root).ok
 
 

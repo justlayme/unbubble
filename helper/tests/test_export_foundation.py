@@ -324,7 +324,7 @@ def test_existence_checks_go_through_longpath(tmp_path, data_dir, monkeypatch):
     from unbubble import windows_support
 
     hidden = tmp_path / "long"
-    monkeypatch.setattr(windows_support, "longpath", lambda p: str(p).replace("/MediaDomain/", "/MediaStored/"))
+    monkeypatch.setattr(windows_support, "longpath", lambda p: str(p).replace(f"{os.sep}MediaDomain{os.sep}", f"{os.sep}MediaStored{os.sep}"))
     real = make_fixture.build
 
     def build(fx, **kw):

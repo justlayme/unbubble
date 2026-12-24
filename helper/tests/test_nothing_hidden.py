@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import re
 import sys
 import zipfile
@@ -276,11 +277,43 @@ def test_correcting_twice_keeps_the_first_reading(recording):
     before = a.manifest["archive_sha256"]
     update_archive(a.dir, edits={"0": "hello!"})  # nothing new, so nothing is written again
     assert Archive(a.id).manifest["archive_sha256"] == before
+    a.close()  # as the page's own one is before a correction
     update_archive(a.dir, edits={"0": "helo"})
     a = Archive(recording.id)
     assert "corrected" not in next(a.iter_thread(1)) and a.changed_by_hand()["corrected"] == 0
     side = json.loads((a.dir / "recording.json").read_text(encoding="utf-8"))
     assert [m["text"] for m in side["removed"]] == ["noise"]  # kept with the archive
+
+
+@pytest.mark.parametrize("fault", ["in use", "full disk"])
+def test_a_correction_that_cant_be_finished_changes_nothing(recording, monkeypatch, fault):
+    from unbubble import recording as rec
+
+    recording.close()
+    files = {f: f.read_bytes() for f in sorted(recording.dir.rglob("*")) if f.is_file()}
+    replace = os.replace
+
+    def refuse(src, dst):
+        if str(dst).endswith("archive.db"):
+            raise PermissionError(13, "in use")  # what Windows says while an export reads the archive
+        replace(src, dst)
+
+    def full(*args):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        if fault == "in use":
+            patch.setattr(rec.os, "replace", refuse)
+        else:
+            patch.setattr(rec, "_fill_db", full)
+        with pytest.raises(rec.RecordingError if fault == "in use" else OSError) as told:
+            rec.update_archive(recording.dir, edits={"0": "hello!"})
+    assert fault != "in use" or "nothing was changed" in str(told.value)
+    assert {f: f.read_bytes() for f in sorted(recording.dir.rglob("*")) if f.is_file()} == files
+    rec.update_archive(recording.dir, edits={"0": "hello!"})  # and it can be tried again
+    a = Archive(recording.id)
+    assert next(a.iter_thread(1))["text"] == "hello!"
+    a.close()
 
 
 # ---- stopping -------------------------------------------------------------------------------------

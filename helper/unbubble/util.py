@@ -162,9 +162,11 @@ def prepare_folder(path: Path) -> None:
         with tempfile.TemporaryFile(dir=there) as fh:
             fh.write(b"x")
             fh.flush()
-    except (FileExistsError, NotADirectoryError):
-        raise BadDestination(f"“{path}” can't be a folder, because a file with this name is in the way") from None
     except OSError as e:
+        # Windows says only "not found" for a folder inside a file, so look for the file.
+        blocking = next((p for p in (path, *path.parents) if os.path.isfile(longpath(p))), None)
+        if blocking:
+            raise BadDestination(f"“{path}” can't be a folder, because a file is in the way: “{blocking}”") from None
         why = ("this computer doesn't allow Unbubble to save files there" if isinstance(e, PermissionError) else
                "the disk can only be read" if e.errno == errno.EROFS else "the disk is full" if e.errno == errno.ENOSPC else
                "the disk or folder isn't there. Is it connected?" if isinstance(e, FileNotFoundError) else e.strerror or type(e).__name__)
