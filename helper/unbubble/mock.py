@@ -11,6 +11,7 @@ import asyncio
 import os
 from pathlib import Path
 
+from . import provenance
 from .archive import Archive
 from .capture import Emit
 from .contacts import ContactBook
@@ -82,6 +83,9 @@ async def capture(emit: Emit) -> str:
         normalize, fixture / "HomeDomain/Library/SMS/sms.db", directory / "archive.db",
         ContactBook.from_ios(fixture / "HomeDomain/Library/AddressBook/AddressBook.sqlitedb"), resolve,
         source_label="iphone", progress=progress,
+        acquisition={"method": "iphone_usb", "encrypted_backup": False, "device": provenance.device_info(
+            {"DeviceName": "Layne's iPhone", "ProductVersion": "26.0.1", "ProductType": "iPhone18,1", "SerialNumber": "MOCK0SERIAL"},
+            model="iPhone 17 Pro", udid=MOCK_UDID)},
     )
     Archive.finalize(directory, threads=result.threads, messages=result.messages, attachments=result.attachments,
                      missing_attachments=result.missing_attachments, first_ts=result.first_ts, last_ts=result.last_ts)

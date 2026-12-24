@@ -10,8 +10,9 @@
     unbubble search <archive-id> "dinner NEAR/5 friday" [filters] [--json]
     unbubble conversations <archive-id> [text] [--sort name] [--counts] [--json]
     unbubble numbers <archive-id> [--json]
+    unbubble verify <export folder | evidence ZIP> [--expect SHA256] [--json]
 
-The last four are in cli.py, with their exit codes; `unbubble export --help` lists every filter.
+The last five are in cli.py, with their exit codes; `unbubble export --help` lists every filter.
 """
 
 from __future__ import annotations
@@ -101,7 +102,8 @@ def _cli_import(args: argparse.Namespace) -> None:
     def progress(f: float, msg: str) -> None:
         print(f"\r{int(f * 100):3d}%  {msg:<60}", end="", file=sys.stderr)
 
-    result = normalize(src, directory / "archive.db", contacts, resolve, source_label="import", progress=progress)
+    result = normalize(src, directory / "archive.db", contacts, resolve, source_label="import", progress=progress,
+                       acquisition={"method": "database_file", "device": {"device_name": args.label} if args.label else {}})
     Archive.finalize(directory, threads=result.threads, messages=result.messages, attachments=result.attachments,
                      missing_attachments=result.missing_attachments, first_ts=result.first_ts, last_ts=result.last_ts)
     print(f"\nArchive {directory.name}: {result.threads} conversations, {result.messages} messages, "
@@ -122,7 +124,7 @@ def _cli_import_recording(args) -> None:
     except RecordingError as e:
         print(f"\n{e}")
         raise SystemExit(1) from e
-    archive_id = write_archive(result, Path(args.video).name)
+    archive_id = write_archive(result, Path(args.video).name, Path(args.video))
     print(f"\n{archive_id}  {result.title}: {len(result.messages)} messages"
           f"{' (group)' if result.is_group else ''}, recorded {result.recorded_at:%Y-%m-%d %H:%M}")
     for w in result.warnings:

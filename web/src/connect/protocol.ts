@@ -324,10 +324,43 @@ export type ExportFormat = "html" | "pdf" | "json" | "csv" | "xlsx" | "txt" | "r
 
 /** Something an export couldn't write; everything else in it is complete. */
 export interface ExportProblem {
-  kind: "conversation" | "attachment";
+  kind: "conversation" | "attachment" | "signature" | "package";
   what: string;
   reason: string;
   format: ExportFormat | null;
+}
+
+/** The evidence record of an export. Show `sha256` so that it can be noted somewhere else: it stands
+ *  for all the other hashes. */
+export interface EvidenceRecord {
+  files: number;
+  /** Of SHA256SUMS.txt. */
+  sha256: string;
+  /** Where the ZIP is, or null when there is none; `package_error` then says why, if it was wanted. */
+  package: string | null;
+  package_sha256: string | null;
+  package_error?: string;
+}
+
+/** Lists hold at most 200 entries; `counts` has the whole number of each. */
+export interface Verification {
+  ok: boolean;
+  path: string;
+  listed: number;
+  matching: number;
+  changed: { path: string; reason: string }[];
+  missing: string[];
+  added: string[];
+  renamed: { from: string; to: string }[];
+  /** What is wrong with the list of hashes itself. */
+  record_problems: string[];
+  /** Files such as .DS_Store that computers add by themselves. They don't make `ok` false. */
+  system_files: string[];
+  record_sha256: string;
+  package_sha256: string | null;
+  expected: string | null;
+  as_expected: boolean | null;
+  counts: Record<"changed" | "missing" | "added" | "renamed" | "record_problems" | "system_files", number>;
 }
 
 export type ServerEvent =
@@ -337,7 +370,8 @@ export type ServerEvent =
   | { event: "capture.failed"; data: HelperErrorData }
   | { event: "capture.cancelled"; data: Record<string, never> }
   | { event: "export.progress"; data: { fraction: number; message: string } }
-  | { event: "export.saved"; data: { path: string; problems?: ExportProblem[]; problem_count?: number; messages?: number; left_out?: number } }
+  | { event: "export.saved"; data: { path: string; problems?: ExportProblem[]; problem_count?: number; messages?: number; left_out?: number; record?: EvidenceRecord | null } }
+  | { event: "verify.progress"; data: { fraction: number; message: string } }
   | { event: "export.done"; data: { archive_id: string } }
   | { event: "export.failed"; data: HelperErrorData }
   | { event: "export.cancelled"; data: Record<string, never> }
@@ -463,6 +497,8 @@ export interface Methods {
   ];
   "export.preview": [{ archive_id: string; options?: ExportOptions }, ExportPlan];
   "export.formats": [Record<string, never>, { formats: FormatInfo[]; selection: OptionInfo[]; defaults: Required<ExportOptions> }];
+  /** Checks an export folder or its ZIP. `expect` is the hash that was noted when it was made. */
+  "export.verify": [{ path: string; expect?: string }, Verification];
   "export.reveal": [{ path: string }, { ok: boolean }];
   "export.choose_folder": [{ initial?: string }, { path: string | null; cloud_synced?: boolean }];
   "recording.choose": [Record<string, never>, { path: string | null; name?: string; bytes?: number }];

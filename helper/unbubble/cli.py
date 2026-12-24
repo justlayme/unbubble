@@ -7,13 +7,16 @@ Results go to standard output and progress to standard error, so `--json` can be
     2  an option isn't valid, or names something the archive doesn't have
     3  no message matches
     4  the export was saved, but some items couldn't be written (they are in Export report.txt)
-    5  there is no such archive, or it was made by a newer version
+    5  there is no such archive, or it was made by a newer version; for verify: there is no list of hashes there
+    6  verify: the files aren't the same as when the list was made
 """
 
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, NoReturn, Optional
@@ -23,8 +26,8 @@ from .query import QueryError
 from .selection import ATTACHMENT_TYPES, NothingSelected, Selection, SelectionError
 from .settings import OptionsError
 
-OK, FAILED, BAD_OPTIONS, NOTHING, INCOMPLETE, NO_ARCHIVE = range(6)
-COMMANDS = ("export", "conversations", "numbers", "search")
+OK, FAILED, BAD_OPTIONS, NOTHING, INCOMPLETE, NO_ARCHIVE, DIFFERENT = range(7)
+COMMANDS = ("export", "conversations", "numbers", "search", "verify")
 
 SEARCH_HELP = """search language:
   dinner friday          both words              "on friday"            exactly these words in a row
@@ -91,6 +94,14 @@ def add_commands(sub: Any) -> None:
 
     command("numbers", "List every phone number and address with messages.")
 
+    help = "Check an export that has an evidence record: finds changed, missing, added and renamed files."
+    p = sub.add_parser("verify", help=help, description=help, epilog=(
+        "exit codes:\n    0  every file is the same, and none is missing or added\n    1  it failed\n    2  an option isn't valid\n"
+        "    5  there is no list of hashes there\n    6  something isn't the same"), formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("path", help="the export folder, or its ZIP")
+    p.add_argument("--expect", metavar="SHA256", help="the hash of SHA256SUMS.txt, or of the ZIP, that was noted when the export was made")
+    p.add_argument("--json", action="store_true", help="print the result as JSON")
+
 
 def _add_filters(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("which messages (everything given has to match; repeat an option for more than one)")
@@ -125,6 +136,8 @@ def run(args: argparse.Namespace) -> int:
     from .archive import Archive, ArchiveTooNew
 
     as_json = args.json
+    if args.cmd == "verify":  # needs no archive, so the other side can use it too
+        return _verify(args)
     try:
         archive = Archive(args.archive)
         archive.con  # noqa: B018 - opening checks the version
@@ -202,6 +215,11 @@ def _export_options(archive: Any, args: argparse.Namespace) -> Any:
             raise OptionsError(f"can't read {args.options}: {e}", "--options") from e
         if not isinstance(saved, dict):
             raise OptionsError("the file has to hold one group of options", "--options")
+        for name, exporter in exporters().items():
+            block = saved["settings"].get(name) if isinstance(saved.get("settings"), dict) else None
+            for s in exporter.settings.describe():
+                if s["secret"] and isinstance(block, dict) and block.get(s["name"]):
+                    raise OptionsError(f"don't keep a password in a file. {_how_secret(name, s['name'])}", f"settings.{name}.{s['name']}")
         data.update(saved)
     if args.formats is not None:
         data["formats"] = [f.strip() for f in args.formats.split(",") if f.strip()]
@@ -222,12 +240,38 @@ def _export_options(archive: Any, args: argparse.Namespace) -> Any:
                 raise OptionsError(f"write it as FORMAT.NAME=VALUE, for example pdf.page_size=a4, not {item!r}", "--set")
             if exporter not in exporters():
                 raise OptionsError(f"{exporter!r} isn't a format", "--set")
+            if any(s["secret"] and s["name"] == setting for s in exporters()[exporter].settings.describe()):
+                raise OptionsError(f"other programs can see what is typed on a command line. {_how_secret(exporter, setting)}", f"settings.{exporter}.{setting}")
             try:
                 blocks.setdefault(exporter, {})[setting] = exporters()[exporter].settings.read_text(setting, value)
             except OptionsError as e:
                 raise e.inside(f"settings.{exporter}") from None
         data["settings"] = blocks
+    if isinstance(data["formats"], list) and isinstance(data.get("settings", {}), dict):
+        for name in data["formats"]:
+            if name in exporters() and (found := _secrets(exporters()[name], data.get("settings", {}).get(name), args.json)):
+                data["settings"] = {**data.get("settings", {}), name: {**(data.get("settings", {}).get(name) or {}), **found}}
     return ExportOptions.from_dict(data)
+
+
+def _variable(exporter: str, setting: str) -> str:
+    return f"UNBUBBLE_{exporter}_{setting}".upper()
+
+
+def _how_secret(exporter: str, setting: str) -> str:
+    return f"Type it when asked, or put it in the environment variable {_variable(exporter, setting)}"
+
+
+def _secrets(exporter: Any, block: Any, as_json: bool) -> dict:
+    """Passwords come from the environment, or are asked for. They are never on the command line or in a file."""
+    found = {s["name"]: os.environ[_variable(exporter.name, s["name"])] for s in exporter.settings.describe()
+             if s["secret"] and os.environ.get(_variable(exporter.name, s["name"]))}
+    needs = exporter.name == "evidence" and isinstance(block, dict) and block.get("sign_certificate")
+    if exporter.name == "evidence" and not needs:
+        return {}
+    if needs and "sign_password" not in found and not as_json and sys.stdin and sys.stdin.isatty():
+        found["sign_password"] = getpass.getpass("Password of the certificate (not saved): ")
+    return found
 
 
 # ---- the commands -------------------------------------------------------------------------------
@@ -240,10 +284,11 @@ def _progress(args: argparse.Namespace) -> Any:
 
 
 def _export(archive: Any, args: argparse.Namespace) -> int:
-    from .exporters import export, plan
+    from .exporters import check, export, plan
     from .util import default_export_dir
 
     options = _export_options(archive, args)
+    check(options)
     if args.dry_run:
         found = plan(archive, options)
         if args.json:
@@ -255,7 +300,7 @@ def _export(archive: Any, args: argparse.Namespace) -> int:
     result = export(archive, Path(args.out).expanduser() if args.out else default_export_dir(), options, progress)
     if args.json:
         print(json.dumps({"path": str(result.root), "conversations": result.threads, "messages": result.messages, "left_out": result.left_out,
-                          "problems": result.problem_dicts(), "limits": [p.__dict__ for p in result.limits],
+                          "record": result.record or None, "problems": result.problem_dicts(), "limits": [p.__dict__ for p in result.limits],
                           "options": options.to_dict(secrets=False)}))
     else:
         progress(1.0, "Done")
@@ -263,8 +308,52 @@ def _export(archive: Any, args: argparse.Namespace) -> int:
         if result.left_out:
             print(f"The filter left out {counted(result.left_out, 'message')}")
         if result.problems:
-            print(f"{counted(len(result.problems), 'problem')}, listed in {result.root / 'Export report.txt'}")
+            listed = sum(p.kind != "package" for p in result.problems)
+            if listed:
+                print(f"{counted(listed, 'problem')}, listed in {result.root / 'Export report.txt'}")
+        if record := result.record:
+            print(f"\nSHA-256 of SHA256SUMS.txt, which has the hashes of the {counted(record['files'], 'file')} in the export:\n  {record['sha256']}")
+            if record["package"]:
+                print(f"Everything as one ZIP: {record['package']}\n  SHA-256 {record['package_sha256']}")
+            if record.get("package_error"):
+                print(record["package_error"])
+            print("Note these somewhere else, with the date. Who has them can tell later whether a file, or the list itself, was changed.")
     return INCOMPLETE if result.problems else OK
+
+
+def _verify(args: argparse.Namespace) -> int:
+    from .record import NoRecord, verify
+
+    try:
+        result = verify(Path(args.path).expanduser(), args.expect, _progress(args))
+    except OptionsError as e:
+        _fail(args.json, "bad_options", e.message, BAD_OPTIONS, f"--{e.where}")
+    except NoRecord as e:
+        _fail(args.json, "no_record", str(e), NO_ARCHIVE)
+    except OSError as e:
+        _fail(args.json, "failed", f"{type(e).__name__}: {e}", FAILED)
+    if args.json:
+        print(json.dumps(result.to_dict()))
+        return OK if result.ok else DIFFERENT
+    if sys.stderr and sys.stderr.isatty():
+        print(file=sys.stderr)
+    print("Every file is the same as when the list was made, and none is missing or added." if result.ok else "NOT the same as when the list was made.")
+    print(f"{result.matching:,} of {counted(result.listed, 'listed file')} match")
+    for title, rows in (("Changed", [f"{c['path']} ({c['reason']})" for c in result.changed]), ("Missing", result.missing), ("Added", result.added),
+                        ("Renamed", [f"{r['from']}  is now  {r['to']}" for r in result.renamed]), ("The list itself", result.record_problems),
+                        ("Files that computers add by themselves, not in the list", result.system_files)):
+        if rows:
+            print(f"{title}: {len(rows):,}")
+            print("".join(f"  {r}\n" for r in rows), end="")
+    print(f"\nSHA-256 of SHA256SUMS.txt: {result.record_sha256}")
+    if result.package_sha256:
+        print(f"SHA-256 of the ZIP:        {result.package_sha256}")
+    if result.as_expected is None:
+        print("Compare this with the hash noted when the export was made (--expect does it). Without that, a match only shows that the files and the list fit together.")
+    else:
+        print("This is the hash you gave." if result.as_expected else f"NOT the hash you gave: {result.expected}")
+    print("A match doesn't show who made the export, or that the messages are genuine.")
+    return OK if result.ok else DIFFERENT
 
 
 def _print_plan(found: dict) -> None:

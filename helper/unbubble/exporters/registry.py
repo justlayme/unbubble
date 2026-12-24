@@ -49,6 +49,9 @@ class Exporter:
     # Runs after everything else, Export report.txt included, so that it can describe the finished
     # files (hashes, signatures). It can't be the only format.
     needs_others: bool = False
+    # (settings) -> None: raises an OptionsError for what can only be found out by trying, such as a
+    # certificate that a password doesn't open. Called before anything is written.
+    prepare: Optional[Callable] = None
 
     @property
     def available(self) -> bool:

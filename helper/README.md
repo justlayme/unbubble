@@ -50,6 +50,35 @@ Operators are in capitals. Capitals, accents and punctuation in the words don't 
 
 The index is a file of its own next to the archive, `search-<build>-<version>.db`, made by `search_index.py`. An archive from an older version gets one when it is opened, and `archive.db` isn't changed. The index can be deleted at any time; it is made again.
 
+## Evidence record
+
+The format `evidence` runs after the others and describes the finished files. Choose it together with at least one of them:
+
+    unbubble export <archive> --formats pdf,csv,evidence --set evidence.reference="24-CV-118"
+
+| File | What it has |
+| --- | --- |
+| `SHA256SUMS.txt` | the SHA-256 of every other file in the export, as `sha256sum -c` and `shasum -c` read it |
+| `How to check these files.html` | how to check on Mac, Linux and Windows, and what a match shows and doesn't show |
+| `Evidence/Acquisition and export log.txt` | times with zone, versions, computer, options, filter, counts, skipped rows and problems. Who did it is left to fill in |
+| `Evidence/Device information.txt` | model, iOS version, serial number and the like, as far as the phone said |
+| `Evidence/Source files SHA256SUMS.txt` | the SHA-256 of the files that were read |
+| `Evidence/Declaration (draft for a lawyer).rtf` | a template with blanks. It has to be reviewed by a lawyer |
+| `Evidence/manifest.json` | all of this for machines |
+| `<export>.zip`, `<export>.zip.sha256` | next to the folder: the whole export as one file, with its hash |
+
+The hash of `SHA256SUMS.txt` is shown at the end. Noted somewhere else, it stands for all the others. Without that, a match only shows that the files and the list fit together. Nothing in the record says that an export is certified or that a court will accept it, and nothing should.
+
+`provenance.py` hashes the sources while the messages are read and stores the result in the archive (tables `sources` and `acquisition`). A database is copied, hashed while it is copied, and read from that copy. If another program keeps writing to it, SQLite makes the copy and the hash of the file is recorded as unknown. Hashes of photos of an iPhone that was read before are used again if size and date are the same, and keep the date on which they were made. Archives from older versions have none of this, and the record says that it isn't known.
+
+Serial number, UDID, phone number and similar details appear only in the evidence files. `personal_details=false` leaves them out there too. They aren't in `archive.summary`, so a connected page doesn't get them.
+
+    unbubble verify <export folder | ZIP> [--expect <the hash you noted>] [--json]
+
+finds changed, missing, added and renamed files (`record.py`), and also a list that disagrees with `manifest.json`. Files such as `.DS_Store` are named, but aren't counted as a difference. The app has the same as `export.verify`.
+
+To sign the PDFs, set `evidence.sign_certificate` to a `.p12` or `.pfx` file of yours. The password is asked for, or read from `UNBUBBLE_EVIDENCE_SIGN_PASSWORD`. It isn't accepted on the command line or in an options file, and is never saved. `signing.py` uses pyHanko and nothing is sent over the internet, so there is no trusted timestamp. PDFs that somebody sent as attachments aren't signed.
+
 ## Adding a format
 
 Put a module in `exporters/` that calls `register`. `exporters/registry.py` explains the rest. No list has to be edited.
@@ -62,7 +91,7 @@ Put a module in `exporters/` that calls `register`. `exporters/registry.py` expl
     unbubble search <archive> 'dinner NEAR/5 friday' --from 2024-01-01
     unbubble export <archive> --formats pdf,csv --conversation "Trip" --person me --to 2024-06-30 --time-zone Europe/London --dry-run
 
-`unbubble export --help` lists every filter and every setting. The last four take `--json`. `--dry-run` prints the counts and writes nothing; with `--json` it also prints the options, which `--options FILE` reads back.
+`unbubble export --help` lists every filter and every setting. `conversations`, `numbers`, `search`, `export` and `verify` take `--json`. `--dry-run` prints the counts and writes nothing; with `--json` it also prints the options, which `--options FILE` reads back.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -71,6 +100,7 @@ Put a module in `exporters/` that calls `register`. `exporters/registry.py` expl
 | 2 | an option isn't valid, or names something the archive doesn't have |
 | 3 | no message matches |
 | 4 | saved, but some items couldn't be written; they are in `Export report.txt` |
-| 5 | there is no such archive, or a newer version made it |
+| 5 | there is no such archive, or a newer version made it. For `verify`: there is no list of hashes there |
+| 6 | `verify` found a difference |
 
 The Windows app is built without a console, so its `.exe` shows no output; run the commands from the source there.
