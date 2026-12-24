@@ -20,6 +20,20 @@ Web pages, SVG images and similar files that somebody sent are saved with `.txt`
 
 The PDF puts Hebrew and Arabic in reading order and joins Arabic letters. Writing that needs more shaping (Devanagari and related scripts, Khmer, Burmese, Syriac and others) is drawn letter by letter. The first page and `Export report.txt` say so, and also count characters no font on the computer could draw.
 
+### PDFs for court and for records
+
+`--set pdf.preset=court` gives a numbered transcript in black and white: a cover page (participants with their numbers, counts, period, device, source, time zone, filter), and on every message the full name, the number or address, and the date and time with seconds and distance from UTC. Every setting can be changed on top of it:
+
+    unbubble export <archive> --formats pdf,csv --set pdf.preset=court --set pdf.exhibit="Exhibit A" --set pdf.bates=true --set pdf.bates_prefix=SMITH-
+
+- **Message numbers** are the `message_id` of the CSV and the `id` of the JSON. A filter or a split never changes them.
+- **Bates numbers** run through all files of an export. `PDF/Index of PDF files.csv` lists which numbers, conversations and messages each file has. It is also written when files are split.
+- **Several files** come from `by_month`, `max_pages` or `max_mb` (1 MB is 1,000,000 bytes), and go into a folder with the name of the conversation. `files=combined` puts all conversations in one PDF, with a list of them at the front.
+- **Photos** are in their place, `large`, in an `appendix` with the number of their message, or left out (`none`).
+- What a setting leaves out is counted on the first page. A PDF from Unbubble is a readable copy. It isn't a certified one, and Unbubble makes no claim that a court will accept it.
+
+`exporters/pdf.py` has the settings and what is said, `pdf_layout.py` the pieces of a page, `pdf_text.py` the fonts, and `pdf_file.py` writes each page to the disk as soon as it is full, so that long conversations need no more memory than short ones.
+
 ## Choosing what to export
 
 `options.py` has `ExportOptions`: formats, `selection`, attachments, time zone, 12 or 24 hour clock, and a block of settings for each format. The app, the command line and the exporters all use it. It is checked when it is made, and a name or value it doesn't know is an error, never ignored. The time zone is this computer's unless another is chosen, and every export names it.

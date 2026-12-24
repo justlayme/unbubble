@@ -74,7 +74,10 @@ def describe_options() -> dict:
     the parts of a selection."""
     return {
         "formats": [{"name": x.name, "label": x.label, "detail": x.detail, "available": x.available, "needs_others": x.needs_others,
-                     "settings": x.settings.describe()} for x in exporters().values()],
+                     "settings": x.settings.describe(),
+                     # Names for several settings at once, by what they change; chosen as the setting "preset".
+                     "presets": {name: dict(values) for name, values in getattr(x.settings, "PRESETS", {}).items()}}
+                    for x in exporters().values()],
         "selection": Selection.describe(),
         "defaults": ExportOptions().to_dict(),
     }

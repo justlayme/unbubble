@@ -24,9 +24,9 @@ import struct
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
-from xml.sax.saxutils import escape
 
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -94,7 +94,16 @@ LEGEND = ("Emoji are drawn in black and white. A skin tone follows its emoji as 
           "its name in brackets. Apart from those names, copying the text gives the original characters.")
 
 
-@dataclass
+@dataclass(slots=True)
+class Line:
+    """One line as it is drawn, from left to right."""
+
+    runs: list[tuple[Optional[str], str]]  # (font name or None for the surrounding font, characters)
+    width: float
+    rtl: bool = False  # belongs to a paragraph that reads from right to left
+
+
+@dataclass(slots=True)
 class _Unit:
     """Something a line is never broken inside: a character with its marks, or one emoji."""
 
@@ -405,8 +414,9 @@ class Fonts:
 
     def _units(self, line: str, size: float, base: Optional[int], font_name: str) -> list[_Unit]:
         """One paragraph (no line breaks) in the order it is stored."""
-        levels = bidi.levels(line, base)
-        shapes = bidi.arabic_forms(line)
+        mixed = bidi.needs_bidi(line)
+        levels = bidi.levels(line, base) if mixed else [0] * len(line)
+        shapes = bidi.arabic_forms(line) if mixed else {}
         emoji = {}
         for match in _EMOJI.finditer(line):
             pieces = self._emoji(match.group())
@@ -573,48 +583,96 @@ class Fonts:
             return None, f"[{name.lower()}]"
         return self.regular_font, self.regular_font.alias(0, ch)  # glyph 0 is the font's "missing" box
 
-    # ---- drawing ------------------------------------------------------------------------------
+    # ---- lines --------------------------------------------------------------------------------
 
-    def markup(self, text: str, width: Optional[float] = None, size: float = 10, base: Optional[int] = None,
-               bold: bool = False) -> str:
-        """Paragraph markup for `text`: escaped, with the right font around every character.
-
-        Right-to-left text can only be put in order line by line, so it needs the paragraph's `width`
-        and font size, and comes with its line breaks. `base` is the direction of the whole (0 for our
-        own sentences); without it each paragraph's own first letters decide."""
+    def note(self, text: str) -> None:
+        """Look for what this document can't show as a phone does. Asked once for every text in it,
+        before any is drawn, so that the first page can already say so."""
+        if text.isascii():
+            return
         self._take_note(text)
-        if bidi.needs_bidi(text):
-            name = self.bold if bold else self.regular
-            lines = [line for paragraph in text.split("\n") for line in self._drawn_lines(paragraph, size, base, name, width)]
-            return "<br/>".join(
-                "".join(f'<font name="{font}">{escape(chars)}</font>' if font else escape(chars) for font, chars in line)
-                for line in lines)
-        out: list[str] = []
-        for font, chars in self.runs(text):
-            chunk = escape(chars.replace("\t", "    "))
-            # Paragraphs fold repeated spaces; no-break spaces keep them.
-            chunk = re.sub(" {2,}", lambda m: "\u00a0" * (len(m.group()) - 1) + " ", chunk).replace("\n", "<br/>")
-            out.append(f'<font name="{font}">{chunk}</font>' if font else chunk)
-        return "".join(out)
+        for paragraph in text.split("\n"):
+            if bidi.needs_bidi(paragraph):
+                self._units(paragraph, 10, None, self.regular)
+            else:
+                self.runs(paragraph)
 
-    def width(self, text: str, size: float) -> float:
-        """Width of the widest line."""
-        widest = 0.0
-        for line in text.split("\n"):
-            if bidi.needs_bidi(line):
-                widest = max(widest, sum(u.width for u in self._units(line, size, None, self.regular)))
+    def wrap(self, text: str, size: float, width: float, base: Optional[int] = None, bold: bool = False) -> list[Line]:
+        """`text` in lines no wider than `width`. `base` is the direction of the whole (0 for our own
+        sentences); without it each paragraph's own first letters decide."""
+        name = self.bold if bold else self.regular
+        out: list[Line] = []
+        for paragraph in text.split("\n"):
+            if paragraph.isascii():
+                out += self._wrap_plain(paragraph.expandtabs(4), size, width, name)
                 continue
-            widest = max(widest, sum(pdfmetrics.stringWidth(chars, font or self.regular, size) for font, chars in self.runs(line)))
-        return widest
+            rtl = bidi.needs_bidi(paragraph) and bool(bidi.base_level(paragraph) if base is None else base)
+            for runs in self._drawn_lines(paragraph, size, base, name, width):
+                out.append(Line(runs, sum(self._advance(chars, font or name, size) for font, chars in runs), rtl))
+        return out
 
-    def draw(self, canvas, x: float, y: float, text: str, size: float, max_width: float) -> None:
-        """Draw one line, ending in an ellipsis if it doesn't fit."""
-        if self.width(text, size) > max_width:
-            while text and self.width(text + "…", size) > max_width:
-                text = text[:-1]
-            text += "…"
-        rtl = bidi.needs_bidi(text)
-        for font, chars in self._drawn_lines(text, size, 0, self.regular, None)[0] if rtl else self.runs(text):
-            canvas.setFont(font or self.regular, size)
-            canvas.drawString(x, y, chars)
-            x += pdfmetrics.stringWidth(chars, font or self.regular, size)
+    @staticmethod
+    @lru_cache(maxsize=20_000)
+    def _advance(chars: str, font: str, size: float) -> float:
+        return pdfmetrics.stringWidth(chars, font, size)
+
+    def _wrap_plain(self, text: str, size: float, width: float, name: str) -> list[Line]:
+        """Without characters that need another font, order or position: most messages, and much faster."""
+        whole = pdfmetrics.stringWidth(text, name, size)
+        if whole <= width:
+            return [Line([(None, text)] if text else [], whole)]
+        out: list[Line] = []
+        line, used, gap = "", 0.0, ""
+        for word in re.findall(r" +|[^ ]+", text):
+            if word[0] == " ":
+                gap = word
+                continue
+            space, wide = self._advance(gap, name, size) if gap else 0.0, self._advance(word, name, size)
+            if line and used + space + wide > width:
+                out.append(Line([(None, line)], used))
+                line, used, gap, space = "", 0.0, "", 0.0
+            line, used, gap = line + gap + word, used + space + wide, ""
+            while used > width:  # one word wider than a line, such as a link
+                n = len(line)
+                while n > 1 and pdfmetrics.stringWidth(line[:n], name, size) > width:
+                    n = min(n - 1, max(1, int(n * width / pdfmetrics.stringWidth(line[:n], name, size)) + 1))
+                if n >= len(line):
+                    break
+                out.append(Line([(None, line[:n])], pdfmetrics.stringWidth(line[:n], name, size)))
+                line = line[n:]
+                used = pdfmetrics.stringWidth(line, name, size)
+        if line or not out:
+            out.append(Line([(None, line)], used))
+        return out
+
+    def fit(self, text: str, size: float, width: float, bold: bool = False) -> Line:
+        """One line of our own, ending in an ellipsis if it doesn't fit."""
+        text = " ".join(text.split("\n"))
+        line, *more = self.wrap(text, size, 1e6, base=0, bold=bold)
+        if line.width <= width:
+            return line
+        low, high = 0, len(text)  # how many characters fit
+        while low < high:
+            middle = (low + high + 1) // 2
+            if self.wrap(text[:middle] + "…", size, 1e6, base=0, bold=bold)[0].width <= width:
+                low = middle
+            else:
+                high = middle - 1
+        return self.wrap(text[:low].rstrip() + "…", size, 1e6, base=0, bold=bold)[0]
+
+    def draw(self, canvas, x: float, y: float, lines: list[Line], size: float, leading: float, width: float = 0.0,
+             align: str = "left", bold: bool = False) -> None:
+        """Draw lines downwards; `y` is the baseline of the first. Lines that read from right to left
+        go to the right edge of `width`."""
+        name = self.bold if bold else self.regular
+        text = canvas.beginText()
+        for n, line in enumerate(lines):
+            if not line.runs:
+                continue
+            room = width - line.width
+            shift = 0.0 if align == "left" and not line.rtl or not width else room / 2 if align == "center" else room
+            text.setTextOrigin(x + shift, y - n * leading)
+            for font, chars in line.runs:
+                text.setFont(font or name, size, leading)
+                text.textOut(chars)
+        canvas.drawText(text)
