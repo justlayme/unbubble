@@ -485,7 +485,7 @@ class Archive:
                     state = "unavailable"
             if state:
                 text = describe.REPLY_PARTS[state][0]
-            return {"guid": guid, "text": text, "sender": name_of(p, "Someone"), "sender_label": label_of(p, "Someone"),
+            return {"id": p["id"], "guid": guid, "text": text, "sender": name_of(p, "Someone"), "sender_label": label_of(p, "Someone"),
                     "part_state": state}
 
         found = self.con.execute("SELECT is_group FROM threads WHERE id = ?", (thread_id,)).fetchone()

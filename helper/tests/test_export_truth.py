@@ -195,7 +195,7 @@ def test_failed_and_scheduled_messages_are_not_shown_as_sent(alex, tmp_path):
     assert {y["year"] for y in out.archive.summary()["per_year"]} == {"2024"}
     text = pdf_words(out)
     assert "Not delivered" in text and "Scheduled with Send Later" in text
-    assert "Saturday, March 9, 2024 to Saturday, March 9, 2024" in text
+    assert "Period March 9, 2024 Source" in text
 
 
 def test_a_merged_conversation_says_which_address(phone, tmp_path):

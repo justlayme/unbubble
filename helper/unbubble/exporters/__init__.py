@@ -7,7 +7,7 @@ Layout of an export folder (always a new one, so two runs never mix):
     <Device> — 2026-10-15 14.02/
       Open Messages.html        ← the browsable archive (works offline, any browser)
       viewer/                   ← its data files
-      PDF/<Conversation>.pdf
+      PDF/<Conversation>.pdf, or PDF/<Conversation>/<Conversation>, part 1 of 3.pdf, or one PDF for all
       Data/threads.json, Data/messages.csv, Data/threads.csv, Data/json/<Conversation>.json
       Messages.xlsx, or Excel/<Conversation>.xlsx
       Text/<Conversation>.txt, or Messages.txt
@@ -91,6 +91,8 @@ class ExportContext:
     problems: list[Problem] = field(default_factory=list)
     # conversations that were written, but not with every character as the phone shows it
     limits: list[Problem] = field(default_factory=list)
+    # exporter -> how many files it wrote, when that isn't one for each conversation
+    file_counts: dict[str, int] = field(default_factory=dict)
 
     @property
     def formats(self) -> set[str]:
@@ -330,12 +332,14 @@ def _finish(ctx: ExportContext, written: list[Exporter]) -> None:
 
 
 def check_files(ctx: ExportContext, written: list[Exporter]) -> None:
-    """Count what is on the disk: one file for each conversation that wasn't reported as failed."""
+    """Count what is on the disk: one file for each conversation that wasn't reported as failed, or as
+    many as the exporter says it wrote."""
     for exporter in written:
         if files := exporter.files_of(ctx.options.settings[exporter.name]):
             folder, suffix = files
-            expected = len(ctx.threads) - sum(p.kind == "conversation" and p.format == exporter.name for p in ctx.problems)
-            found = sum(p.suffix == suffix for p in (ctx.root / folder).iterdir())
+            failed = sum(p.kind == "conversation" and p.format == exporter.name for p in ctx.problems)
+            expected = ctx.file_counts.get(exporter.name, len(ctx.threads) - failed)
+            found = sum(p.suffix == suffix and p.is_file() for p in (ctx.root / folder).rglob("*"))
             if found != expected:
                 ctx.problems.append(Problem("conversation", "Some conversations",
                                             f"{expected:,} files were written but {found:,} are in the folder", exporter.name))

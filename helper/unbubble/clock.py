@@ -17,7 +17,7 @@ from .settings import OptionsError
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 MS = timedelta(milliseconds=1)
 _DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
            "November", "December")
 UNREADABLE = "Date out of range"  # a stored time no calendar has
 
@@ -83,7 +83,7 @@ class Clock:
     def day(self, ts: Optional[int]) -> str:
         """ "Friday, March 1, 2024" """
         d = self.at(ts)
-        return f"{_DAYS[d.weekday()]}, {_MONTHS[d.month - 1]} {d.day}, {d.year}" if d else self._missing(ts, "Undated")
+        return f"{_DAYS[d.weekday()]}, {MONTHS[d.month - 1]} {d.day}, {d.year}" if d else self._missing(ts, "Undated")
 
     def time(self, ts: Optional[int], seconds: bool = False) -> str:
         """ "3:04 PM" or "15:04" """

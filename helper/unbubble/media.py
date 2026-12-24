@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import mimetypes
+import os
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -46,13 +48,15 @@ def needs_conversion(path: Path, mime: Optional[str]) -> bool:
     return path.suffix.lower() in HEIC_SUFFIXES or (m.startswith("image/") and m not in BROWSER_IMAGE)
 
 
-def browser_image(path: Path, mime: Optional[str], cache_dir: Path, max_edge: Optional[int] = None) -> Optional[tuple[Path, str]]:
-    """Return a browser-safe version of an image (and its mime), converting/resizing if needed."""
+def browser_image(path: Path, mime: Optional[str], cache_dir: Path, max_edge: Optional[int] = None,
+                  gray: bool = False) -> Optional[tuple[Path, str]]:
+    """Return a browser-safe version of an image (and its mime), converting/resizing if needed. Can be
+    asked for by several threads at once."""
     if not PIL_OK or not is_image(path, mime):
         return None
-    if not needs_conversion(path, mime) and max_edge is None:
+    if not needs_conversion(path, mime) and max_edge is None and not gray:
         return path, guess_mime(path, mime)
-    key = hashlib.sha1(f"{path}|{path.stat().st_mtime_ns}|{max_edge}".encode()).hexdigest()[:20]
+    key = hashlib.sha1(f"{path}|{path.stat().st_mtime_ns}|{max_edge}{'|gray' if gray else ''}".encode()).hexdigest()[:20]
     cache_dir.mkdir(parents=True, exist_ok=True)
     out = cache_dir / f"{key}.jpg"
     if out.exists():
@@ -70,7 +74,15 @@ def browser_image(path: Path, mime: Optional[str], cache_dir: Path, max_edge: Op
                     img = background
                 else:
                     img = img.convert("RGB")
-            img.save(out, "JPEG", quality=86, optimize=True)
+            if gray:
+                img = img.convert("L")
+            # Under its name only once it is whole: another thread, or the next export, may look for it.
+            partial = out.with_name(f"{key}.{uuid.uuid4().hex[:8]}.part")
+            try:
+                img.save(partial, "JPEG", quality=86, optimize=True)
+                os.replace(partial, out)
+            finally:
+                partial.unlink(missing_ok=True)
         return out, "image/jpeg"
     except Exception:
         return None

@@ -299,6 +299,9 @@ export interface FormatInfo {
   /** True when it only works together with another format. */
   needs_others: boolean;
   settings: OptionInfo[];
+  /** Several settings at once, by name: what each changes. Chosen as the setting "preset", which only
+   *  fills in what isn't sent, so send the settings the person changed and not all of them. */
+  presets: Record<string, Record<string, unknown>>;
 }
 
 export interface ExportPlan {
