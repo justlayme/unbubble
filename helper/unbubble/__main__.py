@@ -5,8 +5,13 @@
     unbubble unbubble://pair?... hand a link to the running helper (or start and use it)
     unbubble import-db <sms.db|chat.db> [--contacts AddressBook.sqlitedb] [--media DIR]
     unbubble import-recording <screen-recording.mp4|.mov> [--recorded-at 2026-10-16T21:30]
-    unbubble export <archive-id> [--formats html,pdf,json,csv] [--out DIR]
     unbubble list
+    unbubble export <archive-id> [--formats html,pdf,json,csv] [--out DIR] [filters] [--dry-run] [--json]
+    unbubble search <archive-id> "dinner NEAR/5 friday" [filters] [--json]
+    unbubble conversations <archive-id> [text] [--sort name] [--counts] [--json]
+    unbubble numbers <archive-id> [--json]
+
+The last four are in cli.py, with their exit codes; `unbubble export --help` lists every filter.
 """
 
 from __future__ import annotations
@@ -103,23 +108,6 @@ def _cli_import(args: argparse.Namespace) -> None:
           f"{result.attachments} attachments ({result.missing_attachments} not on device), {result.reactions} reactions")
 
 
-def _cli_export(args: argparse.Namespace) -> None:
-    from .archive import Archive
-    from .exporters import export
-    from .util import default_export_dir
-
-    archive = Archive(args.archive)
-
-    def progress(f: float, msg: str) -> None:
-        print(f"\r{int(f * 100):3d}%  {msg[:70]:<70}", end="", file=sys.stderr)
-
-    result = export(archive, Path(args.out).expanduser() if args.out else default_export_dir(),
-                    args.formats.split(","), progress=progress)
-    print(f"\nSaved to {result.root}")
-    if result.problems:
-        print(f"{len(result.problems)} problem(s), listed in {result.root / 'Export report.txt'}")
-
-
 def _cli_import_recording(args) -> None:
     from datetime import datetime
 
@@ -153,7 +141,13 @@ def main(argv: list[str] | None = None) -> None:
         _run_helper(None)
         return
 
-    parser = argparse.ArgumentParser(prog="unbubble")
+    from . import cli
+
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")  # a console that can't show an emoji shows a question mark
+    cli._Parser.as_json = "--json" in argv
+    parser = cli._Parser(prog="unbubble")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("import-db")
     p.add_argument("db")
@@ -163,10 +157,9 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("import-recording")
     p.add_argument("video")
     p.add_argument("--recorded-at", help="when it was recorded, e.g. 2026-10-16T21:30 (default: from the video)")
-    p = sub.add_parser("export")
-    p.add_argument("archive")
-    p.add_argument("--formats", default="html,pdf,json,csv")
-    p.add_argument("--out")
+    # Its help lists every format's settings, which means loading them all; other commands needn't wait.
+    if argv[0] in cli.COMMANDS or argv[0] in ("-h", "--help"):
+        cli.add_commands(sub)
     sub.add_parser("list")
     sub.add_parser("serve")
     args = parser.parse_args(argv)
@@ -175,8 +168,8 @@ def main(argv: list[str] | None = None) -> None:
         _cli_import(args)
     elif args.cmd == "import-recording":
         _cli_import_recording(args)
-    elif args.cmd == "export":
-        _cli_export(args)
+    elif args.cmd in cli.COMMANDS:
+        raise SystemExit(cli.run(args))
     elif args.cmd == "list":
         from .archive import Archive
 

@@ -19,10 +19,14 @@ from typing import Any, Awaitable, Callable, Optional
 from . import PROTOCOL_VERSION, __version__, device_store
 from .archive import Archive, ArchiveTooNew
 from .capture import CaptureError, capture_device, list_devices
+from .clock import Clock, computer_zone, zone_name
+from .query import QueryError
 from .recording import RecordingError
 from . import mock
 from . import windows_support as win
 from .media import browser_image, guess_mime
+from .selection import NothingSelected, Selection, SelectionError
+from .settings import OptionsError
 from .util import default_export_dir
 
 Send = Callable[[dict], Awaitable[None]]
@@ -44,6 +48,7 @@ class Hub:
         self.last_job_event: Optional[dict] = None
         self.archives: dict[str, Archive] = {}
         self.exported: set[str] = set()
+        self.indexing: set[asyncio.Task] = set()
 
     def archive(self, archive_id: str) -> Archive:
         a = self.archives.get(archive_id)
@@ -51,6 +56,19 @@ class Hub:
             a = Archive(archive_id)
             self.archives[archive_id] = a
         return a
+
+    def prepare_search(self, archive_id: str) -> None:
+        """Make the search index of an archive that has just been opened, if it has none yet, so that
+        the first search doesn't have to wait for it."""
+        async def run() -> None:
+            try:
+                await asyncio.to_thread(self.archive(archive_id).open_index)
+            except Exception:
+                traceback.print_exc()  # a search will try again, and report it
+
+        task = asyncio.get_running_loop().create_task(run())
+        self.indexing.add(task)
+        task.add_done_callback(self.indexing.discard)
 
     def broadcast(self, event: str, data: dict) -> None:
         msg = {"event": event, "data": data}
@@ -111,6 +129,10 @@ class Rpc:
             self.push({"id": mid, "error": {"code": e.code, "message": str(e), **e.data}})
         except ArchiveTooNew as e:
             self.push({"id": mid, "error": {"code": "archive_too_new", "message": str(e)}})
+        except OptionsError as e:
+            code = ("bad_query" if isinstance(e, QueryError) else "nothing_selected" if isinstance(e, NothingSelected)
+                    else "bad_selection" if isinstance(e, SelectionError) else "bad_options")
+            self.push({"id": mid, "error": {"code": code, "message": e.message, "where": e.where}})
         except TypeError as e:
             self.push({"id": mid, "error": {"code": "bad_params", "message": str(e)}})
         except FileNotFoundError as e:
@@ -381,10 +403,28 @@ class Rpc:
         return Archive.list_all()
 
     async def m_archive_summary(self, archive_id: str) -> dict:
-        return await asyncio.to_thread(lambda: HUB.archive(archive_id).summary())
+        summary = await asyncio.to_thread(lambda: HUB.archive(archive_id).summary())
+        HUB.prepare_search(archive_id)
+        return summary
 
-    async def m_archive_threads(self, archive_id: str, query: str = "") -> list[dict]:
-        return await asyncio.to_thread(lambda: HUB.archive(archive_id).threads(query))
+    async def m_archive_threads(
+        self, archive_id: str, query: str = "", sort: str = "recent", kind: Optional[str] = None,
+        service: Optional[str] = None, person: Optional[int] = None, with_attachments: bool = False,
+    ) -> list[dict]:
+        return await asyncio.to_thread(lambda: HUB.archive(archive_id).threads(
+            query, sort=sort, kind=kind, service=service, person=person, with_attachments=with_attachments))
+
+    async def m_archive_counts(self, archive_id: str, thread_id: Optional[int] = None) -> dict:
+        """Messages per person and in total, in one conversation or in all."""
+        return await asyncio.to_thread(lambda: HUB.archive(archive_id).counts(thread_id))
+
+    async def m_archive_numbers(self, archive_id: str) -> list[dict]:
+        """Every phone number and address with messages."""
+        return await asyncio.to_thread(lambda: HUB.archive(archive_id).numbers())
+
+    async def m_archive_facets(self, archive_id: str) -> dict:
+        """What there is to filter by: services, your own numbers and types of attachments."""
+        return await asyncio.to_thread(lambda: HUB.archive(archive_id).facets())
 
     async def m_archive_messages(self, archive_id: str, thread_id: int, before: Optional[list] = None, limit: int = 200) -> dict:
         cursor = (int(before[0]), int(before[1])) if before else None
@@ -395,6 +435,24 @@ class Rpc:
 
     async def m_archive_search(self, archive_id: str, query: str, thread_id: Optional[int] = None) -> list[dict]:
         return await asyncio.to_thread(lambda: HUB.archive(archive_id).search(query, thread_id))
+
+    async def m_archive_find(
+        self, archive_id: str, selection: Optional[dict] = None, time_zone: Optional[str] = None,
+        sort: str = "newest", limit: int = 100, after: Optional[list] = None, typing: bool = False,
+    ) -> dict:
+        """The full search (see query.py and selection.py). Pass the reply's `selection` and
+        `time_zone` to `export.start` to save exactly these results. With `typing`, the last word of
+        the search may be unfinished; the returned selection then has it as the beginning of a word."""
+        from . import query
+
+        wanted = dict(selection or {})
+        if typing and isinstance(wanted.get("search"), str):
+            wanted["search"] = str(query.parse(wanted["search"], typing=True))
+        chosen = Selection.from_dict(wanted)
+        clock = Clock(zone_name(time_zone) if time_zone else computer_zone())
+        cursor = (int(after[0]), int(after[1])) if after else None
+        page = await asyncio.to_thread(lambda: HUB.archive(archive_id).find(chosen, clock, sort=sort, limit=limit, after=cursor))
+        return {**page, "selection": {k: v for k, v in chosen.to_dict().items() if v is not None}, "time_zone": clock.zone_name}
 
     async def m_archive_delete(self, archive_id: str) -> dict:
         a = HUB.archives.pop(archive_id, None) or Archive(archive_id)
@@ -431,19 +489,40 @@ class Rpc:
 
     # ---- export ---------------------------------------------------------------------------
 
-    async def m_export_start(
-        self, archive_id: str, formats: list[str], thread_ids: list[int] = _ABSENT,
-        include_attachments: bool = True, destination: Optional[str] = None,
-    ) -> dict:
-        """Leaving `thread_ids` out saves every conversation; an empty list or null is an error."""
-        from .exporters import SelectionError, export, select_threads
+    async def m_export_formats(self) -> dict:
+        """The formats and everything that can be chosen, with defaults and limits."""
+        from .options import describe_options
 
+        return await asyncio.to_thread(describe_options)
+
+    async def m_export_preview(self, archive_id: str, options: Optional[dict] = None) -> dict:
+        """What an export with these options would hold; nothing is written."""
+        from .exporters import plan
+        from .options import ExportOptions
+
+        chosen = ExportOptions.from_dict({} if options is None else options)
+        return await asyncio.to_thread(lambda: plan(HUB.archive(archive_id), chosen))
+
+    async def m_export_start(
+        self, archive_id: str, options: Any = _ABSENT, destination: Optional[str] = None,
+        formats: Any = _ABSENT, thread_ids: Any = _ABSENT, include_attachments: Any = _ABSENT,
+    ) -> dict:
+        """`options` is an `ExportOptions` as JSON. Pages made for Unbubble 1.2 send `formats`,
+        `thread_ids` and `include_attachments` instead: there too, leaving `thread_ids` out saves
+        every conversation, and an empty list or null is an error."""
+        from .exporters import NOTHING, export, plan
+        from .options import ExportOptions
+
+        older = {k: v for k, v in (("formats", formats), ("include_attachments", include_attachments)) if v is not _ABSENT}
+        if thread_ids is not _ABSENT:
+            older["selection"] = Selection(threads=[] if thread_ids is None else thread_ids)
+        if options is not _ABSENT and older:
+            raise RpcError("bad_options", "Put the formats and conversations inside options")
+        chosen = ExportOptions.from_dict(older if options is _ABSENT else options)
         archive = HUB.archive(archive_id)
-        chosen = None if thread_ids is _ABSENT else [] if thread_ids is None else thread_ids
-        try:
-            await asyncio.to_thread(select_threads, archive, chosen)
-        except SelectionError as e:
-            raise RpcError("bad_selection", str(e)) from e
+        # Say what is wrong now, not after the page has shown a progress bar.
+        if not (await asyncio.to_thread(plan, archive, chosen))["messages"]:
+            raise NothingSelected(NOTHING)
         dest = Path(destination).expanduser() if destination else default_export_dir()
         loop = asyncio.get_running_loop()
 
@@ -454,13 +533,13 @@ class Rpc:
             # Exporters use their own connection so the UI can keep browsing while they run.
             worker = Archive(archive_id)
             try:
-                result = await asyncio.to_thread(export, worker, dest, formats, chosen, include_attachments, progress)
+                result = await asyncio.to_thread(export, worker, dest, chosen, progress)
             finally:
                 worker.close()
             HUB.exported.add(str(result.root.resolve()))
             problems = result.problem_dicts()
-            HUB.broadcast("export.saved", {"path": str(result.root), "problems": problems[:50],
-                                           "problem_count": len(problems)})
+            HUB.broadcast("export.saved", {"path": str(result.root), "problems": problems[:50], "problem_count": len(problems),
+                                           "messages": result.messages, "left_out": result.left_out})
             return archive_id
 
         self._start_job("export", job())

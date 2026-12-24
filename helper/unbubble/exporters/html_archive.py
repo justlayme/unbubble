@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import shutil
-import time
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import quote
 
 from ..media import browser_image, needs_conversion
 from ..windows_support import stored_file
+from .registry import Exporter, register
 
 VIEWER_DIR = Path(__file__).parent / "viewer"
 CHUNK = 1500
@@ -31,6 +31,7 @@ PAGE = """<!doctype html>
     <header>
       <h1></h1>
       <p class="source"></p>
+      <details class="filtered" hidden><summary></summary><ul></ul></details>
       <input class="filter" type="search" placeholder="Find a conversation" aria-label="Find a conversation">
     </header>
     <ul class="threads"></ul>
@@ -40,7 +41,8 @@ PAGE = """<!doctype html>
       <div>
         <button class="back" type="button">All conversations</button>
         <h2>Choose a conversation</h2>
-        <p></p>
+        <p class="facts"></p>
+        <p class="excerpt" hidden></p>
       </div>
       <input class="find" type="search" placeholder="Search this conversation" aria-label="Search this conversation">
     </div>
@@ -89,7 +91,7 @@ def _compact(m: dict, ctx, previews: dict, address: Callable[[dict], Optional[st
     return out
 
 
-def write_html(ctx, progress) -> None:
+def write_html(ctx, settings, progress) -> None:
     viewer = ctx.root / "viewer"
     (viewer / "t").mkdir(parents=True, exist_ok=True)
     shutil.copy2(VIEWER_DIR / "viewer.css", viewer / "viewer.css")
@@ -112,7 +114,11 @@ def write_html(ctx, progress) -> None:
     manifest = ctx.archive.manifest
     index = {
         "label": manifest.get("device_name") or manifest.get("label") or "Messages",
-        "subtitle": "Exported " + time.strftime("%B %d, %Y").replace(" 0", " "),
+        "subtitle": f"Exported {ctx.clock.day(ctx.exported_at).partition(', ')[2]}. Times are in the time zone ",
+        "zone": ctx.clock.zone_name,
+        "h24": ctx.clock.hours == 24,
+        "filter": [x.strip() for x in ctx.filter_lines()],
+        "leftOut": ctx.archive.totals["left_out"],
         "threads": [],
         "failed": [],
     }
@@ -141,6 +147,7 @@ def write_html(ctx, progress) -> None:
             index["threads"].append({
                 "id": t["id"], "title": t["title"], "group": t["is_group"], "count": t["message_count"],
                 "first": t["first_ts"], "last": t["last_ts"], "preview": (t["last_preview"] or "")[:120], "chunks": n,
+                "excerpt": ctx.excerpt(t),
                 "addresses": ", ".join(a for p in t["participants"] for a in p["addresses"])[:200],
             })
 
@@ -153,3 +160,7 @@ def _write_chunk(viewer: Path, tid: int, n: int, batch: list[dict]) -> None:
     # Guard against "</script>" style sequences and U+2028/2029 inside a script file.
     payload = payload.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     (viewer / "t" / f"{tid}-{n}.js").write_text(f"GM_chunk({tid},{n},{payload});\n", encoding="utf-8")
+
+
+register(Exporter("html", "Browsable archive", write_html, order=30,
+                  detail="Opens in any browser, offline, and looks like your conversations."))

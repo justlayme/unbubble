@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+import make_fixture  # noqa: E402
 from make_fixture import SCHEMA, _jpeg_bytes, attributed_body, attributed_parts, ns  # noqa: E402
 from test_export_foundation import _csv, _json, _pdf_text, _viewer, data_dir  # noqa: E402, F401
 
@@ -105,7 +106,7 @@ def export_all(phone, tmp_path, title=None, formats=ALL, **kw):
     from unbubble.exporters import export
 
     archive = phone.read()
-    result = export(archive, tmp_path / "out", formats, **kw)
+    result = export(archive, tmp_path / "out", make_fixture.options(formats, **kw))
     root = result.root
     title = title or archive.threads()[0]["title"]
     out = SimpleNamespace(archive=archive, result=result, root=root, title=title,
@@ -136,7 +137,7 @@ def _titles_survive(phone, tmp_path, titles):
         phone.add(phone.chat([a, b], name=title), f"M{n}", f"words {n}", handle=a)
     from unbubble.exporters import export
 
-    result = export(phone.read(), tmp_path / "out", ["json", "pdf"])
+    result = export(phone.read(), tmp_path / "out", make_fixture.options(["json", "pdf"]))
     out = SimpleNamespace(root=result.root)
     assert not result.problems
     index = json.loads((out.root / "Data/threads.json").read_text(encoding="utf-8"))["threads"]
@@ -165,7 +166,7 @@ def test_an_exported_file_is_never_replaced(phone, tmp_path, monkeypatch):
     for n in range(2):
         a, b = phone.handle(f"+1312555{n:04d}"), phone.handle(f"+1313555{n:04d}")
         phone.add(phone.chat([a, b], name=f"Group {n}"), f"M{n}", f"words {n}", handle=a)
-    result = exporters.export(phone.read(), tmp_path / "out", ["json", "pdf"])
+    result = exporters.export(phone.read(), tmp_path / "out", make_fixture.options(["json", "pdf"]))
     assert {(p.format, "already written" in p.reason) for p in result.problems} == {("json", True), ("pdf", True)}
     assert [p.name for p in (result.root / "PDF").iterdir()] == ["Same.pdf"]
 
@@ -691,7 +692,7 @@ def test_archives_of_format_2_still_open_and_export(alex, tmp_path):
 
     old = Archive(made.id)
     assert old.format_version == 2 and old.summary()["per_year"]
-    result = export(old, tmp_path / "out", ALL)
+    result = export(old, tmp_path / "out", make_fixture.options(ALL))
     assert not result.problems
     m = _json(result.root, "Alex Kim")
     assert m["OUT"]["send_state"] is None and m["OUT"]["reply_to"]["text"] == "first words" and not m["IN"]["edited"]
@@ -702,4 +703,4 @@ def test_csv_header_only_grows():
 
     assert MESSAGE_COLUMNS[:14] == ["thread_id", "thread", "time_utc", "sender", "from_me", "service", "kind", "text",
                                     "reply_to", "reactions", "edited", "unsent", "effect", "attachments"]
-    assert MESSAGE_COLUMNS[-5:] == ["subject", "sent_to", "send_state", "edited_utc", "event"]
+    assert MESSAGE_COLUMNS[26:] == ["subject", "sent_to", "send_state", "edited_utc", "event", "time_local", "time_zone", "message_id"]

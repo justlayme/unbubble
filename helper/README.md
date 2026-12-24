@@ -19,3 +19,58 @@ What an export says about a message comes from what Messages stored, and a code 
 Web pages, SVG images and similar files that somebody sent are saved with `.txt` added to their names. A browser would run them, and from the export folder they could read the exported messages.
 
 The PDF puts Hebrew and Arabic in reading order and joins Arabic letters. Writing that needs more shaping (Devanagari and related scripts, Khmer, Burmese, Syriac and others) is drawn letter by letter. The first page and `Export report.txt` say so, and also count characters no font on the computer could draw.
+
+## Choosing what to export
+
+`options.py` has `ExportOptions`: formats, `selection`, attachments, time zone, 12 or 24 hour clock, and a block of settings for each format. The app, the command line and the exporters all use it. It is checked when it is made, and a name or value it doesn't know is an error, never ignored. The time zone is this computer's unless another is chosen, and every export names it.
+
+`selection.py` has the filter. Everything given has to match, and an item of a list is enough for that list:
+
+| Field | Keeps |
+| --- | --- |
+| `threads` | these conversations (left out: all of them; an empty list is an error) |
+| `start`, `end` | from the first through the last day, minute or second given, both included, in the chosen time zone. Messages without a stored date are left out, and counted |
+| `people` | messages sent by these people (ids) or by `"me"` |
+| `attachments` | messages with `"any"` attachment, or a `photo`, `video`, `audio`, `document`, `contact`, `location`, `sticker` or `other` |
+| `lines` | messages sent from or received on these numbers or addresses of yours |
+| `services` | iMessage, SMS or RCS |
+| `messages` | these messages, by id |
+| `search`, `search_in` | what a search finds |
+
+Exporters read a `SelectedArchive`, which holds nothing else, so a format can't forget the filter. Every format and `Export report.txt` name the filter and how many messages it left out, and a conversation that isn't whole says that it is an excerpt. A reply to a message that was left out says so and doesn't quote it. Reactions and edits stay with their message, also when they came later than the dates chosen.
+
+## Search
+
+    dinner friday          both words              "on friday"            exactly these words in a row
+    dinner OR lunch        either word             din*                   words that begin like this
+    dinner NOT friday      one without the other   dinner NEAR/5 friday   at most 5 words apart
+    (a OR b) AND c         grouping                ^hello                 at the start of the message
+
+Operators are in capitals. Capitals, accents and punctuation in the words don't matter. Text in scripts without spaces (Chinese, Japanese, Thai and others) and Korean is searched by character, so a word is found inside a line. The search covers text, subject lines, conversation updates, the wordings before an edit, and names of attachments. `archive.find` gives the total and pages that stay in place.
+
+The index is a file of its own next to the archive, `search-<build>-<version>.db`, made by `search_index.py`. An archive from an older version gets one when it is opened, and `archive.db` isn't changed. The index can be deleted at any time; it is made again.
+
+## Adding a format
+
+Put a module in `exporters/` that calls `register`. `exporters/registry.py` explains the rest. No list has to be edited.
+
+## Command line
+
+    unbubble list
+    unbubble conversations <archive> [text] [--sort name] [--counts]
+    unbubble numbers <archive>
+    unbubble search <archive> 'dinner NEAR/5 friday' --from 2024-01-01
+    unbubble export <archive> --formats pdf,csv --conversation "Trip" --person me --to 2024-06-30 --time-zone Europe/London --dry-run
+
+`unbubble export --help` lists every filter and every setting. The last four take `--json`. `--dry-run` prints the counts and writes nothing; with `--json` it also prints the options, which `--options FILE` reads back.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | done |
+| 1 | it failed |
+| 2 | an option isn't valid, or names something the archive doesn't have |
+| 3 | no message matches |
+| 4 | saved, but some items couldn't be written; they are in `Export report.txt` |
+| 5 | there is no such archive, or a newer version made it |
+
+The Windows app is built without a console, so its `.exe` shows no output; run the commands from the source there.

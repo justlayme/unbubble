@@ -7,23 +7,26 @@ export date and page number.
 
 from __future__ import annotations
 
-from datetime import datetime
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
-from reportlab.lib.pagesizes import LETTER
+from reportlab.lib.pagesizes import A4, LEGAL, LETTER, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.platypus import Flowable, Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer
 
 from .. import describe
+from ..clock import Clock
 from ..media import browser_image, is_image
+from ..settings import Block, option
 from . import Problem
 from .bidi import base_level, isolated
 from .pdf_text import LEGEND, Fonts
+from .registry import Exporter, register
 
 INK = colors.HexColor("#16181D")
 GRAPHITE = colors.HexColor("#4A505A")
@@ -48,21 +51,16 @@ def _styles(f: Fonts) -> dict[str, ParagraphStyle]:
     }
 
 
-def _local(ts: Optional[int]) -> Optional[datetime]:
-    return datetime.fromtimestamp(ts / 1000) if ts else None
+PAGE_SIZES = {"letter": LETTER, "a4": A4, "legal": LEGAL}
 
 
-def _fmt_time(ts: Optional[int]) -> str:
-    d = _local(ts)
-    return d.strftime("%I:%M %p").lstrip("0") if d else ""
+@dataclass(frozen=True)
+class Settings(Block):
+    page_size: str = option("letter", "Paper size", choices=tuple(PAGE_SIZES))
+    orientation: str = option("portrait", "Which way the page is turned", choices=("portrait", "landscape"))
 
 
-def _fmt_day(ts: Optional[int]) -> str:
-    d = _local(ts)
-    return d.strftime("%A, %B %d, %Y").replace(" 0", " ") if d else "Undated"
-
-
-def write_pdfs(ctx, progress) -> None:
+def write_pdfs(ctx, settings: Settings, progress) -> None:
     out_dir = ctx.root / "PDF"
     out_dir.mkdir(parents=True, exist_ok=True)
     fonts = Fonts.get()
@@ -70,12 +68,12 @@ def write_pdfs(ctx, progress) -> None:
     thumbs = ctx.archive.dir / "cache" / "pdf"
     manifest = ctx.archive.manifest
     source = manifest.get("device_name") or manifest.get("label") or "Messages"
-    exported = datetime.now().strftime("%B %d, %Y at %I:%M %p").replace(" 0", " ")
+    exported = f"{ctx.clock.day(ctx.exported_at).partition(', ')[2]} at {ctx.clock.time(ctx.exported_at)}"
     for i, t in enumerate(ctx.threads):
         progress(i / max(len(ctx.threads), 1), f"Writing PDF · {t['title']}")
         partial = out_dir / f"{ctx.thread_dirs[t['id']]}.part"
         with ctx.conversation(t, "pdf", lambda partial=partial: partial.unlink(missing_ok=True)):
-            _write_thread_pdf(ctx, t, partial, fonts, styles, thumbs, source, exported)
+            _write_thread_pdf(ctx, t, partial, fonts, styles, thumbs, source, exported, settings)
             ctx.place(partial, out_dir / f"{ctx.thread_dirs[t['id']]}.pdf")
             limits = _limits(fonts)
             if limits:
@@ -141,12 +139,12 @@ def _bubble(subject: Optional[str], text: Optional[str], style: ParagraphStyle, 
     return Bubble(Paragraph("<br/>".join(lines), style), width, mine)
 
 
-def _edit_lines(m: dict) -> list[str]:
+def _edit_lines(m: dict, clock: Clock) -> list[str]:
     several = len({v.get("part") for v in m["edits"] or []}) > 1
     edited = "edited"
     if m["edited_ts"] and m["edited"]:
-        same_day = _fmt_day(m["edited_ts"]) == _fmt_day(m["ts"])
-        edited += f" {'' if same_day else _fmt_day(m['edited_ts']) + ' at '}{_fmt_time(m['edited_ts'])}"
+        same_day = clock.day(m["edited_ts"]) == clock.day(m["ts"])
+        edited += f" {'' if same_day else clock.day(m['edited_ts']) + ' at '}{clock.time(m['edited_ts'])}"
     lines = []
     for part, versions in describe.earlier_versions(m):
         what = f"{edited}; earlier versions" + (f" of part {part + 1}" if several and part is not None else "")
@@ -154,8 +152,11 @@ def _edit_lines(m: dict) -> list[str]:
     return lines or ([edited] if m["edited"] and m["edited_ts"] else [])
 
 
-def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source: str, exported: str) -> None:
-    page_w, page_h = LETTER
+def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source: str, exported: str,
+                      settings: Settings) -> None:
+    clock, excerpt = ctx.clock, ctx.excerpt(t)
+    size = PAGE_SIZES[settings.page_size]
+    page_w, page_h = landscape(size) if settings.orientation == "landscape" else size
     margin = 0.7 * inch
     frame_w = page_w - 2 * margin
     max_bubble = frame_w * 0.72
@@ -164,7 +165,7 @@ def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source
     def on_page(canvas, doc) -> None:
         canvas.saveState()
         canvas.setFillColor(GRAPHITE)
-        fonts.draw(canvas, margin, 0.45 * inch, f"{title} — exported from {source} by Unbubble on {exported}", 7.5,
+        fonts.draw(canvas, margin, 0.45 * inch, f"{title}{' (excerpt)' if excerpt else ''} — exported from {source} by Unbubble on {exported}", 7.5,
                    frame_w - 60)
         canvas.setFont(fonts.regular, 7.5)
         canvas.drawRightString(page_w - margin, 0.45 * inch, f"Page {doc.page}")
@@ -173,7 +174,7 @@ def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source
         canvas.line(margin, 0.6 * inch, page_w - margin, 0.6 * inch)
         canvas.restoreState()
 
-    doc = SimpleDocTemplate(str(path), pagesize=LETTER, leftMargin=margin, rightMargin=margin,
+    doc = SimpleDocTemplate(str(path), pagesize=(page_w, page_h), leftMargin=margin, rightMargin=margin,
                             topMargin=0.65 * inch, bottomMargin=0.8 * inch, title=title,
                             author="Unbubble", subject=f"Messages with {title}", creator="Unbubble")
     fonts.start_document()
@@ -188,24 +189,28 @@ def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source
         fonts.markup(f"{isolated(p['name'])} — {', '.join(p['addresses'])}", frame_w - 1, st["meta"].fontSize, base=0)
         for p in t["participants"]
     )
-    first, last = _fmt_day(t["first_ts"]), _fmt_day(t["last_ts"])
+    first, last = clock.day(t["first_ts"]), clock.day(t["last_ts"])
     story.append(Paragraph(
-        f"{people}<br/><br/>{t['message_count']:,} messages ({t['from_me_count']:,} sent by you), "
+        f"{people}<br/><br/>{describe.counted(t['message_count'], 'message')} ({t['from_me_count']:,} sent by you), "
         f"{t['attachment_count']:,} attachments<br/>{escape(first)} to {escape(last)}<br/>"
-        f"Source: {fonts.markup(source, base=0)}. Times shown in this computer's time zone.", st["meta"]))
+        f"Source: {fonts.markup(source, base=0)}. Times are in the time zone {escape(clock.zone_name)}.", st["meta"]))
+    if filtered := ctx.filter_lines():
+        lines = [f"<b>{escape(excerpt)}</b>" if excerpt else "Every message of this conversation is included.", "Filter used for this export:",
+                 *(fonts.markup(x, frame_w - 1, st["meta"].fontSize, base=0) for x in filtered)]
+        story += [Spacer(1, 8), Paragraph("<br/>".join(lines), st["meta"])]
     legend_at = len(story)
     story.append(Spacer(1, 14))
 
     last_day = None
     prev_sender = None
     for m in ctx.archive.iter_thread(t["id"]):
-        day = _fmt_day(m["ts"])
+        day = clock.day(m["ts"])
         if day != last_day:
             story.append(Paragraph(escape(day), st["day"]))
             last_day = day
             prev_sender = None
         if m["kind"] == "system":
-            story.append(line(f"{isolated(m['system_text'] or '')}  {_fmt_time(m['ts'])}", "sys"))
+            story.append(line(f"{isolated(m['system_text'] or '')}  {clock.time(m['ts'])}", "sys"))
             prev_sender = None
             continue
         mine = m["from_me"]
@@ -228,14 +233,14 @@ def _write_thread_pdf(ctx, t, path: Path, fonts: Fonts, st, thumbs: Path, source
             block.append(line(f"[{m['app']}]", small))
         for note in m["notes"]:
             block.append(line(f"[{note}]", small))
-        details = [_fmt_time(m["ts"]), address(m)]
+        details = [clock.time(m["ts"]), address(m)]
         if m["service"] and m["service"] != "iMessage":
             details.append(m["service"])
         if m["effect"]:
             details.append(f"sent with {m['effect']}")
         if m["reactions"]:
             details.append("reactions: " + ", ".join(f"{r['emoji'] or r['kind']} {isolated(r['sender_label'])}" for r in m["reactions"]))
-        details += _edit_lines(m)
+        details += _edit_lines(m, clock)
         block.append(line("  ·  ".join(d for d in details if d), small))
         block.append(Spacer(1, 5))
         if len(block) <= 5 and len(m["subject"] or "") + len(m["text"] or "") <= LONG_TEXT:
@@ -269,3 +274,7 @@ def _attachment_flowables(ctx, a: dict, mine: bool, line: Callable[..., Paragrap
             except Exception:
                 pass
     return [line(f"[Attachment: {label}]", small)]
+
+
+register(Exporter("pdf", "PDF for each conversation", write_pdfs, Settings, order=50, per_conversation=("PDF", ".pdf"),
+                  detail="For printing or records. Dates, reactions and edits are kept."))

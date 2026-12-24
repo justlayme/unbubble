@@ -27,6 +27,7 @@ REPLY_PARTS = {
     "unavailable": ("[a part that isn't available]", "Replying to a part of a message that isn't available"),
 }
 REPLY_UNAVAILABLE = "Replying to a message that isn't in this archive"
+REPLY_LEFT_OUT = "Replying to a message that the filter left out of this export"
 
 # What became of an attachment in an export.
 ATTACHMENT_STATES = {
@@ -69,11 +70,31 @@ OTHER_COUNTS = {
 }
 
 
+def excerpt(shown: int, left_out: int) -> str:
+    """Said wherever a conversation is shown that isn't whole."""
+    total = shown + left_out
+    return (f"This is an excerpt: {shown:,} of the {total:,} messages in this conversation. "
+            f"The filter left out {left_out:,}.") if left_out else ""
+
+
+def left_out_lines(totals: dict, in_these: int) -> list[str]:
+    """How much the filter left out, for the export report. `in_these`: from conversations that are in the export."""
+    n = totals["left_out"]
+    lines = [f"{totals['messages']:,} message{'s are' if totals['messages'] != 1 else ' is'} in this export. The filter left out {n:,} of the "
+             f"{totals['messages'] + n:,} in the archive, {in_these:,} of them from conversations that are in this export."]
+    if totals["undated"]:
+        lines.append(f"{totals['undated']:,} of those left out have no date stored, so it isn't known whether they belong to these dates.")
+    if totals["without_line"]:
+        lines.append(f"{totals['without_line']:,} of those left out have no number or address of yours stored, so it isn't known which it was.")
+    lines.append("Reactions, edits, and delivered and read times are shown with their message, also when they came later than the dates chosen.")
+    return lines
+
+
 def message_notes(m: dict) -> list[str]:
     """Plain sentences a reader needs to understand this message, usually none."""
     notes = []
     if m["reply_to_guid"] and not m["reply_to"]:
-        notes.append(REPLY_UNAVAILABLE)
+        notes.append(REPLY_LEFT_OUT if m.get("reply_to_left_out") else REPLY_UNAVAILABLE)
     elif m["reply_to"] and m["reply_to"].get("part_state") in REPLY_PARTS:
         notes.append(REPLY_PARTS[m["reply_to"]["part_state"]][1])
     if m["send_state"] in SEND_STATES:
@@ -137,3 +158,8 @@ def earlier_versions(m: dict) -> list[tuple[Optional[int], list[dict]]]:
 
 def version_text(version: dict) -> str:
     return version["text"] if version["text"] is not None else "[couldn't be decoded]"
+
+
+def counted(n: int, one: str) -> str:
+    """"1 message", "2,000 messages"."""
+    return f"{n:,} {one}" if n == 1 else f"{n:,} {one}s"

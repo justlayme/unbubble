@@ -141,7 +141,8 @@ export interface Message {
   related_guid: string | null;
   effect: string | null;
   app: string | null;
-  /** Null with a `reply_to_guid` means the message replied to isn't in the archive. */
+  /** Null with a `reply_to_guid` means the message replied to isn't in the archive, or, in a
+   *  filtered export, that the filter left it out (`reply_to_left_out`). */
   reply_to: {
     guid: string;
     text: string;
@@ -151,6 +152,7 @@ export interface Message {
     part_state?: "unsent" | "message_unsent" | "unavailable" | null;
   } | null;
   reply_to_guid: string | null;
+  reply_to_left_out?: boolean;
   reply_to_part: number | null;
   /** Every wording, grouped by part; text is null when a version couldn't be decoded. */
   edits: { text: string | null; ts: number | null; part?: number; damaged?: boolean; raw_text?: string }[] | null;
@@ -192,13 +194,133 @@ export interface SearchHit {
   snippet: string; // \u0002 … \u0003 mark the matched terms
 }
 
+/** Which messages. Leaving a field out means everything; an empty list is an error. */
+export interface Selection {
+  threads?: number[] | null;
+  /** "2024-03-01", "2024-03-01T09:30" or with seconds, in the chosen time zone. Both ends are included. */
+  start?: string | null;
+  end?: string | null;
+  /** Ids of people, and "me". */
+  people?: (number | "me")[] | null;
+  attachments?: ("any" | AttachmentType)[] | null;
+  /** Your own numbers and addresses, from `archive.facets`. */
+  lines?: string[] | null;
+  services?: string[] | null;
+  messages?: number[] | null;
+  /** Words, "phrases", AND OR NOT, NEAR/5, beginnings* and ^starts. */
+  search?: string | null;
+  search_in?: ("text" | "subject" | "event" | "earlier" | "files")[];
+}
+
+export type AttachmentType = "photo" | "video" | "audio" | "document" | "contact" | "location" | "sticker" | "other";
+
+/** A result of `archive.find`. */
+export interface FoundMessage extends SearchHit {
+  from_me: boolean;
+  sender_id: number | null;
+  kind: Message["kind"];
+  found_in: NonNullable<Selection["search_in"]>;
+  attachments: number;
+}
+
+export interface FindPage {
+  total: number;
+  hits: FoundMessage[];
+  /** Pass as `after` for the next page. */
+  next: [number, number] | null;
+  understood_as: string | null;
+  /** Pass both to `export.start` to save exactly these results. */
+  selection: Selection;
+  time_zone: string;
+}
+
+/** `total` is the sum of the other counts of messages. */
+export interface MessageCounts {
+  total: number;
+  attachments: number;
+  you: number;
+  unknown_sender: number;
+  updates: number;
+  not_sent: number;
+  people: (Person & { messages: number; attachments: number; first_ts: number | null; last_ts: number | null })[];
+}
+
+export interface PhoneNumber {
+  /** Null when the archive doesn't say which of `possible_addresses` was used. */
+  address: string | null;
+  stored_as: string[];
+  person_id: number | null;
+  name: string;
+  is_contact: boolean;
+  possible_addresses: string[] | null;
+  received: number;
+  sent: number;
+  first_ts: number | null;
+  last_ts: number | null;
+  services: string[];
+}
+
+export interface Facet {
+  value: string;
+  messages: number;
+}
+
+/** Fields that are left out get the defaults of `export.formats`; unknown ones are an error. */
+export interface ExportOptions {
+  formats?: ExportFormat[];
+  selection?: Selection;
+  include_attachments?: boolean;
+  /** An IANA name; the computer's own when left out. */
+  time_zone?: string;
+  clock?: 12 | 24;
+  settings?: Partial<Record<ExportFormat, Record<string, unknown>>>;
+}
+
+/** Describes one thing that can be chosen, enough to draw a control for it. */
+export interface OptionInfo {
+  name: string;
+  type: string;
+  list: boolean;
+  optional: boolean;
+  default: unknown;
+  choices: (string | number)[] | null;
+  min: number | null;
+  max: number | null;
+  secret: boolean;
+  help: string;
+}
+
+export interface FormatInfo {
+  name: ExportFormat;
+  label: string;
+  detail: string;
+  /** False while a format isn't finished: it can't be chosen. */
+  available: boolean;
+  /** True when it only works together with another format. */
+  needs_others: boolean;
+  settings: OptionInfo[];
+}
+
+export interface ExportPlan {
+  conversations: number;
+  messages: number;
+  left_out: number;
+  undated_left_out: number;
+  attachments: { on_device: number; missing: number; bytes: number; included: boolean };
+  /** The filter in sentences, as the export will show it. */
+  filter: string[];
+  time_zone: string;
+  formats: ExportFormat[];
+  threads: (Pick<Thread, "id" | "title" | "is_group" | "message_count" | "attachment_count" | "first_ts" | "last_ts"> & { left_out: number })[];
+}
+
 export interface Summary extends ArchiveInfo {
   stats: Record<string, unknown>;
   busiest: { id: number; title: string; message_count: number }[];
   per_year: { year: string; count: number }[];
 }
 
-export type ExportFormat = "html" | "pdf" | "json" | "csv";
+export type ExportFormat = "html" | "pdf" | "json" | "csv" | "xlsx" | "txt" | "rsmf" | "evidence";
 
 /** Something an export couldn't write; everything else in it is complete. */
 export interface ExportProblem {
@@ -215,7 +337,7 @@ export type ServerEvent =
   | { event: "capture.failed"; data: HelperErrorData }
   | { event: "capture.cancelled"; data: Record<string, never> }
   | { event: "export.progress"; data: { fraction: number; message: string } }
-  | { event: "export.saved"; data: { path: string; problems?: ExportProblem[]; problem_count?: number } }
+  | { event: "export.saved"; data: { path: string; problems?: ExportProblem[]; problem_count?: number; messages?: number; left_out?: number } }
   | { event: "export.done"; data: { archive_id: string } }
   | { event: "export.failed"; data: HelperErrorData }
   | { event: "export.cancelled"; data: Record<string, never> }
@@ -298,7 +420,34 @@ export interface Methods {
   "drivers.install": [Record<string, never>, { ok: boolean; reason?: "declined" | "failed" | "not_running"; fallback?: "store"; detail?: string }];
   "archives.list": [Record<string, never>, ArchiveInfo[]];
   "archive.summary": [{ archive_id: string }, Summary];
-  "archive.threads": [{ archive_id: string; query?: string }, Thread[]];
+  "archive.threads": [
+    {
+      archive_id: string;
+      query?: string;
+      sort?: "recent" | "oldest" | "name" | "messages";
+      kind?: "group" | "one_to_one" | null;
+      service?: string | null;
+      person?: number | null;
+      with_attachments?: boolean;
+    },
+    Thread[],
+  ];
+  "archive.counts": [{ archive_id: string; thread_id?: number }, MessageCounts];
+  "archive.numbers": [{ archive_id: string }, PhoneNumber[]];
+  "archive.facets": [{ archive_id: string }, { services: Facet[]; lines: Facet[]; attachments: Facet[] }];
+  "archive.find": [
+    {
+      archive_id: string;
+      selection?: Selection;
+      time_zone?: string;
+      sort?: "newest" | "oldest";
+      limit?: number;
+      after?: [number, number] | null;
+      /** The last word may be unfinished. */
+      typing?: boolean;
+    },
+    FindPage,
+  ];
   "archive.messages": [{ archive_id: string; thread_id: number; before?: [number, number] | null; limit?: number }, MessagePage];
   "archive.locate": [{ archive_id: string; thread_id: number; message_id: number }, MessagePage];
   "archive.search": [{ archive_id: string; query: string; thread_id?: number }, SearchHit[]];
@@ -306,10 +455,14 @@ export interface Methods {
   "archive.thread_dump": [{ archive_id: string; thread_id: number }, { thread: Thread; messages: Message[] }];
   "attachment.get": [{ archive_id: string; attachment_id: number; size?: "thumb" | "preview" }, { mime: string; name: string; data: string }];
   "export.start": [
-    // Leave thread_ids out for every conversation; an empty list is an error.
-    { archive_id: string; formats: ExportFormat[]; thread_ids?: number[]; include_attachments?: boolean; destination?: string },
+    // Helpers before 1.3 don't know `options`: there, send the second form. In it, leave thread_ids
+    // out for every conversation; an empty list is an error.
+    | { archive_id: string; options: ExportOptions; destination?: string }
+    | { archive_id: string; formats: ExportFormat[]; thread_ids?: number[]; include_attachments?: boolean; destination?: string },
     { started: boolean; destination: string },
   ];
+  "export.preview": [{ archive_id: string; options?: ExportOptions }, ExportPlan];
+  "export.formats": [Record<string, never>, { formats: FormatInfo[]; selection: OptionInfo[]; defaults: Required<ExportOptions> }];
   "export.reveal": [{ path: string }, { ok: boolean }];
   "export.choose_folder": [{ initial?: string }, { path: string | null; cloud_synced?: boolean }];
   "recording.choose": [Record<string, never>, { path: string | null; name?: string; bytes?: number }];

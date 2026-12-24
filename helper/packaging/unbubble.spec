@@ -15,6 +15,11 @@ hidden = [
     "pymobiledevice3.services.mobilebackup2", "pymobiledevice3.services.device_link",
     "pymobiledevice3.services.afc", "pymobiledevice3.services.notification_proxy",
 ] + collect_submodules("pyiosbackup") + collect_submodules("typedstream") + collect_submodules("rapidocr_onnxruntime")
+# Exporters are found by looking into their folder, so nothing imports them by name.
+exporters = collect_submodules("unbubble.exporters")
+if "unbubble.exporters.pdf" not in exporters:
+    raise SystemExit("Install the package first (pip install -e .), or the app would have no export formats")
+hidden += exporters + ["tzlocal", "tzdata"]
 if sys.platform == "win32":
     hidden += ["pystray._win32"]
 
@@ -26,6 +31,7 @@ datas = [
 ] + collect_data_files("pymobiledevice3", excludes=["**/*.dylib", "**/resources/dsc*"])
 # Screen recordings: the OCR models (PP-OCRv3, ~13 MB) and their configs ship inside rapidocr.
 datas += collect_data_files("rapidocr_onnxruntime")
+datas += collect_data_files("tzdata")  # Windows has no time zone files of its own
 
 a = Analysis(
     [str(ROOT / "packaging" / "launch.py")],

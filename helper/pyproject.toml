@@ -16,6 +16,8 @@ dependencies = [
   "pillow>=11",
   "pillow-heif>=0.20",
   "phonenumbers>=8.13",
+  "tzlocal>=5.2",             # MIT: the name of the computer's time zone, which every export states
+  "tzdata>=2024.1",           # Apache-2.0: the time zones themselves, which Windows doesn't have
   "pystray>=0.19; sys_platform == 'win32'",  # LGPL-3.0: the notification-area icon
   "rapidocr-onnxruntime==1.2.3",  # Apache-2.0: on-device OCR for screen recordings (brings OpenCV, ONNX Runtime, NumPy).
                                   # Exact: the reader is tuned to its models and reads worse with newer ones.

@@ -19,6 +19,14 @@ from pathlib import Path
 APPLE = 978_307_200
 
 
+def options(formats, thread_ids=None, include_attachments=True, **kw):
+    """ExportOptions from the few things most tests choose; `kw` goes into the selection."""
+    from unbubble.options import ExportOptions
+    from unbubble.selection import Selection
+
+    return ExportOptions(formats=formats, selection=Selection(threads=thread_ids, **kw), include_attachments=include_attachments)
+
+
 def ns(unix_seconds: float) -> int:
     return int((unix_seconds - APPLE) * 1e9)
 

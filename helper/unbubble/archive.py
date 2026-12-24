@@ -1,20 +1,27 @@
-"""Read side of a captured archive: summaries, thread lists, paged messages and search."""
+"""Read side of a captured archive: summaries, conversation lists, counts, paged messages and search.
+
+`Archive.select` gives the same archive reduced to a selection. Every way of reading messages goes
+through `_in_thread` or `_picked`, so whoever reads the reduced one can't see past the selection.
+"""
 
 from __future__ import annotations
 
 import json
 import shutil
 import sqlite3
+import threading
 import time
 import unicodedata
 import uuid
 from collections import Counter
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
 
-from . import describe
+from . import describe, query, search_index
+from .clock import Clock
 from .normalize import ARCHIVE_FORMAT
-from .util import address_key, data_dir
+from .selection import Resolved, Selection, attachment_type, resolve
+from .util import address_key, data_dir, phone_digits
 from .windows_support import stored_file
 
 
@@ -28,7 +35,13 @@ def archives_root() -> Path:
     return root
 
 
+SORTS = ("recent", "oldest", "name", "messages")
+
+
 class Archive:
+    # Joined to every query that has `messages m`; an archive reduced to a selection fills it in.
+    _picked = ""
+
     def __init__(self, archive_id: str) -> None:
         if not archive_id or "/" in archive_id or "\\" in archive_id or ".." in archive_id:
             raise ValueError("Invalid archive id")
@@ -39,6 +52,9 @@ class Archive:
         self._con: Optional[sqlite3.Connection] = None
         self._version = 0
         self._labels: dict[int, dict[int, str]] = {}
+        self._senders: Optional[dict[int, set[int]]] = None
+        self._opening = threading.RLock()
+        self._has_index = False
 
     # ---- lifecycle ------------------------------------------------------------------------
 
@@ -89,20 +105,35 @@ class Archive:
                 shutil.rmtree(d, ignore_errors=True)
 
     def delete(self) -> None:
-        self.close()
-        shutil.rmtree(self.dir, ignore_errors=True)
+        with search_index.lock(self.dir):  # an index being made would keep its files open
+            self.close()
+            shutil.rmtree(self.dir, ignore_errors=True)
 
     @property
     def con(self) -> sqlite3.Connection:
-        if self._con is None:
-            con = sqlite3.connect(self.dir / "archive.db", check_same_thread=False)
-            con.row_factory = sqlite3.Row
-            version = con.execute("PRAGMA user_version").fetchone()[0] or 1  # version 1 wrote none
-            if version > ARCHIVE_FORMAT:
-                con.close()
-                raise ArchiveTooNew("This archive was made by a newer version of Unbubble. Update Unbubble to open it.")
-            self._version, self._con = version, con
-        return self._con
+        with self._opening:  # requests from the page arrive on several threads
+            if self._con is None:
+                con = sqlite3.connect(self.dir / "archive.db", check_same_thread=False)
+                con.row_factory = sqlite3.Row
+                version = con.execute("PRAGMA user_version").fetchone()[0] or 1  # version 1 wrote none
+                if version > ARCHIVE_FORMAT:
+                    con.close()
+                    raise ArchiveTooNew("This archive was made by a newer version of Unbubble. Update Unbubble to open it.")
+                con.create_function("attachment_type", 4, attachment_type, deterministic=True)
+                self._version, self._con = version, con
+            return self._con
+
+    def open_index(self, progress: Callable[[float], None] = lambda f: None) -> None:
+        """Make sure the search can be used. The first time, that reads every message once."""
+        with self._opening:
+            if self._has_index and self._con is not None:
+                return
+            con = self.con
+        path = search_index.ensure(self.dir, progress)
+        with self._opening:
+            if not self._has_index:
+                con.execute("ATTACH DATABASE ? AS search", (str(path),))
+                self._has_index = True
 
     @property
     def format_version(self) -> int:
@@ -113,7 +144,7 @@ class Archive:
     def close(self) -> None:
         if self._con is not None:
             self._con.close()
-            self._con = None
+            self._con, self._has_index = None, False
 
     @property
     def manifest(self) -> dict:
@@ -143,38 +174,181 @@ class Archive:
             for r in self.con.execute("SELECT * FROM people")
         }
 
-    def threads(self, query: str = "") -> list[dict]:
+    def threads(self, text: str = "", *, sort: str = "recent", kind: Optional[str] = None, service: Optional[str] = None,
+                person: Optional[int] = None, with_attachments: bool = False) -> list[dict]:
+        """The conversations. `text` finds titles, names and addresses, also of people who wrote here
+        and have left; `kind` is "group" or "one_to_one"; `person` is somebody in it, now or before."""
+        if sort not in SORTS:
+            raise ValueError(f"Conversations can be sorted by {', '.join(SORTS)}, not {sort!r}")
+        if kind not in (None, "group", "one_to_one"):
+            raise ValueError(f"The kind of a conversation is group or one_to_one, not {kind!r}")
         people = self.people()
-        rows = self.con.execute("SELECT * FROM threads ORDER BY last_ts DESC").fetchall()
-        q = query.strip().lower()
+        q = text.strip().casefold()
+        digits = "".join(c for c in q if c.isdigit()) if phone_digits(q) else ""
+        words = " ".join(t for t, _, _ in query.tokens(q))
+
+        def named(name: str) -> bool:
+            return q in name.casefold() or bool(words) and words in " ".join(t for t, _, _ in query.tokens(name))
+
+        def reached(address: str) -> bool:
+            return q in address.casefold() or len(digits) >= 3 and digits in "".join(c for c in address if c.isdigit())
+
+        senders = self._thread_senders() if q or person is not None else {}
         out = []
-        for r in rows:
-            participants = [people[p] for p in json.loads(r["participant_ids"]) if p in people]
-            if q and q not in r["title"].lower() and not any(
-                q in a.lower() for p in participants for a in p["addresses"]
-            ):
+        for r in self.con.execute("SELECT * FROM threads"):
+            members = json.loads(r["participant_ids"])
+            everyone = {*members, *senders.get(r["id"], ())}
+            services = json.loads(r["services"])
+            if q and not named(r["title"]) and not any(
+                    named(people[p]["name"]) or any(map(reached, people[p]["addresses"])) for p in everyone if p in people):
+                continue
+            if (kind and bool(r["is_group"]) != (kind == "group") or person is not None and person not in everyone
+                    or service and service.casefold() not in {x.casefold() for x in services}
+                    or with_attachments and not r["attachment_count"]):
                 continue
             out.append({
                 "id": r["id"], "title": r["title"], "is_group": bool(r["is_group"]),
-                "services": json.loads(r["services"]), "participants": participants,
+                "services": services, "participants": [people[p] for p in members if p in people],
                 "message_count": r["message_count"], "attachment_count": r["attachment_count"],
                 "from_me_count": r["from_me_count"], "first_ts": r["first_ts"], "last_ts": r["last_ts"],
                 "last_preview": r["last_preview"],
             })
+        # Conversations without a date come last, whichever way the dates go; ties are always in the same order.
+        out.sort(key={
+            "recent": lambda t: (t["last_ts"] is None, -(t["last_ts"] or 0), t["id"]),
+            "oldest": lambda t: (t["first_ts"] is None, t["first_ts"] or 0, t["id"]),
+            "messages": lambda t: (-t["message_count"], t["id"]),
+            "name": lambda t: (not (k := [w for w, _, _ in query.tokens(t["title"])]), k, t["title"], t["id"]),
+        }[sort])
         return out
 
-    def _in_thread(self) -> tuple[str, str, str]:
-        """(FROM/WHERE for one conversation's messages, its time column, its id column)."""
+    def _thread_senders(self) -> dict[int, set[int]]:
+        """Who ever wrote in each conversation."""
+        if self._senders is None:
+            pairs = ("thread_messages k JOIN messages m ON m.id = k.message_id", "k.thread_id") if self.format_version >= 2 else (
+                "messages m", "m.thread_id")
+            found: dict[int, set[int]] = {}
+            for tid, sender in self.con.execute(f"SELECT DISTINCT {pairs[1]}, m.sender_id FROM {pairs[0]} WHERE m.sender_id IS NOT NULL"):
+                found.setdefault(tid, set()).add(sender)
+            self._senders = found
+        return self._senders
+
+    # ---- counts ---------------------------------------------------------------------------
+
+    def counts(self, thread_id: Optional[int] = None) -> dict:
+        """How many messages each person sent, here or in one conversation. The parts add up to `total`:
+        you + people + unknown_sender + updates (lines such as "Sam left") + not_sent (yours that are
+        scheduled or failed)."""
+        if thread_id is None:
+            source, params = f"FROM messages m{self._picked} WHERE 1", ()
+        else:
+            source, params = self._in_thread()[0], (thread_id,)
+        waiting = "m.send_state IN ('scheduled', 'failed')" if self.format_version >= 3 else "0"
+        people = self.people()
+        out: dict = {"total": 0, "attachments": 0, "you": 0, "unknown_sender": 0, "updates": 0, "not_sent": 0, "people": []}
+        for r in self.con.execute(
+                f"SELECT m.from_me, CASE WHEN m.from_me THEN NULL ELSE m.sender_id END AS sender, m.kind = 'system' AS upd,"
+                f" COALESCE({waiting}, 0) AS waits, COUNT(*) AS n, SUM(m.attachment_count) AS files, MIN(m.ts) AS first, MAX(m.ts) AS last"
+                f" {source} GROUP BY 1, 2, 3, 4", params):
+            out["total"] += r["n"]
+            out["attachments"] += r["files"] or 0
+            if r["upd"]:
+                out["updates"] += r["n"]
+            elif r["from_me"]:
+                out["not_sent" if r["waits"] else "you"] += r["n"]
+            elif r["sender"] not in people:
+                out["unknown_sender"] += r["n"]
+            else:
+                out["people"].append({**people[r["sender"]], "messages": r["n"], "attachments": r["files"] or 0,
+                                      "first_ts": r["first"], "last_ts": r["last"]})
+        out["people"].sort(key=lambda p: (-p["messages"], p["id"]))
+        return out
+
+    def numbers(self) -> list[dict]:
+        """Every phone number or address with messages from it, or to it in a conversation with one
+        person, and when. A group shows who received a message only by its members, so messages of
+        yours in groups aren't counted for anybody. Conversation updates aren't messages."""
+        people = self.people()
+        found: dict[str, dict] = {}
+
+        def add(address: Optional[str], person: Optional[int], way: str, row: sqlite3.Row) -> None:
+            key = address_key(address) if address else f"person {person}"
+            e = found.setdefault(key, {
+                "address": address, "stored_as": [], "person_id": person, "name": people[person]["name"] if person in people else address,
+                "is_contact": person in people and people[person]["is_contact"], "possible_addresses": None,
+                "received": 0, "sent": 0, "first_ts": None, "last_ts": None, "services": []})
+            if address is None and person in people:  # an archive too old to say which address it was
+                known = people[person]["addresses"]
+                e["address"], e["possible_addresses"] = (known[0], None) if len(known) == 1 else (None, known)
+            if address and address not in e["stored_as"]:
+                e["stored_as"].append(address)
+            e[way] += row["n"]
+            dates = [d for d in (e["first_ts"], e["last_ts"], row["first"], row["last"]) if d is not None]
+            e["first_ts"], e["last_ts"] = min(dates, default=None), max(dates, default=None)
+            e["services"] = sorted({*e["services"], *([row["service"]] if row["service"] else [])})
+
+        what = "m.service, COUNT(*) AS n, MIN(m.ts) AS first, MAX(m.ts) AS last"
+        handle = "m.handle" if self.format_version >= 2 else "NULL"
+        for r in self.con.execute(f"SELECT {handle} AS address, m.sender_id AS person, {what} FROM messages m{self._picked}"
+                                  " WHERE NOT m.from_me AND m.kind <> 'system' GROUP BY 1, 2, 3 ORDER BY n DESC"):
+            if r["address"] or r["person"] in people:
+                add(r["address"], r["person"], "received", r)
+        if self.format_version >= 3:
+            sent = (f"SELECT m.sent_to AS address, NULL AS person, {what} FROM messages m{self._picked} WHERE m.from_me AND m.kind <> 'system'"
+                    " AND m.sent_to IS NOT NULL AND COALESCE(m.send_state, '') NOT IN ('scheduled', 'failed') GROUP BY 1, 3 ORDER BY n DESC")
+        elif self.format_version == 2:
+            sent = (f"SELECT address, NULL AS person, {what} FROM (SELECT mc.message_id AS id, MIN(c.identifier) AS address FROM message_chats mc"
+                    " JOIN chats c ON c.id = mc.chat_id JOIN threads t ON t.id = c.thread_id AND NOT t.is_group"
+                    " WHERE c.identifier IS NOT NULL GROUP BY 1) to_one JOIN messages m ON m.id = to_one.id"
+                    f"{self._picked} WHERE m.from_me AND m.kind <> 'system' GROUP BY 1, 3 ORDER BY n DESC")
+        else:
+            sent = (f"SELECT NULL AS address, json_extract(t.participant_ids, '$[0]') AS person, {what} FROM messages m{self._picked}"
+                    " JOIN threads t ON t.id = m.thread_id AND NOT t.is_group WHERE m.from_me AND m.kind <> 'system' GROUP BY 2, 3 ORDER BY n DESC")
+        owner = {address_key(a): p["id"] for p in people.values() for a in p["addresses"]}
+        for r in self.con.execute(sent):
+            person = r["person"] if r["person"] is not None else owner.get(address_key(r["address"]))
+            if r["address"] or person in people:
+                add(r["address"], person, "sent", r)
+        return sorted(found.values(), key=lambda e: (-(e["last_ts"] or 0), e["address"] or ""))
+
+    def facets(self) -> dict:
+        """What there is to filter by, with the number of messages."""
+        def tally(sql: str) -> list[dict]:
+            return [{"value": v, "messages": n} for v, n in self.con.execute(sql)]
+        return {
+            "services": tally("SELECT service, COUNT(*) FROM messages WHERE service IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1"),
+            "lines": tally("SELECT line, COUNT(*) FROM messages WHERE line IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1")
+            if self.format_version >= 2 else None,
+            "attachments": tally("SELECT attachment_type(mime, uti, name, is_sticker), COUNT(DISTINCT message_id) FROM attachments"
+                                 " GROUP BY 1 ORDER BY 2 DESC, 1"),
+        }
+
+    # ---- messages -------------------------------------------------------------------------
+
+    def select(self, selection: Selection, clock: Clock) -> "SelectedArchive":
+        """This archive with only the messages of the selection. It has a connection of its own;
+        close it when done."""
+        return SelectedArchive(self, selection, clock)
+
+    def _left_out(self, ids: list[int]) -> set[int]:
+        """Which of these messages are in the archive but not in the selection."""
+        return set()
+
+    def _in_thread(self, whole: bool = False) -> tuple[str, str, str]:
+        """(FROM/WHERE for one conversation's messages, its time column, its id column). `whole` is for
+        what is true of the conversation itself, whatever is selected."""
+        picked = "" if whole else self._picked
         if self.format_version >= 2:
-            return ("FROM thread_messages k JOIN messages m ON m.id = k.message_id WHERE k.thread_id = ?",
+            # CROSS JOIN: read in the order of the conversation, however few messages are selected.
+            return (f"FROM thread_messages k CROSS JOIN messages m ON m.id = k.message_id{picked} WHERE k.thread_id = ?",
                     "k.ts", "k.message_id")
-        return "FROM messages m WHERE m.thread_id = ?", "COALESCE(m.ts,0)", "m.id"
+        return f"FROM messages m{picked} WHERE m.thread_id = ?", "COALESCE(m.ts,0)", "m.id"
 
     def sender_addresses(self, thread_id: int) -> dict[int, list[str]]:
         """The addresses each person used in this conversation (empty if the archive is too old to know)."""
         if self.format_version < 2:
             return {}
-        source, _, _ = self._in_thread()
+        source, _, _ = self._in_thread(whole=True)
         out: dict[int, list[str]] = {}
         for sender, handle in self.con.execute(
             f"SELECT DISTINCT m.sender_id, m.handle {source} AND m.handle IS NOT NULL ORDER BY 1, 2", (thread_id,)
@@ -196,7 +370,7 @@ class Archive:
         """What to call each person in this conversation: their name, with an address when somebody
         else here has the same name."""
         if thread_id not in self._labels:
-            source, _, _ = self._in_thread()
+            source, _, _ = self._in_thread(whole=True)
             row = self.con.execute("SELECT participant_ids FROM threads WHERE id = ?", (thread_id,)).fetchone()
             here = set(json.loads(row[0])) if row else set()
             here |= {r[0] for r in self.con.execute(f"SELECT DISTINCT m.sender_id {source}", (thread_id,))}
@@ -256,6 +430,10 @@ class Archive:
                 f"SELECT * FROM messages WHERE guid IN ({','.join('?' * len(reply_guids))})", reply_guids
             ):
                 parents[p["guid"]] = p
+        # What the selection leaves out isn't quoted either; the reply says that it was left out.
+        not_quoted = self._left_out([p["id"] for p in parents.values()])
+        left_out = {g for g, p in parents.items() if p["id"] in not_quoted}
+        parents = {g: p for g, p in parents.items() if g not in left_out}
         parent_files: dict[int, list[sqlite3.Row]] = {}
         for a in self.con.execute(
             f"SELECT message_id, guid, name FROM attachments WHERE message_id IN ({','.join('?' * len(parents))}) ORDER BY id",
@@ -330,7 +508,7 @@ class Archive:
                 "kind": kind, "system_text": r["system_text"], "event": r["event"] if v2 else None,
                 "related_guid": r["related_guid"] if v2 else None, "effect": r["effect"], "app": r["app"],
                 "reply_to": quoted(reply_guid, reply_part) if reply_guid else None,
-                "reply_to_guid": reply_guid, "reply_to_part": reply_part,
+                "reply_to_guid": reply_guid, "reply_to_part": reply_part, "reply_to_left_out": reply_guid in left_out,
                 "edits": loads(r["edits"]),
                 # Messages also sets the edit date when a message, or part of it, is unsent.
                 "edited": bool(r["edits"] or (v3 and r["edited_ts"] and not unsent_edit)),
@@ -380,31 +558,67 @@ class Archive:
             yield from self._hydrate(rows, people, thread_id)
             last = (rows[-1]["ts"] or 0, rows[-1]["id"])
 
-    def search(self, query: str, thread_id: Optional[int] = None, limit: int = 100) -> list[dict]:
-        q = query.strip()
-        if not q:
+    def search(self, text: str, thread_id: Optional[int] = None, limit: int = 100) -> list[dict]:
+        """The newest messages with all of these words or beginnings of words. `find` is the full search."""
+        tree = query.every_word(text)
+        if tree is None:
             return []
-        fts = " ".join('"' + tok.replace('"', '""') + '"*' for tok in q.split())
-        params: list[Any] = [fts]
-        sql = (
-            "SELECT m.id, m.thread_id, m.ts, m.from_me, m.sender_id, t.title,"
-            " snippet(messages_fts, 0, '\u0002', '\u0003', '…', 14) AS snip"
-            " FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid JOIN threads t ON t.id = m.thread_id"
-            " WHERE messages_fts MATCH ?"
-        )
-        if thread_id:
-            sql += (" AND m.id IN (SELECT message_id FROM thread_messages WHERE thread_id = ?)" if self.format_version >= 2
-                    else " AND m.thread_id = ?")
-            params.append(thread_id)
-        sql += " ORDER BY m.ts DESC LIMIT ?"
-        params.append(max(1, min(limit, 500)))
-        people = self.people()
-        return [
-            {"id": r["id"], "thread_id": r["thread_id"], "thread_title": r["title"], "ts": r["ts"],
-             "sender": "You" if r["from_me"] else people.get(r["sender_id"], {}).get("name", "Unknown"),
-             "snippet": r["snip"]}
-            for r in self.con.execute(sql, params)
-        ]
+        selection = Selection(threads=(thread_id,) if thread_id else None)
+        return self._find(resolve(self, selection, Clock("UTC"), tree), "newest", max(1, min(limit, 500)), None)["hits"]
+
+    def find(self, selection: Selection, clock: Clock, *, sort: str = "newest", limit: int = 100,
+             after: Optional[tuple[int, int]] = None) -> dict:
+        """A page of the messages a selection holds, with the number of all of them. `after` is the
+        `next` of the page before: pages never repeat or skip a message. Exporting the same selection
+        saves exactly these messages."""
+        if sort not in ("newest", "oldest"):
+            raise ValueError(f"Results can be sorted by newest or oldest, not {sort!r}")
+        if not 1 <= limit <= 500:
+            raise ValueError("A page has 1 to 500 results")
+        return self._find(resolve(self, selection, clock), sort, limit, after)
+
+    def _find(self, r: Resolved, sort: str, limit: int, after: Optional[tuple[int, int]]) -> dict:
+        v2 = self.format_version >= 2
+        total = self.con.execute(f"SELECT COUNT(*) FROM messages m WHERE {r.condition}", r.params).fetchone()[0]
+        compare, order = ("<", " DESC") if sort == "newest" else (">", "")
+        turn = f" AND (COALESCE(m.ts, 0), m.id) {compare} (?, ?)" if after else ""
+        rows = self.con.execute(
+            f"SELECT m.* FROM messages m WHERE {r.condition}{turn} ORDER BY COALESCE(m.ts, 0){order}, m.id{order} LIMIT ?",
+            [*r.params, *(after or ()), limit + 1]).fetchall()
+        more, rows = len(rows) > limit, rows[:limit]
+        ids = json.dumps([m["id"] for m in rows])
+        files: dict[int, list[str]] = {}
+        for mid, name in self.con.execute("SELECT message_id, name FROM attachments WHERE message_id IN"
+                                          " (SELECT value FROM json_each(?)) ORDER BY id", (ids,)):
+            files.setdefault(mid, []).append(name)
+        homes: dict[int, list[int]] = {}
+        if v2:
+            for mid, tid in self.con.execute("SELECT message_id, thread_id FROM thread_messages WHERE message_id IN"
+                                             " (SELECT value FROM json_each(?)) ORDER BY thread_id", (ids,)):
+                homes.setdefault(mid, []).append(tid)
+        people, titles = self.people(), dict(self.con.execute("SELECT id, title FROM threads").fetchall())
+        hits = []
+        for m in rows:
+            here = homes.get(m["id"]) or [m["thread_id"]]
+            thread = next((t for t in here if t in (r.selection.threads or here)), here[0])
+            marked = []
+            for name, values in search_index.searchable(m["text"], m["subject"], m["system_text"], m["edits"], files.get(m["id"])).items():
+                for value in values:
+                    marks = query.spans(value, r.tree) if r.tree and name in r.selection.search_in else []
+                    if marks or not r.tree:
+                        marked.append((name, value, marks))
+            hits.append({
+                "id": m["id"], "thread_id": thread, "thread_title": titles.get(thread), "ts": m["ts"], "from_me": bool(m["from_me"]),
+                "sender_id": m["sender_id"], "kind": m["kind"],
+                "sender": "You" if m["from_me"] else people.get(m["sender_id"], {}).get("name", "Unknown"),
+                "snippet": query.snippet(*marked[0][1:]) if marked else "",
+                # Where the words are. "earlier" is a wording the message had before it was edited.
+                "found_in": list(dict.fromkeys(f for f, _, _ in marked)) if r.tree else [],
+                "attachments": len(files.get(m["id"], ())),
+            })
+        last = rows[-1] if rows else None
+        return {"total": total, "hits": hits, "next": [last["ts"] or 0, last["id"]] if more else None,
+                "understood_as": str(r.tree) if r.tree else None}
 
     def locate(self, thread_id: int, message_id: int, context: int = 60) -> dict:
         """A page of messages centred on one message (for jumping to a search hit)."""
@@ -425,3 +639,86 @@ class Archive:
         row = self.con.execute("SELECT src_path, mime, name FROM attachments WHERE id = ?", (attachment_id,)).fetchone()
         path = stored_file(row["src_path"]) if row else None
         return (path, row["mime"], row["name"]) if path else None
+
+
+class SelectedArchive(Archive):
+    """An archive in which only the selected messages exist, for exporters. Conversations have the
+    counts and dates of what is selected, and `left_out`: how many of their messages aren't. Once
+    closed it can't be used again: its queries then fail instead of finding everything."""
+
+    def __init__(self, whole: Archive, selection: Selection, clock: Clock) -> None:
+        super().__init__(whole.id)
+        self.selection = selection
+        try:
+            self.resolved = resolve(self, selection, clock)
+            if not selection.everything:
+                con = self.con
+                con.execute("PRAGMA temp_store = MEMORY")
+                con.execute("CREATE TEMP TABLE selected (id INTEGER PRIMARY KEY)")
+                con.execute(f"INSERT INTO selected SELECT m.id FROM messages m WHERE {self.resolved.condition}", self.resolved.params)
+                con.commit()
+                self._picked = " CROSS JOIN temp.selected s ON s.id = m.id"
+            self.totals = self._totals()
+        except BaseException:
+            self.close()
+            raise
+
+    def _count(self, sql: str) -> int:
+        return self.con.execute(sql).fetchone()[0]
+
+    def _totals(self) -> dict:
+        """`messages` are in the selection and `left_out` aren't, each counted once however many
+        conversations it is in. `undated` and `without_line` say how many of those left out can't be
+        judged by a date, or by a line of yours, because Messages stored none."""
+        out = {"messages": self._count(f"SELECT COUNT(*) FROM messages m{self._picked}"), "left_out": 0, "undated": 0, "without_line": 0}
+        if self._picked:
+            outside = "SELECT COUNT(*) FROM messages m WHERE m.id NOT IN (SELECT id FROM temp.selected)"
+            out["left_out"] = self._count(outside)
+            if self.selection.start or self.selection.end:
+                out["undated"] = self._count(f"{outside} AND m.ts IS NULL")
+            if self.selection.lines:
+                out["without_line"] = self._count(f"{outside} AND m.line IS NULL")
+        return out
+
+    def left_out_of(self, thread_ids: list[int]) -> int:
+        """How many messages of these conversations aren't selected, each counted once."""
+        if not self._picked:
+            return 0
+        source = "SELECT DISTINCT message_id AS id, thread_id FROM thread_messages" if self.format_version >= 2 else "SELECT id, thread_id FROM messages"
+        return self.con.execute(
+            f"SELECT COUNT(DISTINCT id) FROM ({source}) WHERE thread_id IN (SELECT value FROM json_each(?))"
+            " AND id NOT IN (SELECT id FROM temp.selected)", (json.dumps(thread_ids),)).fetchone()[0]
+
+    def _left_out(self, ids: list[int]) -> set[int]:
+        if not self._picked or not ids:
+            return set()
+        here = {r[0] for r in self.con.execute("SELECT id FROM temp.selected WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))}
+        return set(ids) - here
+
+    def threads(self, *args: Any, **kwargs: Any) -> list[dict]:
+        found = super().threads(*args, **kwargs)
+        if not self._picked:
+            return [{**t, "left_out": 0} for t in found]
+        only = set(self.selection.threads) if self.selection.threads is not None else None
+        out = []
+        for t in found:
+            if only is None or t["id"] in only:
+                now = self._selected_counts(t["id"])
+                if now["message_count"]:
+                    out.append({**t, **now, "left_out": t["message_count"] - now["message_count"]})
+        return out
+
+    def _selected_counts(self, thread_id: int) -> dict:
+        """The same figures that importing stores for a whole conversation."""
+        source, ts, mid = self._in_thread()
+        v3 = self.format_version >= 3
+        waits = "COALESCE(m.send_state, '') = 'scheduled'" if v3 else "0"  # its date is in the future
+        unsent = "COALESCE(m.send_state, '') IN ('scheduled', 'failed')" if v3 else "0"
+        n, files, mine, first, last = self.con.execute(
+            f"SELECT COUNT(*), COALESCE(SUM(m.attachment_count), 0), COALESCE(SUM(m.from_me AND NOT {unsent}), 0),"
+            f" MIN(CASE WHEN NOT {waits} THEN m.ts END), MAX(CASE WHEN NOT {waits} THEN m.ts END) {source}", (thread_id,)).fetchone()
+        shown = self.con.execute(
+            f"SELECT m.text, m.attachment_count AS files, m.app {source} AND m.kind = 'message' AND m.ts IS NOT NULL AND NOT {waits}"
+            f" AND (m.text <> '' OR m.attachment_count OR m.app IS NOT NULL) ORDER BY {ts} DESC, {mid} DESC LIMIT 1", (thread_id,)).fetchone()
+        preview = shown and (shown["text"] or (f"{shown['files']} attachment{'s' if shown['files'] != 1 else ''}" if shown["files"] else shown["app"]))
+        return {"message_count": n, "attachment_count": files, "from_me_count": mine, "first_ts": first, "last_ts": last, "last_preview": preview}

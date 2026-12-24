@@ -18,13 +18,21 @@
     if (text != null) n.textContent = text;
     return n;
   };
-  const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
-  const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-  const shortFmt = new Intl.DateTimeFormat(undefined, { year: "2-digit", month: "numeric", day: "numeric" });
+  // Times are in the zone chosen for the export, wherever the page is opened.
+  let zone = INDEX.zone;
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: zone });
+  } catch (e) {
+    zone = "UTC"; // a browser that doesn't know the zone; the page then says UTC
+  }
+  const fmt = (options) => new Intl.DateTimeFormat(undefined, Object.assign({ timeZone: zone }, options));
+  const dayFmt = fmt({ weekday: "long", year: "numeric", month: "long", day: "numeric" });
+  const timeFmt = fmt(INDEX.h24 ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } : { hour: "numeric", minute: "2-digit", hour12: true });
+  const shortFmt = fmt({ year: "2-digit", month: "numeric", day: "numeric" });
   // The time, with the date when it isn't the same day as the message.
   const fmtWhen = (ts, sent) => {
     const d = new Date(ts);
-    const sameDay = sent && new Date(sent).toDateString() === d.toDateString();
+    const sameDay = sent && dayFmt.format(new Date(sent)) === dayFmt.format(d);
     return (sameDay ? "" : shortFmt.format(d) + ", ") + timeFmt.format(d);
   };
   const fmtDay = (ts) => (ts ? dayFmt.format(new Date(ts)) : "Undated");
@@ -45,7 +53,14 @@
   const shell = $(".shell");
   const list = $(".threads");
   $(".side h1").textContent = INDEX.label;
-  $(".side .source").textContent = INDEX.subtitle;
+  $(".side .source").textContent = INDEX.subtitle + zone + ".";
+  if (INDEX.filter && INDEX.filter.length) {
+    const box = $(".filtered");
+    box.hidden = false;
+    $("summary", box).textContent = "Filtered: " + INDEX.leftOut.toLocaleString() +
+      (INDEX.leftOut === 1 ? " message was" : " messages were") + " left out";
+    INDEX.filter.forEach((line) => $("ul", box).append(el("li", null, line)));
+  }
   if (INDEX.failed && INDEX.failed.length) {
     $(".side header").append(el("p", "failed", "Couldn't be written: " + INDEX.failed.join(", ") + ". See Export report.txt."));
   }
@@ -236,7 +251,9 @@
     list.querySelectorAll("button").forEach((b) => b.setAttribute("aria-current", String(Number(b.dataset.id) === t.id)));
     $(".convo-head h2").textContent = t.title;
     const range = [t.first && shortFmt.format(new Date(t.first)), t.last && shortFmt.format(new Date(t.last))].filter(Boolean).join(" – ");
-    $(".convo-head p").textContent = t.count.toLocaleString() + (t.count === 1 ? " message" : " messages") + (range ? " · " + range : "") +
+    $(".excerpt").textContent = t.excerpt || "";
+    $(".excerpt").hidden = !t.excerpt;
+    $(".convo-head .facts").textContent = t.count.toLocaleString() + (t.count === 1 ? " message" : " messages") + (range ? " · " + range : "") +
       (t.addresses ? " · " + t.addresses : "");
     stream.textContent = "";
     lowest = t.chunks - 1;

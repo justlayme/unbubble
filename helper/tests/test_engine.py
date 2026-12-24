@@ -90,9 +90,9 @@ def test_paging_and_search(archive):
 
 
 def test_all_exports(archive, tmp_path):
-    from unbubble.exporters import run_export
+    from unbubble.exporters import export
 
-    root = run_export(archive, tmp_path / "out", ["html", "pdf", "json", "csv"])
+    root = export(archive, tmp_path / "out", make_fixture.options(["html", "pdf", "json", "csv"])).root
     assert (root / "Open Messages.html").exists()
     assert len(list((root / "PDF").glob("*.pdf"))) == 3
     data = json.loads(next((root / "Data/json").glob("Maya*.json")).read_text(encoding="utf-8"))

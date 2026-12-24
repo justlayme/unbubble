@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import search_index
 from .contacts import ContactBook
 from .typedstream_reader import TextRun
 from .typedstream_text import decode_parts, decode_raw, read_message_text, without_placeholders
@@ -94,7 +95,6 @@ CREATE TABLE IF NOT EXISTS attachments (
     missing_reason TEXT    -- no_path: Messages has no file name for it; not_received: named, but not in the data read
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
-CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, content='messages', content_rowid='id');
 """
 
 TAPBACKS = {0: "love", 1: "like", 2: "dislike", 3: "laugh", 4: "emphasize", 5: "question", 6: "emoji", 7: "sticker"}
@@ -704,7 +704,7 @@ def normalize(
     result.reactions = len(state)
 
     # ---- write threads + people -----------------------------------------------------------
-    progress(0.95, "Indexing for search")
+    progress(0.94, "Saving conversations")
     for key, t in threads.items():
         tid = thread_ids[key]
         s = stats.get(tid)
@@ -755,7 +755,6 @@ def normalize(
         "attachments_missing": {r: n for r, n in out.execute(
             "SELECT missing_reason, COUNT(*) FROM attachments WHERE missing GROUP BY missing_reason")},
     }
-    out.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
     meta = {
         "source": source_label,
         "threads": result.threads,
@@ -769,10 +768,12 @@ def normalize(
         "contacts_resolved": len(contacts),
         "format_version": ARCHIVE_FORMAT,
         "accounting": result.accounting,
+        "build": search_index.new_build(),
     }
     out.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [(k, json.dumps(v)) for k, v in meta.items()])
     out.commit()
     out.close()
     src.close()
+    search_index.ensure(archive_db.parent, lambda f: progress(0.95 + 0.05 * f, "Indexing for search"))
     progress(1.0, "Done")
     return result

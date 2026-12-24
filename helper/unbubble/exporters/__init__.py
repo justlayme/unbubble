@@ -1,5 +1,7 @@
 """Exports: JSON + CSV, a browsable offline HTML archive, and one PDF per conversation.
 
+`export` writes what an `ExportOptions` asks for. To add a format, see `registry.py`.
+
 Layout of an export folder (always a new one, so two runs never mix):
 
     <Device> — 2026-10-15 14.02/
@@ -19,26 +21,31 @@ import re
 import shutil
 import time
 import unicodedata
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable, Iterator, Optional
+from typing import TYPE_CHECKING, Callable, Iterator, Optional
 
-from .. import describe
-from ..archive import Archive
-from ..util import safe_filename
+from .. import __version__, describe
+from ..archive import Archive, SelectedArchive
+from ..clock import Clock
+from ..selection import NothingSelected, SelectionError, describe_filter
+from ..util import iso_from_ms, safe_filename
 from ..windows_support import longpath, stored_file
+from .registry import Exporter, exporters, register
 
+if TYPE_CHECKING:
+    from ..options import ExportOptions
+
+__all__ = ["ExportContext", "ExportResult", "Exporter", "NothingSelected", "Problem", "SelectionError", "export",
+           "exporters", "plan", "register"]
+
+NOTHING = "No message matches, so there is nothing to export"
 Progress = Callable[[float, str], None]
-FORMATS = ("html", "pdf", "json", "csv")
 
 
 # Nothing else can be written after these, so they stop the export instead of being reported.
 _FATAL = {getattr(errno, name) for name in ("ENOSPC", "EDQUOT", "EROFS") if hasattr(errno, name)}
-
-
-class SelectionError(ValueError):
-    """The conversations asked for are none, or not in this archive."""
 
 
 @dataclass(frozen=True)
@@ -55,6 +62,8 @@ class ExportResult:
     threads: int
     problems: list[Problem]
     limits: list[Problem] = field(default_factory=list)  # written, but not as the phone shows it
+    messages: int = 0  # each counted once, however many conversations it is in
+    left_out: int = 0  # by the filter
 
     def problem_dicts(self) -> list[dict]:
         return [asdict(p) for p in self.problems]
@@ -62,11 +71,12 @@ class ExportResult:
 
 @dataclass
 class ExportContext:
-    archive: Archive
+    archive: SelectedArchive  # holds only the selected messages
     root: Path
-    threads: list[dict]
-    formats: set[str]
-    include_attachments: bool
+    threads: list[dict]  # the conversations with any of them; `left_out` is how many are missing
+    options: "ExportOptions"
+    clock: Clock  # for every time that is shown
+    exported_at: int  # UTC milliseconds
     progress: Progress
     thread_dirs: dict[int, str] = field(default_factory=dict)
     # attachment id -> path relative to export root (only for copied files)
@@ -77,6 +87,33 @@ class ExportContext:
     problems: list[Problem] = field(default_factory=list)
     # conversations that were written, but not with every character as the phone shows it
     limits: list[Problem] = field(default_factory=list)
+
+    @property
+    def formats(self) -> set[str]:
+        return set(self.options.formats)
+
+    @property
+    def include_attachments(self) -> bool:
+        return self.options.include_attachments
+
+    def filter_lines(self) -> list[str]:
+        """The filter in sentences; empty when every message is included."""
+        return describe_filter(self.archive.resolved, self.clock)
+
+    def excerpt(self, thread: dict) -> str:
+        """A sentence saying that this conversation isn't whole, or nothing."""
+        return describe.excerpt(thread["message_count"], thread["left_out"])
+
+    def about(self) -> dict:
+        """What this export is, for the machine-readable formats."""
+        source = self.archive.manifest
+        return {
+            "made_by": f"Unbubble {__version__}", "exported": iso_from_ms(self.exported_at), "time_zone": self.clock.zone_name,
+            "source": {**{k: source.get(k) for k in ("label", "device_name", "model", "ios", "source", "created")},
+                       "format_version": self.archive.format_version},
+            "filter": self.filter_lines(), "conversations": len(self.threads), "messages": self.archive.totals["messages"],
+            "messages_left_out": self.archive.totals["left_out"], "options": self.options.to_dict(secrets=False),
+        }
 
     def attachment_state(self, a: dict) -> str:
         """One of describe.ATTACHMENT_STATES: absent from the phone, left out and failed are different facts."""
@@ -214,24 +251,6 @@ def copy_attachments(ctx: ExportContext) -> None:
                 ctx.progress(0.05 + 0.25 * done / total, f"Copying attachments ({done:,} of {total:,})")
 
 
-def select_threads(archive: Archive, thread_ids: Optional[list[int]]) -> list[dict]:
-    """Only None means every conversation. An empty or unknown selection is an error, so a mistake
-    can never quietly save more, or less, than was asked for."""
-    threads = archive.threads()
-    if thread_ids is None:
-        return threads
-    if not isinstance(thread_ids, (list, tuple, set)) or not all(type(t) is int for t in thread_ids):
-        raise SelectionError("The list of conversations isn't valid")
-    wanted = set(thread_ids)
-    if not wanted:
-        raise SelectionError("Choose at least one conversation")
-    unknown = wanted - {t["id"] for t in threads}
-    if unknown:
-        raise SelectionError(f"{len(unknown)} of the chosen conversations isn't in this archive"
-                             if len(unknown) == 1 else f"{len(unknown)} of the chosen conversations aren't in this archive")
-    return [t for t in threads if t["id"] in wanted]
-
-
 def new_folder(parent: Path, name: str) -> Path:
     """Create a folder that did not exist before, numbering it if the name is taken."""
     parent.mkdir(parents=True, exist_ok=True)
@@ -245,70 +264,95 @@ def new_folder(parent: Path, name: str) -> Path:
             n += 1
 
 
-def export(
-    archive: Archive,
-    dest_root: Path,
-    formats: list[str],
-    thread_ids: Optional[list[int]] = None,
-    include_attachments: bool = True,
-    progress: Progress = lambda f, s: None,
-) -> ExportResult:
-    from . import html_archive, jsoncsv, pdf
+def _open(archive: Archive, options: "ExportOptions") -> tuple[SelectedArchive, list[dict]]:
+    chosen = archive.select(options.selection, options.make_clock())
+    threads = chosen.threads()
+    if not threads:
+        chosen.close()
+        raise NothingSelected(NOTHING)
+    return chosen, threads
 
-    fmt = {f for f in formats if f in FORMATS} or {"html"}
-    threads = select_threads(archive, thread_ids)
-    label = archive.manifest.get("device_name") or archive.manifest.get("label") or "Messages"
-    root = new_folder(dest_root, safe_filename(f"{label} — {time.strftime('%Y-%m-%d %H.%M')}", 100))
-    ctx = ExportContext(archive, root, threads, fmt, include_attachments, progress, _unique_names(threads))
 
-    progress(0.02, "Preparing export")
-    if include_attachments:
-        copy_attachments(ctx)
-    steps = [s for s in ("json", "csv", "html", "pdf") if s in fmt]
-    span = 0.68 / max(len(steps), 1)
-    for i, step in enumerate(steps):
-        base = 0.3 + span * i
+def plan(archive: Archive, options: "ExportOptions") -> dict:
+    """What `export` would save with these options, without writing anything."""
+    clock = options.make_clock()
+    with closing(archive.select(options.selection, clock)) as chosen:
+        threads = chosen.threads()
+        files: dict[int, tuple] = {}
+        for t in threads:
+            for a in chosen.thread_attachments(t["id"]) if t["attachment_count"] else ():
+                files[a["id"]] = (bool(a["missing"]), a["bytes"] or 0)
+        return {
+            "conversations": len(threads), "messages": chosen.totals["messages"], "left_out": chosen.totals["left_out"],
+            "undated_left_out": chosen.totals["undated"],
+            "attachments": {"on_device": sum(not m for m, _ in files.values()), "missing": sum(m for m, _ in files.values()),
+                            # As Messages recorded it, for the files that would be copied.
+                            "bytes": sum(b for m, b in files.values() if not m), "included": options.include_attachments},
+            "filter": describe_filter(chosen.resolved, clock), "time_zone": clock.zone_name, "formats": list(options.formats),
+            "threads": [{k: t[k] for k in ("id", "title", "is_group", "message_count", "left_out", "attachment_count", "first_ts", "last_ts")}
+                        for t in threads],
+        }
 
-        def sub(f: float, msg: str, base: float = base) -> None:
-            progress(base + span * f, msg)
 
-        if step == "json":
-            jsoncsv.write_json(ctx, sub)
-        elif step == "csv":
-            jsoncsv.write_csv(ctx, sub)
-        elif step == "html":
-            html_archive.write_html(ctx, sub)
-        elif step == "pdf":
-            pdf.write_pdfs(ctx, sub)
-    check_files(ctx)
+def export(archive: Archive, dest_root: Path, options: "ExportOptions", progress: Progress = lambda f, s: None) -> ExportResult:
+    """Save the selected messages in a new folder inside `dest_root`."""
+    chosen, threads = _open(archive, options)
+    with closing(chosen):
+        label = archive.manifest.get("device_name") or archive.manifest.get("label") or "Messages"
+        root = new_folder(dest_root, safe_filename(f"{label} — {time.strftime('%Y-%m-%d %H.%M')}", 100))
+        ctx = ExportContext(chosen, root, threads, options, options.make_clock(), int(time.time() * 1000), progress, _unique_names(threads))
+
+        progress(0.02, "Preparing export")
+        if options.include_attachments:
+            copy_attachments(ctx)
+        steps = [x for name, x in exporters().items() if name in options.formats]
+        first = [x for x in steps if not x.needs_others]
+        for i, exporter in enumerate(steps):
+            if i == len(first):
+                _finish(ctx, first)
+            start, span = 0.3 + 0.68 * i / len(steps), 0.68 / len(steps)
+            exporter.write(ctx, options.settings[exporter.name], lambda f, msg, start=start, span=span: progress(start + span * f, msg))
+        if len(first) == len(steps):
+            _finish(ctx, first)
+        progress(1.0, "Export complete")
+        return ExportResult(root, len(threads), ctx.problems, ctx.limits, chosen.totals["messages"], chosen.totals["left_out"])
+
+
+def _finish(ctx: ExportContext, written: list[Exporter]) -> None:
+    check_files(ctx, written)
     write_report(ctx)
-    progress(1.0, "Export complete")
-    return ExportResult(root, len(threads), ctx.problems, ctx.limits)
 
 
-def check_files(ctx: ExportContext) -> None:
+def check_files(ctx: ExportContext, written: list[Exporter]) -> None:
     """Count what is on the disk: one file for each conversation that wasn't reported as failed."""
-    for fmt, folder in (("json", ctx.root / "Data" / "json"), ("pdf", ctx.root / "PDF")):
-        if fmt in ctx.formats:
-            expected = len(ctx.threads) - sum(p.kind == "conversation" and p.format == fmt for p in ctx.problems)
-            found = sum(p.suffix == f".{fmt}" for p in folder.iterdir())
+    for exporter in written:
+        if exporter.per_conversation:
+            folder, suffix = exporter.per_conversation
+            expected = len(ctx.threads) - sum(p.kind == "conversation" and p.format == exporter.name for p in ctx.problems)
+            found = sum(p.suffix == suffix for p in (ctx.root / folder).iterdir())
             if found != expected:
                 ctx.problems.append(Problem("conversation", "Some conversations",
-                                            f"{expected:,} files were written but {found:,} are in the folder", fmt))
-
-
-def run_export(*args, **kwargs) -> Path:
-    """`export`, for callers that only need the folder."""
-    return export(*args, **kwargs).root
+                                            f"{expected:,} files were written but {found:,} are in the folder", exporter.name))
 
 
 def write_report(ctx: ExportContext) -> None:
     summary = ctx.archive.summary()
+    several = sum(t["message_count"] for t in ctx.threads) - ctx.archive.totals["messages"]
     lines = [f"Export of {summary.get('device_name') or summary.get('label') or 'Messages'}",
-             f"Made by Unbubble on {time.strftime('%Y-%m-%d %H:%M')}", "",
+             f"Made by Unbubble {__version__} on {ctx.clock.stamp(ctx.exported_at)}",
+             f"Times are shown in the time zone {ctx.clock.zone_name}", "",
              f"Conversations: {len(ctx.threads):,}",
-             f"Messages: {sum(t['message_count'] for t in ctx.threads):,}",
-             f"Formats: {', '.join(f for f in FORMATS if f in ctx.formats)}"]
+             f"Messages: {sum(t['message_count'] for t in ctx.threads):,}"
+             + (f" ({several:,} of them counted again, because they are in more than one conversation)" if several else ""),
+             f"Formats: {', '.join(name for name in exporters() if name in ctx.formats)}", "", "Filter"]
+    if filtered := ctx.filter_lines():
+        lines += [f"  {x}" for x in filtered]
+        lines += [f"  {x}" for x in describe.left_out_lines(ctx.archive.totals, ctx.archive.left_out_of([t["id"] for t in ctx.threads]))]
+        if empty := len(ctx.options.selection.threads or ctx.threads) - len(ctx.threads):
+            lines.append(f"  {empty:,} of the chosen conversations {'has' if empty == 1 else 'have'} no message that matches, and"
+                         f" {'is' if empty == 1 else 'are'}n't in this export.")
+    else:
+        lines.append("  None: every message in the archive is included.")
 
     states: dict[str, int] = {}
     seen: set[int] = set()

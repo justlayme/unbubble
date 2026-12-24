@@ -1566,6 +1566,7 @@ def _write_db(directory: Path, data: dict) -> dict:
     import sqlite3
 
     from .normalize import ARCHIVE_FORMAT, ARCHIVE_SCHEMA
+    from .search_index import new_build
 
     recorded_at = datetime.fromisoformat(data["recorded_at"]) if data.get("recorded_at") else datetime.now()
     names: dict[str, str] = data.get("names", {})
@@ -1609,10 +1610,9 @@ def _write_db(directory: Path, data: dict) -> dict:
         (f"rec:{directory.name}", title, int(data["is_group"]), json.dumps(["iMessage"]),
          json.dumps(sorted(people.values())), len(rows), first, last, preview, me_count),
     )
-    con.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
     meta = {"source": SOURCE, "threads": 1, "messages": len(rows), "attachments": 0, "missing_attachments": 0,
             "reactions": 0, "people": len(people), "first_ts": first, "last_ts": last, "contacts_resolved": 0,
-            "format_version": ARCHIVE_FORMAT}
+            "format_version": ARCHIVE_FORMAT, "build": new_build()}
     con.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [(k, json.dumps(v)) for k, v in meta.items()])
     con.commit()
     con.close()

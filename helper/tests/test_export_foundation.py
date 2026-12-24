@@ -72,7 +72,7 @@ def _messages(archive, title="Priya Nair"):
 def _export(archive, out, formats, **kw):
     from unbubble.exporters import export
 
-    return export(archive, out, formats, **kw)
+    return export(archive, out, make_fixture.options(formats, **kw))
 
 
 def _json(root, title="Priya Nair"):
@@ -386,15 +386,15 @@ def test_icloud_is_never_given_as_the_cause():
 
 
 def test_an_empty_selection_is_an_error(archive, tmp_path):
-    from unbubble.exporters import SelectionError, run_export
+    from unbubble.exporters import SelectionError
 
     for bad in ([], [999_999], [_thread(archive)["id"], 999_999]):
         with pytest.raises(SelectionError):
-            run_export(archive, tmp_path / "out", ["json"], thread_ids=bad)
+            _export(archive, tmp_path / "out", ["json"], thread_ids=bad)
     assert not (tmp_path / "out").exists()
-    one = run_export(archive, tmp_path / "out", ["json"], thread_ids=[_thread(archive)["id"]])
+    one = _export(archive, tmp_path / "out", ["json"], thread_ids=[_thread(archive)["id"]]).root
     assert [p.name for p in (one / "Data/json").iterdir()] == ["Priya Nair.json"]
-    everything = run_export(archive, tmp_path / "out", ["json"])
+    everything = _export(archive, tmp_path / "out", ["json"]).root
     assert len(list((everything / "Data/json").iterdir())) == len(archive.threads())
 
 
@@ -446,10 +446,10 @@ def test_each_export_gets_its_own_folder(archive, tmp_path, monkeypatch):
     from unbubble import exporters
 
     monkeypatch.setattr(exporters.time, "strftime", lambda *a: "2026-01-02 03.04")
-    roots = [exporters.run_export(archive, tmp_path / "out", ["json"]) for _ in range(3)]
+    roots = [_export(archive, tmp_path / "out", ["json"]).root for _ in range(3)]
     assert len(set(roots)) == 3
     (roots[0] / "mine.txt").write_text("kept")
-    assert exporters.run_export(archive, tmp_path / "out", ["json"]) not in roots
+    assert _export(archive, tmp_path / "out", ["json"]).root not in roots
     assert (roots[0] / "mine.txt").read_text() == "kept"
 
 
@@ -467,7 +467,9 @@ def test_long_message_continues_over_pages(archive, tmp_path):
 
 def test_one_bad_conversation_does_not_stop_the_others(archive, tmp_path, monkeypatch):
     bad = _thread(archive, "Maya Okafor")["id"]
-    real = type(archive).iter_thread
+    from unbubble.archive import Archive
+
+    real = Archive.iter_thread
 
     def broken(self, thread_id, chunk=2000):
         for i, m in enumerate(real(self, thread_id, chunk)):
@@ -475,7 +477,7 @@ def test_one_bad_conversation_does_not_stop_the_others(archive, tmp_path, monkey
                 raise ValueError("synthetic failure")
             yield m
 
-    monkeypatch.setattr(type(archive), "iter_thread", broken)
+    monkeypatch.setattr(Archive, "iter_thread", broken)
     result = _export(archive, tmp_path / "out", ["html", "pdf", "json", "csv"])
     pdfs = [p.name for p in (result.root / "PDF").iterdir()]
     assert len(pdfs) == 3 and "Maya Okafor.pdf" not in pdfs and all(n.endswith(".pdf") for n in pdfs)
