@@ -51,6 +51,7 @@ export interface ArchiveInfo {
   missing_attachments?: number;
   first_ts?: number | null;
   last_ts?: number | null;
+  format_version?: number;
   incremental?: boolean;
   new_files?: number;
   /** Screen recordings: the video it was read from, and when it was recorded (local time). */
@@ -86,7 +87,18 @@ export interface Attachment {
   uti: string | null;
   bytes: number | null;
   missing: boolean;
+  /** Why it is missing: Messages has no file for it, or the file wasn't in the data that was read. */
+  missing_reason: "no_path" | "not_received" | null;
   is_sticker: boolean;
+}
+
+/** One part of a message that has several, or that was edited or unsent. */
+export interface MessagePart {
+  part: number;
+  state: "kept" | "edited" | "unsent";
+  text: string | null;
+  attachment_guid?: string;
+  unsend_failed?: boolean;
 }
 
 export interface Reaction {
@@ -95,6 +107,7 @@ export interface Reaction {
   part: number;
   from_me: boolean;
   sender: string;
+  handle: string | null;
   ts: number | null;
 }
 
@@ -105,16 +118,38 @@ export interface Message {
   from_me: boolean;
   sender: string;
   sender_id: number | null;
+  // Archives made before format 2 didn't record these: null there means unknown.
+  /** The address it came from; null when you sent it. */
+  handle: string | null;
+  handle_service: string | null;
+  /** Your account and your number or address it was sent from or received on. */
+  account?: string | null;
+  line?: string | null;
   text: string | null;
+  /** Exactly as stored, spaces and placeholders included. */
+  raw_text: string | null;
   subject: string | null;
   service: string | null;
   kind: "message" | "system" | "unsent";
   system_text: string | null;
+  event: "poll_vote" | null;
+  related_guid: string | null;
   effect: string | null;
   app: string | null;
+  /** Null with a `reply_to_guid` means the message replied to isn't in the archive. */
   reply_to: { guid: string; text: string; sender: string } | null;
-  edits: { text: string; ts: number | null }[] | null;
+  reply_to_guid: string | null;
+  reply_to_part: number | null;
+  /** Every wording, grouped by part; text is null when a version couldn't be decoded. */
+  edits: { text: string | null; ts: number | null; part?: number }[] | null;
   is_unsent: boolean;
+  unsend: { state: "all" | "part" | "failed"; ts: number | null; parts: number[] | null; failed_parts: number[] | null } | null;
+  parts: MessagePart[] | null;
+  notice: "undecodable" | "damaged_text" | "empty" | null;
+  /** Plain sentences explaining anything unusual, ready to show. */
+  notes: string[];
+  chat_guids?: string[] | null;
+  also_in_threads?: number[] | null;
   is_audio: boolean;
   read_ts: number | null;
   delivered_ts: number | null;
@@ -146,6 +181,14 @@ export interface Summary extends ArchiveInfo {
 
 export type ExportFormat = "html" | "pdf" | "json" | "csv";
 
+/** Something an export couldn't write; everything else in it is complete. */
+export interface ExportProblem {
+  kind: "conversation" | "attachment";
+  what: string;
+  reason: string;
+  format: ExportFormat | null;
+}
+
 export type ServerEvent =
   | { event: "capture.phase"; data: { phase: CapturePhase; message: string; incremental?: boolean } }
   | { event: "capture.progress"; data: { phase: CapturePhase; fraction: number; message?: string } }
@@ -153,7 +196,7 @@ export type ServerEvent =
   | { event: "capture.failed"; data: HelperErrorData }
   | { event: "capture.cancelled"; data: Record<string, never> }
   | { event: "export.progress"; data: { fraction: number; message: string } }
-  | { event: "export.saved"; data: { path: string } }
+  | { event: "export.saved"; data: { path: string; problems?: ExportProblem[]; problem_count?: number } }
   | { event: "export.done"; data: { archive_id: string } }
   | { event: "export.failed"; data: HelperErrorData }
   | { event: "export.cancelled"; data: Record<string, never> }
@@ -244,6 +287,7 @@ export interface Methods {
   "archive.thread_dump": [{ archive_id: string; thread_id: number }, { thread: Thread; messages: Message[] }];
   "attachment.get": [{ archive_id: string; attachment_id: number; size?: "thumb" | "preview" }, { mime: string; name: string; data: string }];
   "export.start": [
+    // Leave thread_ids out for every conversation; an empty list is an error.
     { archive_id: string; formats: ExportFormat[]; thread_ids?: number[]; include_attachments?: boolean; destination?: string },
     { started: boolean; destination: string },
   ];

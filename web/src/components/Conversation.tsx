@@ -12,6 +12,11 @@ interface Props {
   actions?: ReactNode;
 }
 
+const MISSING: Record<string, string> = {
+  no_path: "Messages has no file for this attachment",
+  not_received: "The file wasn't in the data read from the device",
+};
+
 const URL_RE = /\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g;
 
 function RichText({ text }: { text: string }) {
@@ -64,8 +69,8 @@ function Thumb({ archiveId, a, onOpen }: { archiveId: string; a: Attachment; onO
 function FileChip({ a }: { a: Attachment }) {
   if (a.missing)
     return (
-      <span className="file-chip" data-missing="true" title="The iPhone only kept this in iCloud">
-        {a.name ?? "Attachment"} isn't stored on the device
+      <span className="file-chip" data-missing="true" title={a.missing_reason ? MISSING[a.missing_reason] : undefined}>
+        {a.name ?? "Attachment"} isn't on this device
       </span>
     );
   const kind = (a.mime ?? "").startsWith("video/") ? "Video" : (a.mime ?? "").startsWith("audio/") ? "Audio" : "File";
@@ -192,11 +197,12 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
           const next = messages[i + 1];
           const time = fmtTime(m.ts);
           const lastOfMinute = !next || next.kind === "system" || next.from_me !== m.from_me || fmtTime(next.ts) !== time || fmtDay(next.ts) !== day;
+          const appOnly = m.kind !== "unsent" && m.app && !m.text && !m.subject && m.attachments.length === 0;
           const meta = [
             lastOfMinute ? time : null,
             m.service && m.service !== "iMessage" ? m.service : null,
             m.effect ? `Sent with ${m.effect}` : null,
-            m.app && m.app !== "link" ? m.app : null,
+            m.app && m.app !== "link" && !appOnly ? m.app : null,
             m.from_me && m.read_ts ? `Read ${fmtTime(m.read_ts)}` : null,
           ].filter(Boolean);
           return (
@@ -219,16 +225,22 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
                     ))}
                   </div>
                 )}
+                {(m.text || m.subject) && (
+                  <div className="bubble">
+                    {m.subject && <strong style={{ display: "block" }}>{m.subject}</strong>}
+                    {m.text && <RichText text={m.text} />}
+                  </div>
+                )}
                 {m.kind === "unsent" ? (
                   <div className="bubble unsent">{m.from_me ? "You" : m.sender} unsent a message</div>
                 ) : (
-                  (m.text || m.subject) && (
-                    <div className="bubble">
-                      {m.subject && <strong style={{ display: "block" }}>{m.subject}</strong>}
-                      {m.text && <RichText text={m.text} />}
-                    </div>
-                  )
+                  appOnly && <div className="bubble unsent">{m.app}</div>
                 )}
+                {(m.notes ?? []).map((n) => (
+                  <div key={n} className="msg-note">
+                    {n}
+                  </div>
+                ))}
                 {m.reactions.length > 0 && (
                   <div className="reacts">
                     {m.reactions.map((r, j) => (
@@ -265,9 +277,10 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
                   <div className="edits">
                     Edit history
                     <ol>
-                      {m.edits.map((e, k) => (
+                      {m.edits.map((e, k, all) => (
                         <li key={k}>
-                          {e.text} {e.ts ? `(${fmtTime(e.ts)})` : ""}
+                          {e.part !== undefined && all.some((x) => x.part !== e.part) ? `Part ${e.part + 1}: ` : ""}
+                          {e.text ?? "[couldn't be decoded]"} {e.ts ? `(${fmtTime(e.ts)})` : ""}
                         </li>
                       ))}
                     </ol>

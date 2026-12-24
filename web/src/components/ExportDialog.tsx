@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { HelperError, type ExportFormat, type ServerEvent, type Thread } from "../connect/protocol";
+import { HelperError, type ExportFormat, type ExportProblem, type ServerEvent, type Thread } from "../connect/protocol";
 import { explain, type Explanation } from "../copy";
 import { getClient, useConnectStatus, useHelperEvents } from "../useHelper";
 import { Notice } from "./Notice";
@@ -19,14 +19,16 @@ interface Props {
   onClose: () => void;
 }
 
-type Phase = { name: "choose" } | { name: "running"; fraction: number; message: string } | { name: "done"; path: string };
+type Phase = { name: "choose" } | { name: "running"; fraction: number; message: string } | { name: "done"; path: string; problems: ExportProblem[]; problemCount: number };
 
 export function ExportDialog({ open, archiveId, current, totalThreads, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const status = useConnectStatus();
   const platform = status.state === "connected" ? status.hello.platform : "mac";
   const [formats, setFormats] = useState<Set<ExportFormat>>(new Set(["html", "pdf"]));
-  const [scope, setScope] = useState<"all" | "current">("all");
+  const [chosenScope, setScope] = useState<"all" | "current">("all");
+  // With no conversation open there is no "current" to save, and the choice on screen must say so.
+  const scope = current ? chosenScope : "all";
   const [withAttachments, setWithAttachments] = useState(true);
   const [dest, setDest] = useState<{ path: string; cloud: boolean } | null>(null);
   const defaultDir = status.state === "connected" ? status.hello.export_dir : "";
@@ -59,7 +61,10 @@ export function ExportDialog({ open, archiveId, current, totalThreads, onClose }
   useHelperEvents(
     useCallback((e: ServerEvent) => {
       if (e.event === "export.progress") setPhase({ name: "running", fraction: e.data.fraction, message: e.data.message });
-      else if (e.event === "export.saved") setPhase({ name: "done", path: e.data.path });
+      else if (e.event === "export.saved") {
+        const problems = e.data.problems ?? [];
+        setPhase({ name: "done", path: e.data.path, problems, problemCount: e.data.problem_count ?? problems.length });
+      }
       else if (e.event === "export.failed") {
         setPhase({ name: "choose" });
         setError(explain(e.data.code, e.data.hint, e.data.message));
@@ -183,6 +188,22 @@ export function ExportDialog({ open, archiveId, current, totalThreads, onClose }
           <>
             <h2 id="export-title">Saved</h2>
             <p className="path">{phase.path}</p>
+            {phase.problemCount > 0 && (
+              <div className="notice" role="note">
+                <strong>
+                  {phase.problemCount === 1 ? "One item couldn't be saved" : `${phase.problemCount.toLocaleString()} items couldn't be saved`}
+                </strong>
+                Everything else is complete. The reasons are in Export report.txt.
+                <ul>
+                  {phase.problems.slice(0, 5).map((p, i) => (
+                    <li key={i}>
+                      {p.what}
+                      {p.format ? ` (${p.format.toUpperCase()})` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="sheet-actions">
               <button className="btn btn-quiet" onClick={() => ref.current?.close()}>
                 Done
