@@ -1475,11 +1475,19 @@ def _to_ms(when: Optional[datetime]) -> Optional[int]:
     return int(when.timestamp() * 1000) if when else None
 
 
-def write_archive(result: RecordingResult, video_name: str) -> str:
-    """Save what was read as a new one-conversation archive. Returns the archive id."""
+def write_archive(result: RecordingResult, video_name: str, video: Optional[Path] = None) -> str:
+    """Save what was read as a new one-conversation archive. Returns the archive id. `video` is the
+    file it was read from, to record its hash."""
     import json
+    from dataclasses import asdict
 
+    from . import provenance
     from .archive import Archive
+
+    started = provenance.now()
+    source = provenance.read_file(video, "screen_recording") if video else None
+    if source:
+        source.name = video_name
 
     directory = Archive.create(
         SOURCE, f"{result.title} (screen recording)",
@@ -1508,6 +1516,9 @@ def write_archive(result: RecordingResult, video_name: str) -> str:
         "video": video_name,
         "names": {},
         "messages": entries,
+        # Kept here because a correction writes the database again.
+        "source_files": [asdict(source)] if source else [],
+        "acquisition": provenance.acquisition(started, {"method": "screen_recording"}),
     }
     (directory / SIDECAR).write_text(json.dumps(sidecar, indent=1, ensure_ascii=False), encoding="utf-8")
     meta = _write_db(directory, sidecar)
@@ -1528,7 +1539,10 @@ def update_archive(directory: Path, *, recorded_at: Optional[str] = None,
     if not path.exists():
         raise RecordingError("This conversation wasn't made from a screen recording.")
     data = json.loads(path.read_text(encoding="utf-8"))
+    # What a person changed is counted, because the evidence record has to say so.
+    by_hand = data.setdefault("by_hand", {"corrected": 0, "removed": 0, "dates": 0})
     if recorded_at:
+        by_hand["dates"] += datetime.fromisoformat(recorded_at).isoformat(timespec="minutes") != data["recorded_at"]
         data["recorded_at"] = datetime.fromisoformat(recorded_at).isoformat(timespec="minutes")
     if names:
         clean = {k: v.strip() for k, v in names.items() if isinstance(v, str) and v.strip() and k != "Me"}
@@ -1537,6 +1551,7 @@ def update_archive(directory: Path, *, recorded_at: Optional[str] = None,
         data["title_override"] = title.strip()
     if edits:
         drop = set()
+        corrected = 0
         for key, value in edits.items():
             i = int(key)
             if not 0 <= i < len(data["messages"]):
@@ -1545,10 +1560,13 @@ def update_archive(directory: Path, *, recorded_at: Optional[str] = None,
                 drop.add(i)
             elif isinstance(value, str) and value.strip():
                 m = data["messages"][i]
+                corrected += value.strip()[:4000] != m["text"]
                 m["text"], m["confidence"], m["review"] = value.strip()[:4000], 1.0, False
         data["messages"] = [m for i, m in enumerate(data["messages"]) if i not in drop]
         if not data["messages"]:
             raise RecordingError("That would leave the conversation empty.")
+        by_hand["corrected"] += corrected
+        by_hand["removed"] += len(drop)
     path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
     db = directory / "archive.db"
     for suffix in ("", "-wal", "-shm"):
@@ -1565,6 +1583,7 @@ def _write_db(directory: Path, data: dict) -> dict:
     import json
     import sqlite3
 
+    from . import provenance
     from .normalize import ARCHIVE_FORMAT, ARCHIVE_SCHEMA
     from .search_index import new_build
 
@@ -1614,6 +1633,9 @@ def _write_db(directory: Path, data: dict) -> dict:
             "reactions": 0, "people": len(people), "first_ts": first, "last_ts": last, "contacts_resolved": 0,
             "format_version": ARCHIVE_FORMAT, "build": new_build()}
     con.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [(k, json.dumps(v)) for k, v in meta.items()])
+    if data.get("acquisition"):  # recordings read by an older version have none
+        provenance.write(con, [provenance.SourceFile(**f) for f in data["source_files"]], {
+            **data["acquisition"], "changed_by_hand": {**data.get("by_hand", {}), "names": len(names) + bool(data.get("title_override"))}})
     con.commit()
     con.close()
     return {"threads": 1, "messages": len(rows), "people": len(people), "first_ts": first, "last_ts": last}

@@ -87,7 +87,7 @@ def _fit(value: Any, hint: Any, meta: typing.Mapping) -> Any:
         elif type(value) is kind:
             return _in_range(value, meta)
     wanted = " or ".join(dict.fromkeys(_type_name(k) for k in variants if k is not type(None)))
-    raise OptionsError(f"must be {wanted}, not {value!r}")
+    raise OptionsError(f"must be {wanted}" + ("" if meta.get("secret") else f", not {value!r}"))
 
 
 def _in_range(value: Any, meta: typing.Mapping) -> Any:

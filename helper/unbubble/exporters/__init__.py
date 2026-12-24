@@ -15,6 +15,7 @@ Layout of an export folder (always a new one, so two runs never mix):
       Attachments/<Conversation>/<file>
       Attachments index.csv
       Export report.txt         ← what is in the export, and anything that isn't and why
+      Evidence/, SHA256SUMS.txt ← with the evidence record: see evidence.py
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from .. import __version__, describe
 from ..archive import Archive, SelectedArchive
 from ..clock import Clock
 from ..selection import NothingSelected, SelectionError, describe_filter
+from ..settings import OptionsError
 from ..util import iso_from_ms, safe_filename
 from ..windows_support import longpath, stored_file
 from .registry import Exporter, exporters, register
@@ -41,8 +43,8 @@ from .registry import Exporter, exporters, register
 if TYPE_CHECKING:
     from ..options import ExportOptions
 
-__all__ = ["ExportContext", "ExportResult", "Exporter", "NothingSelected", "Problem", "SelectionError", "export",
-           "exporters", "plan", "register"]
+__all__ = ["ExportContext", "ExportResult", "Exporter", "NothingSelected", "Problem", "SelectionError", "check",
+           "export", "exporters", "plan", "register"]
 
 NOTHING = "No message matches, so there is nothing to export"
 Progress = Callable[[float, str], None]
@@ -68,6 +70,7 @@ class ExportResult:
     limits: list[Problem] = field(default_factory=list)  # written, but not as the phone shows it
     messages: int = 0  # each counted once, however many conversations it is in
     left_out: int = 0  # by the filter
+    record: dict = field(default_factory=dict)  # of the evidence record: its hash, and the ZIP (see evidence.py)
 
     def problem_dicts(self) -> list[dict]:
         return [asdict(p) for p in self.problems]
@@ -93,6 +96,7 @@ class ExportContext:
     limits: list[Problem] = field(default_factory=list)
     # exporter -> how many files it wrote, when that isn't one for each conversation
     file_counts: dict[str, int] = field(default_factory=dict)
+    record: dict = field(default_factory=dict)  # what the evidence record tells the person who made the export
 
     @property
     def formats(self) -> set[str]:
@@ -113,12 +117,15 @@ class ExportContext:
     def about(self) -> dict:
         """What this export is, for the machine-readable formats."""
         source = self.archive.manifest
+        options = self.options.to_dict(secrets=False)
+        # Who prepared the evidence record, for which case and with whose certificate stays in the record.
+        options["settings"] = {name: x for name, x in options["settings"].items() if not exporters()[name].needs_others}
         return {
             "made_by": f"Unbubble {__version__}", "exported": iso_from_ms(self.exported_at), "time_zone": self.clock.zone_name,
             "source": {**{k: source.get(k) for k in ("label", "device_name", "model", "ios", "source", "created")},
                        "format_version": self.archive.format_version},
             "filter": self.filter_lines(), "conversations": len(self.threads), "messages": self.archive.totals["messages"],
-            "messages_left_out": self.archive.totals["left_out"], "options": self.options.to_dict(secrets=False),
+            "messages_left_out": self.archive.totals["left_out"], "options": options,
         }
 
     def attachment_state(self, a: dict) -> str:
@@ -302,8 +309,19 @@ def plan(archive: Archive, options: "ExportOptions") -> dict:
         }
 
 
+def check(options: "ExportOptions") -> None:
+    """Find out now what would otherwise fail at the end, such as a certificate that can't be opened."""
+    for name in options.formats:
+        if prepare := exporters()[name].prepare:
+            try:
+                prepare(options.settings[name])
+            except OptionsError as e:
+                raise e.inside(f"settings.{name}") from None
+
+
 def export(archive: Archive, dest_root: Path, options: "ExportOptions", progress: Progress = lambda f, s: None) -> ExportResult:
     """Save the selected messages in a new folder inside `dest_root`."""
+    check(options)
     chosen, threads = _open(archive, options)
     with closing(chosen):
         label = archive.manifest.get("device_name") or archive.manifest.get("label") or "Messages"
@@ -323,7 +341,8 @@ def export(archive: Archive, dest_root: Path, options: "ExportOptions", progress
         if len(first) == len(steps):
             _finish(ctx, first)
         progress(1.0, "Export complete")
-        return ExportResult(root, len(threads), ctx.problems, ctx.limits, chosen.totals["messages"], chosen.totals["left_out"])
+        return ExportResult(root, len(threads), ctx.problems, ctx.limits, chosen.totals["messages"], chosen.totals["left_out"],
+                            ctx.record)
 
 
 def _finish(ctx: ExportContext, written: list[Exporter]) -> None:

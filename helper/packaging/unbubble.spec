@@ -20,6 +20,8 @@ exporters = collect_submodules("unbubble.exporters")
 if "unbubble.exporters.pdf" not in exporters:
     raise SystemExit("Install the package first (pip install -e .), or the app would have no export formats")
 hidden += exporters + ["tzlocal", "tzdata"] + collect_submodules("xlsxwriter")
+# Signing PDFs is loaded only when somebody uses it, so name it: a build without it should fail here, not there.
+hidden += collect_submodules("pyhanko.sign", filter=lambda name: "beid" not in name and "pkcs11" not in name) + ["pyhanko_certvalidator"]
 if sys.platform == "win32":
     hidden += ["pystray._win32"]
 

@@ -305,7 +305,7 @@ class Rpc:
                 result = await asyncio.to_thread(read_recording, video, progress=scaled, cancel=stop,
                                                  recorded_at=when, on_event=on_event)
                 name = dropped_name or Path(device_path or path).name
-                return await asyncio.to_thread(write_archive, result, name)
+                return await asyncio.to_thread(write_archive, result, name, video)
             except asyncio.CancelledError:
                 stop.set()
                 raise
@@ -510,7 +510,7 @@ class Rpc:
         """`options` is an `ExportOptions` as JSON. Pages made for Unbubble 1.2 send `formats`,
         `thread_ids` and `include_attachments` instead: there too, leaving `thread_ids` out saves
         every conversation, and an empty list or null is an error."""
-        from .exporters import NOTHING, export, plan
+        from .exporters import NOTHING, check, export, plan
         from .options import ExportOptions
 
         older = {k: v for k, v in (("formats", formats), ("include_attachments", include_attachments)) if v is not _ABSENT}
@@ -521,6 +521,7 @@ class Rpc:
         chosen = ExportOptions.from_dict(older if options is _ABSENT else options)
         archive = HUB.archive(archive_id)
         # Say what is wrong now, not after the page has shown a progress bar.
+        await asyncio.to_thread(check, chosen)
         if not (await asyncio.to_thread(plan, archive, chosen))["messages"]:
             raise NothingSelected(NOTHING)
         dest = Path(destination).expanduser() if destination else default_export_dir()
@@ -539,7 +540,7 @@ class Rpc:
             HUB.exported.add(str(result.root.resolve()))
             problems = result.problem_dicts()
             HUB.broadcast("export.saved", {"path": str(result.root), "problems": problems[:50], "problem_count": len(problems),
-                                           "messages": result.messages, "left_out": result.left_out})
+                                           "messages": result.messages, "left_out": result.left_out, "record": result.record or None})
             return archive_id
 
         self._start_job("export", job())
@@ -555,6 +556,23 @@ class Rpc:
     async def m_export_check_folder(self, path: str) -> dict:
         p = Path(path).expanduser()
         return {"path": str(p), "cloud_synced": win.is_cloud_synced(p), "exists": p.exists()}
+
+    async def m_export_verify(self, path: str, expect: Optional[str] = None) -> dict:
+        """Compare an export, or its ZIP, with its evidence record (record.py). Only a folder with such
+        a record gets an answer, so a page can't use this to look into other folders."""
+        from .record import NoRecord, verify
+
+        loop = asyncio.get_running_loop()
+
+        def progress(fraction: float, message: str) -> None:
+            loop.call_soon_threadsafe(self.push, {"event": "verify.progress", "data": {"fraction": round(fraction, 4), "message": message}})
+
+        try:
+            found = (await asyncio.to_thread(verify, Path(path).expanduser(), expect, progress)).to_dict()
+        except NoRecord as e:
+            raise RpcError("no_record", str(e)) from e
+        counts = {k: len(v) for k, v in found.items() if isinstance(v, list)}
+        return {**{k: v[:200] if isinstance(v, list) else v for k, v in found.items()}, "counts": counts}
 
     async def m_export_reveal(self, path: str) -> dict:
         target = Path(path)

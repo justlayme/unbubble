@@ -17,10 +17,11 @@ import sqlite3
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 
-from . import search_index
+from . import provenance, search_index
 from .contacts import ContactBook
+from .provenance import SourceFile
 from .typedstream_reader import TextRun
 from .typedstream_text import decode_parts, decode_raw, read_message_text, without_placeholders
 from .util import address_key, apple_to_unix_ms, pretty_address
@@ -34,7 +35,8 @@ AttachmentResolver = Callable[[str], Optional[Path]]
 #   2  (development builds of 1.3 only) sender address, own line and account, raw text, message parts, unsend state, every chat of a
 #      message, reasons for missing attachments, and the accounting of skipped and unreadable rows
 #   3  whether a sent message went out and to which address, when it was edited, the source's own codes
-#      of a system line, and attachments that are hidden or whose record is lost
+#      of a system line, attachments that are hidden or whose record is lost, and the hashes of the files
+#      it was made from (provenance.py; development builds of 1.3 may lack those, which reads as unknown)
 ARCHIVE_FORMAT = 3
 
 ARCHIVE_SCHEMA = f"""
@@ -95,7 +97,7 @@ CREATE TABLE IF NOT EXISTS attachments (
     missing_reason TEXT    -- no_path: Messages has no file name for it; not_received: named, but not in the data read
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
-"""
+{provenance.SCHEMA}"""
 
 TAPBACKS = {0: "love", 1: "like", 2: "dislike", 3: "laugh", 4: "emphasize", 5: "question", 6: "emoji", 7: "sticker"}
 TAPBACK_EMOJI = {"love": "❤️", "like": "👍", "dislike": "👎", "laugh": "😂", "emphasize": "‼️", "question": "❓"}
@@ -318,9 +320,28 @@ def normalize(
     source_label: str,
     region: str = "US",
     progress: ProgressFn = lambda f, s: None,
+    acquisition: Optional[dict] = None,
+    sources: Iterable[SourceFile] = (),
+    remember_hashes: Optional[Path] = None,
+) -> NormalizeResult:
+    """`acquisition` (what is known about the phone and how it was read) and `sources` (files that were
+    read before this) go into the archive's record of where it came from. `remember_hashes` is a file
+    in which the hashes of a phone's photos are kept for its next reading."""
+    sources = [*contacts.sources, *sources]
+    started = min([provenance.now(), *(s.hashed for s in sources if s.hashed)])
+    progress(0.0, "Copying the messages database")
+    with provenance.database(source_db, "messages_database") as (copy, read):
+        return _normalize(copy, archive_db, contacts, resolve_attachment, source_label=source_label, region=region, progress=progress,
+                          started=started, acquisition=acquisition or {}, sources=[*read, *sources],
+                          remember_hashes=remember_hashes)
+
+
+def _normalize(
+    source_db: Path, archive_db: Path, contacts: ContactBook, resolve_attachment: AttachmentResolver, *, source_label: str,
+    region: str, progress: ProgressFn, started: int, acquisition: dict, sources: list[SourceFile], remember_hashes: Optional[Path],
 ) -> NormalizeResult:
     result = NormalizeResult()
-    src = sqlite3.connect(f"file:{source_db.as_posix()}?mode=ro", uri=True)
+    src = sqlite3.connect(source_db)
     src.text_factory = _text_factory
     if archive_db.exists():
         archive_db.unlink()
@@ -730,6 +751,12 @@ def normalize(
          for cid, guid, identifier, _name, service, _style, account in chats],
     )
 
+    # ---- where it came from ---------------------------------------------------------------
+    stored = out.execute("SELECT id, src_path FROM attachments WHERE NOT missing ORDER BY id").fetchall()
+    progress(0.95, "Recording the hash of each photo and file")
+    sources += provenance.read_attachments(stored, remember_hashes, lambda n, of: progress(
+        0.95 + 0.02 * n / of, f"Recording the hash of each photo and file ({n:,} of {of:,})"))
+
     def count(sql: str) -> int:
         return out.execute(sql).fetchone()[0]
 
@@ -771,9 +798,10 @@ def normalize(
         "build": search_index.new_build(),
     }
     out.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [(k, json.dumps(v)) for k, v in meta.items()])
+    provenance.write(out, sources, provenance.acquisition(started, acquisition))
     out.commit()
     out.close()
     src.close()
-    search_index.ensure(archive_db.parent, lambda f: progress(0.95 + 0.05 * f, "Indexing for search"))
+    search_index.ensure(archive_db.parent, lambda f: progress(0.97 + 0.03 * f, "Indexing for search"))
     progress(1.0, "Done")
     return result

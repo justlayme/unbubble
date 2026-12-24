@@ -17,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
-from . import describe, query, search_index
+from . import describe, provenance, query, search_index
 from .clock import Clock
 from .normalize import ARCHIVE_FORMAT
 from .selection import Resolved, Selection, attachment_type, resolve
@@ -76,6 +76,8 @@ class Archive:
         manifest.update(fields)
         manifest["status"] = "ready"
         manifest["format_version"] = ARCHIVE_FORMAT
+        if (directory / "archive.db").exists():
+            manifest["archive_sha256"] = provenance.hash_file(directory / "archive.db")[0]
         path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
     @staticmethod
@@ -96,6 +98,7 @@ class Archive:
 
     @staticmethod
     def discard_incomplete() -> None:
+        provenance.discard_leftovers()
         for d in archives_root().iterdir():
             mf = d / "manifest.json"
             try:
@@ -167,6 +170,15 @@ class Archive:
             )
         ]
         return {**self.manifest, "format_version": self.format_version, "stats": meta, "busiest": busiest, "per_year": per_year}
+
+    def sources(self) -> Optional[list[provenance.SourceFile]]:
+        """The files it was made from, with their hashes. None in an archive that never recorded them."""
+        return provenance.read_sources(self.con)
+
+    def acquisition(self) -> dict:
+        """When, with what and from which phone it was read. It has personal identifiers, so it is
+        kept out of `summary`; only the evidence record shows it."""
+        return provenance.read_acquisition(self.con)
 
     def people(self) -> dict[int, dict]:
         return {

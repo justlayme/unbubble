@@ -52,6 +52,9 @@ class Exporter:
     # Runs after everything else, Export report.txt included, so that it can describe the finished
     # files (hashes, signatures). It can't be the only format.
     needs_others: bool = False
+    # (settings) -> None: raises an OptionsError for what can only be found out by trying, such as a
+    # certificate that a password doesn't open. Called before anything is written.
+    prepare: Optional[Callable] = None
 
     def files_of(self, settings: Block) -> Optional[tuple[str, str]]:
         return self.per_conversation(settings) if callable(self.per_conversation) else self.per_conversation

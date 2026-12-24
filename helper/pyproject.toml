@@ -12,6 +12,7 @@ dependencies = [
   "pytypedstream>=0.1",       # LGPL-3.0: decoding attributedBody message text
   "aiohttp>=3.10",
   "cryptography>=43",
+  "pyhanko>=0.31",            # MIT: signing PDFs with the person's own certificate
   "reportlab>=4.2",
   "pillow>=11",
   "pillow-heif>=0.20",

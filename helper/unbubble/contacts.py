@@ -8,10 +8,12 @@ Two sources:
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
+from . import provenance
 from .util import address_key, phone_digits
 
 
@@ -26,6 +28,7 @@ class ContactBook:
     saved without a country code whose last ten digits agree. Two different country codes never match."""
 
     def __init__(self) -> None:
+        self.sources: list[provenance.SourceFile] = []  # the files it was read from
         self._ids: set[str] = set()
         self._exact: dict[str, Contact] = {}
         self._by_ending: dict[str, list[tuple[str, bool, Contact]]] = {}
@@ -67,6 +70,20 @@ class ContactBook:
             return None  # different numbers of different people end alike: showing the number is safer than a guess
         return candidates[0][2] if candidates else None
 
+    def _read(self, db: Path, load: Callable[[sqlite3.Connection], None]) -> None:
+        """Load one contacts database and note its hash. One that can't be read costs names, not messages."""
+        try:
+            with provenance.database(db, "contacts_database") as (copy, read), closing(sqlite3.connect(copy)) as con:
+                con.text_factory = lambda b: b.decode("utf-8", errors="replace")
+                try:
+                    load(con)
+                except sqlite3.DatabaseError as e:
+                    read[0].note = " ".join(x for x in (read[0].note, f"It couldn't be read completely, so names may be missing: {e}") if x)
+                self.sources += read
+        except (OSError, sqlite3.DatabaseError) as e:
+            self.sources.append(provenance.SourceFile("contacts_database", provenance.source_name(db), note=(
+                f"It couldn't be read, so its names are missing: {e}")))
+
     # ---- loaders ---------------------------------------------------------------------------
 
     @classmethod
@@ -74,8 +91,8 @@ class ContactBook:
         book = cls()
         if not path.exists():
             return book
-        con = _open_readonly(path)
-        try:
+
+        def load(con: sqlite3.Connection) -> None:
             people = {
                 row[0]: _compose_name(row[1], row[2], row[3], row[4])
                 for row in con.execute("SELECT ROWID, First, Last, Organization, Nickname FROM ABPerson")
@@ -88,10 +105,8 @@ class ContactBook:
                 addresses.setdefault(record_id, []).append(value)
             for rid, name in people.items():
                 book.add(f"ios:{rid}", name, addresses.get(rid, []))
-        except sqlite3.DatabaseError:
-            pass
-        finally:
-            con.close()
+
+        book._read(path, load)
         return book
 
     @classmethod
@@ -105,11 +120,7 @@ class ContactBook:
         except PermissionError:
             return book
         for index, db in enumerate(dbs):
-            try:
-                con = _open_readonly(db)
-            except sqlite3.DatabaseError:
-                continue
-            try:
+            def load(con: sqlite3.Connection, index: int = index) -> None:
                 people = {
                     row[0]: _compose_name(row[1], row[2], row[3], row[4])
                     for row in con.execute(
@@ -125,19 +136,11 @@ class ContactBook:
                         addresses.setdefault(owner, []).append(value)
                 for pk, name in people.items():
                     book.add(f"mac{index}:{pk}", name, addresses.get(pk, []))
-            except sqlite3.DatabaseError:
-                pass
-            finally:
-                con.close()
+
+            book._read(db, load)
         return book
 
 
 def _compose_name(first: Optional[str], last: Optional[str], org: Optional[str], nick: Optional[str]) -> str:
     full = " ".join(p for p in (first, last) if p and p.strip())
     return full or (org or "") or (nick or "")
-
-
-def _open_readonly(path: Path) -> sqlite3.Connection:
-    con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
-    con.text_factory = lambda b: b.decode("utf-8", errors="replace")
-    return con
