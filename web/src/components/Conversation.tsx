@@ -10,6 +10,9 @@ interface Props {
   onBack: () => void;
   onJumpToLatest: () => void;
   actions?: ReactNode;
+  /** The messages ticked to be saved; null while nobody is choosing any. */
+  picked: ReadonlySet<number> | null;
+  onPick: (ids: number[], on: boolean) => void;
 }
 
 const MISSING: Record<string, string> = {
@@ -81,7 +84,7 @@ function FileChip({ a }: { a: Attachment }) {
   );
 }
 
-export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLatest, actions }: Props) {
+export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLatest, actions, picked, onPick }: Props) {
   const client = getClient();
   const stream = useRef<HTMLDivElement>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -147,6 +150,25 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
     }
   }
 
+  // With Shift, everything from the last one that was ticked, as in a list of files.
+  const lastTicked = useRef<number | null>(null);
+  const tick = (m: Message) =>
+    picked && (
+      <input
+        type="checkbox"
+        className="tick"
+        checked={picked.has(m.id)}
+        aria-label={`Select the message from ${m.from_me ? "you" : (m.sender_label ?? m.sender)}, ${fmtTime(m.ts)}: ${(m.text ?? m.system_text ?? "attachment").slice(0, 60)}`}
+        onChange={(e) => {
+          const at = messages.findIndex((x) => x.id === m.id);
+          const from = (e.nativeEvent as MouseEvent).shiftKey ? messages.findIndex((x) => x.id === lastTicked.current) : -1;
+          const range = from < 0 ? [m] : messages.slice(Math.min(from, at), Math.max(from, at) + 1);
+          onPick(range.map((x) => x.id), e.target.checked);
+          lastTicked.current = m.id;
+        }}
+      />
+    );
+
   let lastDay = "";
   return (
     <section className="convo" aria-label={`Conversation with ${thread.title}`}>
@@ -168,6 +190,7 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
       </div>
       <div
         className="stream"
+        data-picking={picked !== null}
         ref={stream}
         tabIndex={0}
         onScroll={(e) => {
@@ -184,7 +207,8 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
             return (
               <Fragment key={m.id}>
                 {showDay && <div className="day">{day}</div>}
-                <div className="sys">
+                <div className="sys" data-picked={picked?.has(m.id)}>
+                  {tick(m)}
                   {m.system_text} {fmtTime(m.ts)}
                 </div>
               </Fragment>
@@ -209,7 +233,8 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
           return (
             <Fragment key={m.id}>
               {showDay && <div className="day">{day}</div>}
-              <div className={`msg${m.from_me ? " me" : ""}${m.id === anchorId ? " flash" : ""}`} data-id={m.id}>
+              <div className={`msg${m.from_me ? " me" : ""}${m.id === anchorId ? " flash" : ""}`} data-id={m.id} data-picked={picked?.has(m.id)}>
+                {tick(m)}
                 {showWho && <div className="who">{m.sender_label ?? m.sender}</div>}
                 {m.reply_to && (
                   <div className="quote">

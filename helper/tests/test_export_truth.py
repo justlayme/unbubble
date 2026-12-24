@@ -8,7 +8,6 @@ from __future__ import annotations
 import itertools
 import json
 import plistlib
-import random
 import re
 import sqlite3
 import struct

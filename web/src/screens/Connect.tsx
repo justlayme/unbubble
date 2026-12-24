@@ -7,6 +7,7 @@ import { ago, count, fmtShort, span } from "../format";
 import { getClient, useConnectStatus, useHelperEvents, usePoll } from "../useHelper";
 import { Notice } from "../components/Notice";
 import { PasswordDialog } from "../components/PasswordDialog";
+import { VerifyDialog } from "../components/Verify";
 
 interface Props {
   error: Explanation | null;
@@ -32,6 +33,7 @@ export function Connect({ error, passwordFor, onDismissError, onCaptureStarted, 
   const [deviceError, setDeviceError] = useState<Explanation | null>(null);
   const [archives, setArchives] = useState<ArchiveInfo[]>([]);
   const [starting, setStarting] = useState(false);
+  const [checking, setChecking] = useState(false);
 
   // Poll for iPhones. A missing Apple driver comes back as a specific error, which drives the driver step.
   const listDevices = useCallback(async () => {
@@ -245,6 +247,19 @@ export function Connect({ error, passwordFor, onDismissError, onCaptureStarted, 
               </li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {connected && Boolean(hello?.features?.includes("export-options")) && (
+        <section className="history" aria-labelledby="check-title">
+          <h3 id="check-title">Check an earlier export</h3>
+          <p className="meta" style={{ marginBottom: 14 }}>
+            See whether the files of an export with an evidence record are still the ones that were saved.
+          </p>
+          <button className="btn btn-quiet" onClick={() => setChecking(true)}>
+            Check an export
+          </button>
+          <VerifyDialog open={checking} onClose={() => setChecking(false)} />
         </section>
       )}
 

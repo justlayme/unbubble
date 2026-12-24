@@ -236,8 +236,9 @@ def test_text_fields_and_what_is_left_out(archive, tmp_path):  # noqa: F811
     whole = save(archive, tmp_path / "all", ["txt"])
     priya = (whole / "Text/Priya Nair.txt").read_text(encoding="utf-8-sig")
     for words in ("Earlier wording of part 1", "        first before", "Note: Part of this message was unsent", "Reaction: ❤️ Priya Nair, 2023-11-20",
-                  "from priya.nair@example.com", "Replying to Priya Nair: last now", "App: Poll", "28 messages written."):
+                  "from priya.nair@example.com", ", Priya Nair: last now", "App: Poll", "28 messages written."):
         assert words in priya, words
+    assert re.search(r"Replying to No\. \d+, Priya Nair: last now", priya)
     with pytest.raises(OptionsError):
         ExportOptions.from_dict({"formats": ["txt"], "settings": {"txt": {"fields": []}}})
 

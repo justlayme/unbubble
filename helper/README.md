@@ -34,6 +34,23 @@ The PDF puts Hebrew and Arabic in reading order and joins Arabic letters. Writin
 
 `exporters/pdf.py` has the settings and what is said, `pdf_layout.py` the pieces of a page, `pdf_text.py` the fonts, and `pdf_file.py` writes each page to the disk as soon as it is full, so that long conversations need no more memory than short ones.
 
+## What an export is for
+
+`PURPOSES` in `options.py` holds the four starting points that the app shows as cards and the command line knows as `--for`:
+
+| `--for` | In the app | Writes |
+| --- | --- | --- |
+| `court` | For court | PDF with the `court` preset, attachments with an index, evidence record |
+| `keep` | Keep a copy | browsable archive, PDF |
+| `spreadsheet` | For a spreadsheet | Excel workbook |
+| `ediscovery` | For e-discovery | RSMF, evidence record |
+
+    unbubble export <archive> --for court --set pdf.exhibit="Exhibit A"
+
+Other options add to a purpose or replace what it says. All formats share the filter, the time zone sentence (`describe.time_zone`), and the number of a message (`describe.MESSAGE_NUMBERS`): `No.` in documents, `message_id` in tables, `id` in the JSON.
+
+An export that is stopped removes its folder. One that fails as a whole, such as on a full disk, is renamed to end in `(not complete)`, and the error says where it is.
+
 ## Choosing what to export
 
 `options.py` has `ExportOptions`: formats, `selection`, attachments, time zone, 12 or 24 hour clock, and a block of settings for each format. The app, the command line and the exporters all use it. It is checked when it is made, and a name or value it doesn't know is an error, never ignored. The time zone is this computer's unless another is chosen, and every export names it.
@@ -114,9 +131,34 @@ finds changed, missing, added and renamed files (`record.py`), and also a list t
 
 To sign the PDFs, set `evidence.sign_certificate` to a `.p12` or `.pfx` file of yours. The password is asked for, or read from `UNBUBBLE_EVIDENCE_SIGN_PASSWORD`. It isn't accepted on the command line or in an options file, and is never saved. `signing.py` uses pyHanko and nothing is sent over the internet, so there is no trusted timestamp. PDFs that somebody sent as attachments aren't signed.
 
+## The app's screens
+
+The interface is in `../web`. `cd web && npm run build:app` builds it into `unbubble/ui`, which isn't committed. It asks the helper for everything it shows (`rpc.py`; the types are in `web/src/connect/protocol.ts`):
+
+| Method | For |
+| --- | --- |
+| `hello` | `features` has `export-options` when the methods below exist. Without it the page shows its older, simple dialog |
+| `archive.find`, `archive.facets`, `archive.counts` | search and filters |
+| `export.formats` | the purposes, formats, and every setting with its type, choices, limits and default |
+| `export.preview` | what an export would save, counted, or an error with `where` it is |
+| `export.preview_pages` | the first pages of the PDF, from the code that writes it (`preview_pdf`). Totals that are only known at the end show as "…" |
+| `export.start`, `job.cancel` | `export.progress`, then `export.saved`, `export.failed` or `export.cancelled`. The last comes when the files are gone |
+| `export.check_folder`, `export.choose_folder`, `export.choose_file` | whether a folder syncs to a cloud, the free space, and the system's own choosers |
+| `export.verify` | checks an export against its evidence record |
+
+- `web/src/exportCopy.ts` has the words for every setting. A test fails when a new setting has none.
+- `web/src/exportChoices.ts` keeps only what differs from the purpose, and remembers it in the browser. Case details, dates, people and chosen messages are never remembered.
+- Each thread has its own connection to an archive (`Archive.con`). With a shared one, two requests at once could block each other for ever.
+- A site that embeds the interface needs `frame-src blob:` in its own Content-Security-Policy for the PDF preview.
+
+To see it with made-up messages:
+
+    python tests/make_fixture.py /tmp/fixture 2000 --edge-cases
+    GM_MOCK_DEVICE=1 GM_MOCK_FIXTURE=/tmp/fixture GM_DATA_DIR=/tmp/data python -m unbubble serve
+
 ## Adding a format
 
-Put a module in `exporters/` that calls `register`. `exporters/registry.py` explains the rest. No list has to be edited.
+Put a module in `exporters/` that calls `register`. `exporters/registry.py` explains the rest. No list has to be edited, except the words for its settings in `web/src/exportCopy.ts`.
 
 ## Command line
 

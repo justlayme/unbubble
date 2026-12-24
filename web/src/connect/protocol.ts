@@ -9,6 +9,8 @@ export interface Hello {
   app: string;
   version: string;
   protocol: number;
+  /** "export-options": the search, selection, previews and options of 1.3. Helpers before it have no list. */
+  features?: string[];
   platform: Platform;
   os_version: string;
   transport: "direct" | "relay";
@@ -304,6 +306,48 @@ export interface FormatInfo {
   presets: Record<string, Record<string, unknown>>;
 }
 
+/** What somebody wants an export for: options to start from. */
+export interface Purpose {
+  name: string;
+  label: string;
+  detail: string;
+  options: Pick<ExportOptions, "formats" | "include_attachments" | "clock" | "settings">;
+}
+
+export interface OptionsCatalog {
+  formats: FormatInfo[];
+  purposes: Purpose[];
+  selection: OptionInfo[];
+  defaults: Required<ExportOptions>;
+}
+
+/** The first pages of a PDF, made by the code that writes it. */
+export interface PdfPreview {
+  /** base64 */
+  pdf: string;
+  pages: number;
+  /** Null when all conversations go into one PDF. */
+  conversation: string | null;
+  /** True when the PDF goes on after these pages. Totals that are only known at its end then show as "…". */
+  more: boolean;
+}
+
+export interface ExportSaved {
+  path: string;
+  formats?: ExportFormat[];
+  problems?: ExportProblem[];
+  problem_count?: number;
+  /** Written, but not as the phone shows it, e.g. with writing that couldn't be drawn. */
+  limits?: ExportProblem[];
+  limit_count?: number;
+  conversations?: number;
+  messages?: number;
+  left_out?: number;
+  /** Attachments that the phone or computer had no file for. */
+  missing_attachments?: number;
+  record?: EvidenceRecord | null;
+}
+
 export interface ExportPlan {
   conversations: number;
   messages: number;
@@ -373,7 +417,7 @@ export type ServerEvent =
   | { event: "capture.failed"; data: HelperErrorData }
   | { event: "capture.cancelled"; data: Record<string, never> }
   | { event: "export.progress"; data: { fraction: number; message: string } }
-  | { event: "export.saved"; data: { path: string; problems?: ExportProblem[]; problem_count?: number; messages?: number; left_out?: number; record?: EvidenceRecord | null } }
+  | { event: "export.saved"; data: ExportSaved }
   | { event: "verify.progress"; data: { fraction: number; message: string } }
   | { event: "export.done"; data: { archive_id: string } }
   | { event: "export.failed"; data: HelperErrorData }
@@ -471,7 +515,7 @@ export interface Methods {
   ];
   "archive.counts": [{ archive_id: string; thread_id?: number }, MessageCounts];
   "archive.numbers": [{ archive_id: string }, PhoneNumber[]];
-  "archive.facets": [{ archive_id: string }, { services: Facet[]; lines: Facet[]; attachments: Facet[] }];
+  "archive.facets": [{ archive_id: string }, { services: Facet[]; /** Null in archives that didn't record them. */ lines: Facet[] | null; attachments: Facet[] }];
   "archive.find": [
     {
       archive_id: string;
@@ -499,9 +543,11 @@ export interface Methods {
     { started: boolean; destination: string },
   ];
   "export.preview": [{ archive_id: string; options?: ExportOptions }, ExportPlan];
-  "export.formats": [Record<string, never>, { formats: FormatInfo[]; selection: OptionInfo[]; defaults: Required<ExportOptions> }];
+  "export.preview_pages": [{ archive_id: string; options?: ExportOptions; pages?: number; thread_id?: number }, PdfPreview];
+  "export.formats": [Record<string, never>, OptionsCatalog];
   /** Checks an export folder or its ZIP. `expect` is the hash that was noted when it was made. */
   "export.verify": [{ path: string; expect?: string }, Verification];
+  "export.choose_file": [{ kind: "certificate" | "zip" }, { path: string | null }];
   "export.reveal": [{ path: string }, { ok: boolean }];
   "export.choose_folder": [{ initial?: string }, { path: string | null; cloud_synced?: boolean }];
   "recording.choose": [Record<string, never>, { path: string | null; name?: string; bytes?: number }];
@@ -514,7 +560,7 @@ export interface Methods {
     { archive_id: string; recorded_at?: string; names?: Record<string, string>; title?: string; edits?: Record<string, string | null> },
     { summary: Summary },
   ];
-  "export.check_folder": [{ path: string }, { path: string; cloud_synced: boolean; exists: boolean }];
+  "export.check_folder": [{ path: string }, { path: string; cloud_synced: boolean; exists: boolean; free?: number | null }];
 }
 export type Method = keyof Methods;
 export type Params<M extends Method> = Methods[M][0];

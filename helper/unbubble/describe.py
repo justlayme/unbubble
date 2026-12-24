@@ -71,7 +71,8 @@ OTHER_COUNTS = {
 
 
 MESSAGE_NUMBERS = ("The number of a message is the same in every format of this export: No. in documents, message_id in tables, id in the "
-                   "JSON. Numbers are given for the whole archive, so some can be missing here.")
+                   "JSON. Numbers are given for the whole archive: some are missing here because they belong to other conversations, "
+                   "to reactions, or to messages the filter left out, and they needn't follow the order of time.")
 
 
 def time_zone(name: str) -> str:

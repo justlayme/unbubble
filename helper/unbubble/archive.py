@@ -14,6 +14,7 @@ import time
 import unicodedata
 import uuid
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
@@ -23,6 +24,12 @@ from .normalize import ARCHIVE_FORMAT
 from .selection import Resolved, Selection, attachment_type, resolve
 from .util import address_key, data_dir, phone_digits
 from .windows_support import stored_file
+
+
+@dataclass
+class _Connection:
+    con: Optional[sqlite3.Connection] = None
+    searches: bool = False  # whether the search index is attached to it
 
 
 class ArchiveTooNew(ValueError):
@@ -49,12 +56,11 @@ class Archive:
         self.dir = archives_root() / archive_id
         if not (self.dir / "manifest.json").exists():
             raise FileNotFoundError(f"No archive {archive_id}")
-        self._con: Optional[sqlite3.Connection] = None
+        self._connections: dict[int, _Connection] = {}  # by thread
         self._version = 0
         self._labels: dict[int, dict[int, str]] = {}
         self._senders: Optional[dict[int, set[int]]] = None
         self._opening = threading.RLock()
-        self._has_index = False
 
     # ---- lifecycle ------------------------------------------------------------------------
 
@@ -114,8 +120,12 @@ class Archive:
 
     @property
     def con(self) -> sqlite3.Connection:
-        with self._opening:  # requests from the page arrive on several threads
-            if self._con is None:
+        """The connection of this thread. Requests from the page arrive on several threads, and they can't
+        share one: while one thread reads a row of it, holding Python's lock and waiting for SQLite's,
+        another can be in `attachment_type`, holding SQLite's and waiting for Python's, for ever."""
+        with self._opening:
+            mine = self._connection()
+            if mine.con is None:
                 con = sqlite3.connect(self.dir / "archive.db", check_same_thread=False)
                 con.row_factory = sqlite3.Row
                 version = con.execute("PRAGMA user_version").fetchone()[0] or 1  # version 1 wrote none
@@ -123,20 +133,23 @@ class Archive:
                     con.close()
                     raise ArchiveTooNew("This archive was made by a newer version of Unbubble. Update Unbubble to open it.")
                 con.create_function("attachment_type", 4, attachment_type, deterministic=True)
-                self._version, self._con = version, con
-            return self._con
+                self._version, mine.con = version, con
+            return mine.con
+
+    def _connection(self) -> "_Connection":
+        # Threads that have ended leave their number, and so their connection, to a new one.
+        return self._connections.setdefault(threading.get_ident(), _Connection())
 
     def open_index(self, progress: Callable[[float], None] = lambda f: None) -> None:
         """Make sure the search can be used. The first time, that reads every message once."""
+        con = self.con
         with self._opening:
-            if self._has_index and self._con is not None:
+            if self._connection().searches:
                 return
-            con = self.con
         path = search_index.ensure(self.dir, progress)
+        con.execute("ATTACH DATABASE ? AS search", (str(path),))
         with self._opening:
-            if not self._has_index:
-                con.execute("ATTACH DATABASE ? AS search", (str(path),))
-                self._has_index = True
+            self._connection().searches = True
 
     @property
     def format_version(self) -> int:
@@ -145,9 +158,11 @@ class Archive:
         return self._version
 
     def close(self) -> None:
-        if self._con is not None:
-            self._con.close()
-            self._con, self._has_index = None, False
+        with self._opening:
+            for c in self._connections.values():
+                if c.con is not None:
+                    c.con.close()
+            self._connections.clear()
 
     @property
     def manifest(self) -> dict:

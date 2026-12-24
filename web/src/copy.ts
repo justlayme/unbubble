@@ -42,6 +42,16 @@ export function explain(code: string, hint?: string, fallback?: string): Explana
       return { title: "Couldn't see your iPhone's videos", body: fallback ?? "Unlock your iPhone and make sure it trusts this PC.", action: { label: "Try again", kind: "retry" } };
     case "bad_selection":
       return { title: "Choose what to save", body: fallback ?? "Pick at least one conversation." };
+    case "nothing_selected":
+      return { title: "No message matches", body: "Nothing was saved. Choose other dates, or fewer filters." };
+    case "bad_query":
+      return { title: "That search can't be read", body: fallback ?? "Check the quotation marks and brackets." };
+    case "bad_options":
+      return { title: "One of the choices doesn't work", body: fallback ?? "Change it and try again." };
+    case "no_record":
+      return { title: "There is no list of hashes there", body: fallback ?? "Choose an export that was saved with an evidence record." };
+    case "timeout":
+      return { title: "That took too long", body: "Unbubble didn't answer in time. Try again.", action: { label: "Try again", kind: "retry" } };
     case "archive_too_new":
       return { title: "Update Unbubble to open this", body: fallback ?? "These messages were saved by a newer version." };
     case "busy":

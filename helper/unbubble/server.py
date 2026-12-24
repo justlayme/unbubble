@@ -157,6 +157,7 @@ async def control_url(request: web.Request) -> web.StreamResponse:
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     "font-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; "
+    "frame-src blob:; "  # the preview of a PDF, made by this helper and shown by the browser
     "connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 )
 

@@ -10,6 +10,7 @@ import asyncio
 import base64
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -110,7 +111,7 @@ def test_the_screen_has_words_for_every_setting():
         pytest.skip("the interface isn't here")
     text = copy.read_text(encoding="utf-8")
     known = set(re.findall(r'^\s*"([a-z]+\.[a-z0-9_]+)":', text, re.M))
-    wanted = {f"{x.name}.{s['name']}" for x in exporters().values() for s in x.settings.describe()} - {"pdf.preset"}
+    wanted = {f"{x.name}.{s['name']}" for x in exporters().values() for s in x.settings.describe()}
     assert wanted == known
 
 
@@ -305,3 +306,38 @@ def test_counts_follow_the_choices(phone):  # noqa: F811
     a = talk(phone)
     found = plan(a, options(selection={"people": ["me"], "start": "2024-03-09"}))
     assert found["messages"] == 3 and found["left_out"] == 4 and T
+
+
+# ---- several requests at once --------------------------------------------------------------------
+
+_AT_ONCE = """
+import sys, threading
+from unbubble.archive import Archive
+from unbubble.clock import Clock
+from unbubble.selection import Selection
+a = Archive(sys.argv[1])
+clock = Clock("UTC")
+work = [a.facets, a.counts, a.threads, a.summary, a.numbers, lambda: a.find(Selection(search="hello"), clock),
+        lambda: a.find(Selection(attachments=("photo",)), clock)]
+failed = []
+def run(f):
+    try:
+        for _ in range(60):
+            f()
+    except BaseException as e:
+        failed.append(repr(e))
+threads = [threading.Thread(target=run, args=(f,), daemon=True) for f in work * 2]
+[t.start() for t in threads]
+[t.join() for t in threads]
+print(failed or "done")
+"""
+
+
+def test_requests_at_the_same_time_dont_block_each_other(phone):  # noqa: F811
+    """The page asks for the counts, the filters and a search at once. In a process of its own,
+    because what this guards against is a deadlock that no thread gets out of."""
+    for n in range(40):
+        phone.attach(phone.add(phone.one, f"pic{n}", "hello there", handle=phone.alex), f"p{n}.jpg")
+    a = talk(phone, 400)
+    done = subprocess.run([sys.executable, "-c", _AT_ONCE, a.id], capture_output=True, text=True, timeout=90, cwd=Path(__file__).parents[1])
+    assert done.stdout.strip() == "done", done.stdout + done.stderr

@@ -14,8 +14,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 import sys
-from pathlib import Path
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Callable
 
 from . import device_store, provenance
 from .archive import Archive

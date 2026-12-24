@@ -151,6 +151,8 @@ class Rpc:
             "app": "Unbubble",
             "version": __version__,
             "protocol": PROTOCOL_VERSION,
+            # What a page can count on beyond the protocol's first version, so that it never has to guess from `version`.
+            "features": ["export-options"],
             "platform": mock.platform_override() or {"darwin": "mac", "win32": "windows"}.get(sys.platform, "linux"),
             "os_version": platform.release(),
             "transport": self.transport,
@@ -545,7 +547,8 @@ class Rpc:
         archive = HUB.archive(archive_id)
         # Say what is wrong now, not after the page has shown a progress bar.
         await asyncio.to_thread(check, chosen)
-        if not (await asyncio.to_thread(plan, archive, chosen))["messages"]:
+        expected = await asyncio.to_thread(plan, archive, chosen)
+        if not expected["messages"]:
             raise NothingSelected(NOTHING)
         dest = Path(destination).expanduser() if destination else default_export_dir()
         loop = asyncio.get_running_loop()
@@ -578,7 +581,7 @@ class Rpc:
             HUB.broadcast("export.saved", {
                 "path": str(result.root), "formats": list(chosen.formats), "messages": result.messages, "conversations": result.threads,
                 "left_out": result.left_out, "problems": problems[:50], "problem_count": len(problems), "limits": limits[:50],
-                "limit_count": len(limits), "record": result.record or None})
+                "limit_count": len(limits), "missing_attachments": expected["attachments"]["missing"], "record": result.record or None})
             return archive_id
 
         self._start_job("export", job())

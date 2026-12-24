@@ -103,7 +103,7 @@ class Settings(Block):
         if self.by_month and self.files == "combined":
             raise OptionsError("a new file for each month needs a PDF for each conversation (files: per_conversation)", "by_month")
         if len(str(self.bates_start)) > self.bates_digits:
-            raise OptionsError(f"must fit in {self.bates_digits} digits, or choose more bates_digits", "bates_start")
+            raise OptionsError(f"must fit in the {self.bates_digits} digits of a Bates number: choose more digits or a lower number", "bates_start")
         for name in ("header", "footer", "exhibit", "bates_prefix"):
             if any(c in getattr(self, name) for c in "\r\n"):
                 raise OptionsError("must be one line", name)
@@ -798,7 +798,7 @@ class _Work:
         elif excerpt:
             rows.append(("Filter", excerpt))
         if self.s.numbered and not self.combined:
-            rows.append(("Numbers", self.about_numbers()))
+            rows.append(("Numbers", describe.MESSAGE_NUMBERS))
         if shown := self.choices():
             rows.append(("In this PDF", shown))
 
@@ -826,12 +826,6 @@ class _Work:
             self.pager.place([Rule(self.look.rule, before=9, after=4)])
         self.pager.set_columns(self.s.columns)
 
-    @staticmethod
-    def about_numbers() -> str:
-        return ("The number of a message is its message_id, the same in every format of this export. Numbers are given for the whole archive: "
-                "some are missing here because they belong to other conversations, to reactions, or to messages the filter left out, and they "
-                "needn't follow the order of time.")
-
     def front_of_all(self, cover: bool) -> None:
         ctx, s = self.ctx, self.s
         total = ctx.archive.totals["messages"]
@@ -841,7 +835,7 @@ class _Work:
             counts += f" ({in_all - total:,} of them in more than one, and shown in each)"
         rows: list[tuple[str, list[str] | str]] = [("Messages", counts), *self.about_source(), *self.about_filter("")]
         if s.numbered:
-            rows.append(("Numbers", self.about_numbers()))
+            rows.append(("Numbers", describe.MESSAGE_NUMBERS))
         size = 26.0 if cover else 20.0
         self.pager.place([self.text(f"Messages from {isolated(self.source)}", size, size * 1.2, self.look.text, bold=True,
                                     before=self.pager.height * 0.06 if cover else 0),
