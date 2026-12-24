@@ -1,14 +1,17 @@
 # Tag v1.2.3 → the Windows installer attached to a GitHub Release. thegreymirror.com's download button
 # points at releases/latest/download/Unbubble-Setup.exe, so that file name must not change.
 name: Release
+# A pull request builds and tries the same installer, without publishing it.
 on:
   push: { tags: ["v*"] }
+  pull_request: { paths: ["helper/**", "web/**", ".github/workflows/release.yml"] }
 
 permissions: { contents: write }
 
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -17,21 +20,31 @@ jobs:
         with: { node-version: 22 }
       - name: Build the app UI, the helper and the installer
         shell: pwsh
-        env: { GM_VERSION: "${{ github.ref_name }}" }
+        env: { GM_VERSION: "${{ github.ref_type == 'tag' && github.ref_name || '' }}" }
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           $env:GM_VERSION = $env:GM_VERSION.TrimStart("v")
           cd web; npm ci; npm run build:app; cd ..\helper
           python -m pip install -e ".[dev]"
+          $version = python -c "import unbubble; print(unbubble.__version__)"
+          if ($env:GM_VERSION -and $env:GM_VERSION -ne $version) { throw "The tag says $env:GM_VERSION, the app says $version" }
+          $env:GM_VERSION = $version
           python -m pytest -q
           python -m PyInstaller --noconfirm --clean packaging\unbubble.spec
           choco install innosetup -y --no-progress
           iscc packaging\windows\installer.iss
+      - name: Install it, use it, remove it
+        shell: pwsh
+        working-directory: helper
+        run: packaging\windows\check-installer.ps1
       # Code signing: add SignPath Foundation (free for open source) or Azure Trusted Signing here.
       - run: Get-FileHash helper\dist\Unbubble-Setup.exe -Algorithm SHA256 | Format-List | Out-File helper\dist\SHA256.txt
         shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with: { name: Unbubble-Setup, path: helper/dist/Unbubble-Setup.exe, retention-days: 7 }
       - uses: softprops/action-gh-release@v2
+        if: github.ref_type == 'tag'
         with:
           files: |
             helper/dist/Unbubble-Setup.exe

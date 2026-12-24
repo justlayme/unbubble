@@ -81,8 +81,9 @@ begin
   begin
     DataDir := ExpandConstant('{localappdata}\Unbubble');
     if DirExists(DataDir) then
-      if MsgBox('Also delete the messages Unbubble copied from your iPhone? ' +
-                'Exports you saved to other folders are not affected.', mbConfirmation, MB_YESNO) = IDYES then
+      { Without anybody to ask (a silent uninstall), the messages stay. }
+      if SuppressibleMsgBox('Also delete the messages Unbubble copied from your iPhone? ' +
+                'Exports you saved to other folders are not affected.', mbConfirmation, MB_YESNO, IDNO) = IDYES then
         DelTree(DataDir, True, True, True);
   end;
 end;

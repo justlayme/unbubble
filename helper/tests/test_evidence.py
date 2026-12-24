@@ -230,11 +230,12 @@ def test_the_log_says_how_it_was_made_and_what_is_missing(phone, tmp_path):
 def test_personal_details_can_be_left_out(phone, tmp_path):
     root = save(read(phone), tmp_path / "out", personal_details=False).root
     everything = b"".join(f.read_bytes() for f in (root / "Evidence").iterdir())
-    folder = json.dumps(str(tmp_path))[1:-1]  # as the manifest writes it, where Windows' \\ is doubled
-    for private in (SERIAL, UDID, NUMBER, IMEI, str(tmp_path), folder):
+    folder = provenance.source_name(tmp_path)  # as the record writes it: from ~ on, and with / on Windows too
+    for private in (SERIAL, UDID, NUMBER, IMEI, folder, str(tmp_path), json.dumps(str(tmp_path))[1:-1], tmp_path.as_posix()):
         assert private.encode() not in everything, private
     assert "Left out by choice: " in log(root) and "iPhone 17 Pro" in log(root)
-    assert "device_withheld" in manifest(root) and folder in json.dumps(manifest(save(read(phone), tmp_path / "out2").root))
+    assert "device_withheld" in manifest(root) and any(
+        f["name"].startswith(folder + "/") for f in manifest(save(read(phone), tmp_path / "out2").root)["sources"]["files"])
 
 
 def test_an_archive_from_before_says_what_is_not_known(tmp_path, data_dir):  # noqa: F811
