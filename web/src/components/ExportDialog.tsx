@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { HelperError, type ExportFormat, type ExportPlan, type OptionsCatalog, type Selection, type Thread } from "../connect/protocol";
 import { explain, type Explanation } from "../copy";
 import {
-  applies, formatInfo, fromPurpose, isUsual, limits, NO_FILTER, purposeOf, recall, remember, rememberedFolder, settingValue, toOptions, toSelection,
-  withSetting, type Choices, type Filter,
+  applies, formatInfo, isCase, isUsual, limits, NO_FILTER, purposeOf, PurposeMemory, recall, remember, rememberedFolder, settingValue, toOptions,
+  toSelection, usualAgain, withSetting, type Choices, type Filter,
 } from "../exportChoices";
 import { CASE_SETTINGS, nameOf, SETTING_GROUPS } from "../exportCopy";
 import { bytes, count, span } from "../format";
@@ -148,6 +148,7 @@ function Choose({ startWith, archiveId, catalog, facets, current, threads, picke
   const wide = useMedia(WIDE);
   const [earlier] = useState(() => (job.name === "failed" || job.name === "stopped" ? draft.current : null));
   const [choices, setChoices] = useState<Choices>(() => earlier?.choices ?? recall(catalog));
+  const [purposes] = useState(() => new PurposeMemory());
   const [scope, setScope] = useState<Scope>(earlier?.scope ?? startWith.scope);
   const [filter, setFilter] = useState<Filter>(earlier?.filter ?? startWith.filter);
   const [moreFilters, setMoreFilters] = useState(() => limits({ ...filter, start: "", end: "" }) > 0);
@@ -194,7 +195,7 @@ function Choose({ startWith, archiveId, catalog, facets, current, threads, picke
   }
 
   const nothing = plan?.messages === 0;
-  const caseFields = has("evidence") || choices.purpose === "court" || choices.purpose === "ediscovery"
+  const caseFields = has("evidence") || isCase(choices.purpose)
     ? CASE_SETTINGS.map((s) => s.split(".") as [ExportFormat, string]).filter(([f]) => has(f)).map(([f, name]) => field(f, name)).filter(Boolean)
     : [];
   const preview = has("pdf") && plan && !nothing && !wrong && (
@@ -229,7 +230,7 @@ function Choose({ startWith, archiveId, catalog, facets, current, threads, picke
             <legend>What is it for?</legend>
             {catalog.purposes.map((p) => (
               <label key={p.name} className="choice">
-                <input type="radio" name="purpose" checked={choices.purpose === p.name} onChange={() => setChoices(recall(catalog, p.name))} />
+                <input type="radio" name="purpose" checked={choices.purpose === p.name} onChange={() => setChoices((c) => purposes.switch(catalog, c, p.name))} />
                 <div>
                   <span>{p.label}</span>
                   <small>{p.detail}</small>
@@ -388,7 +389,7 @@ function Choose({ startWith, archiveId, catalog, facets, current, threads, picke
             {changed && (
               <>
                 You changed the usual choices for “{purposeOf(catalog, choices.purpose).label}”.{" "}
-                <button type="button" className="btn-link" onClick={() => setChoices(fromPurpose(purposeOf(catalog, choices.purpose)))}>
+                <button type="button" className="btn-link" onClick={() => setChoices((c) => usualAgain(catalog, c))}>
                   Put them back
                 </button>
                 .{" "}
@@ -494,7 +495,9 @@ function Summary({ plan, wrong, busy, choices, catalog }: { plan: ExportPlan | n
           )}
           <ul>
             {plan.left_out > 0 && <li>{count(plan.left_out, "other message")} {plan.left_out === 1 ? "is" : "are"} left out by your choices</li>}
-            {plan.undated_left_out > 0 && <li>{count(plan.undated_left_out, "message")} without a date can't be placed between your dates and {plan.undated_left_out === 1 ? "is" : "are"} left out</li>}
+            {(plan.unjudged_lines ?? []).map((line) => (
+              <li key={line}>{line.replace(/\.$/, "")}</li>
+            ))}
             {plan.attachments.missing > 0 && <li>{count(plan.attachments.missing, "attachment")} can't be saved, because {plan.attachments.missing === 1 ? "its file isn't" : "their files aren't"} on this computer. The export says which</li>}
             <li>As {choices.formats.map((f) => formatInfo(catalog, f)?.label ?? f).join(", ") || "nothing yet: choose a format"}</li>
           </ul>
@@ -508,17 +511,19 @@ interface Dest {
   path: string;
   cloud: boolean;
   free: number | null;
+  /** The folder is there. One that somebody chose before may be on a disk that isn't connected now. */
+  exists: boolean;
   choose: () => void;
 }
 
 function useDestination(defaultDir: string): Dest {
-  const [found, setFound] = useState({ path: rememberedFolder() ?? defaultDir, cloud: false, free: null as number | null });
+  const [found, setFound] = useState({ path: rememberedFolder() ?? defaultDir, cloud: false, free: null as number | null, exists: true });
   const path = found.path || defaultDir;
   useEffect(() => {
     if (!path) return;
     let alive = true;
     getClient().call("export.check_folder", { path }).then(
-      (r) => alive && setFound({ path: r.path, cloud: r.cloud_synced, free: r.free ?? null }),
+      (r) => alive && setFound({ path: r.path, cloud: r.cloud_synced, free: r.free ?? null, exists: r.exists }),
       () => {},
     );
     return () => {
@@ -527,11 +532,12 @@ function useDestination(defaultDir: string): Dest {
   }, [path]);
   return {
     ...found,
+    exists: found.exists || path === defaultDir, // Unbubble's own folder is made without a word
     path,
     choose: () =>
       void getClient()
         .call("export.choose_folder", { initial: path }, 30 * 60_000)
-        .then((r) => r.path && setFound({ path: r.path, cloud: Boolean(r.cloud_synced), free: null }), () => {}),
+        .then((r) => r.path && setFound({ path: r.path, cloud: Boolean(r.cloud_synced), free: null, exists: true }), () => {}),
   };
 }
 
@@ -549,6 +555,12 @@ function Destination({ dest, need }: { dest: Dest; need: number }) {
           Change…
         </button>
       </div>
+      {!dest.exists && (
+        <p className="notice" role="note">
+          <strong>This folder isn't there now</strong>
+          Unbubble will make it. If it is on another disk, connect that first.
+        </p>
+      )}
       {dest.cloud && (
         <p className="notice" role="note">
           <strong>This folder syncs to the cloud</strong>

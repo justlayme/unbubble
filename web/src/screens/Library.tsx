@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HelperError, type FindPage, type OptionsCatalog, type SearchHit, type Selection, type Summary, type Thread } from "../connect/protocol";
-import { explain } from "../copy";
+import { explain, type Explanation } from "../copy";
 import { limits, NO_FILTER, toSelection, type Filter } from "../exportChoices";
 import { count, span, threadDate } from "../format";
 import { getClient, useConnectStatus } from "../useHelper";
@@ -8,6 +8,7 @@ import { useExportJob } from "../useExportJob";
 import { Conversation } from "../components/Conversation";
 import { ExportDialog, type StartWith } from "../components/ExportDialog";
 import { DateFields, FilterFields, type Facets } from "../components/FilterFields";
+import { Notice } from "../components/Notice";
 import { LegacyExportDialog } from "../components/LegacyExportDialog";
 
 export interface UploadPayload {
@@ -19,6 +20,8 @@ export interface UploadPayload {
 interface Props {
   archiveId: string;
   onBack: () => void;
+  /** Come here for the export that runs or ended, not only for the messages. */
+  showExport?: boolean;
   onUpload?: (payload: UploadPayload) => void | Promise<void>;
   uploadLabel?: string;
 }
@@ -36,6 +39,7 @@ function Snippet({ text }: { text: string }) {
 /** One letter finds nearly everything, except where a letter is a word. */
 const searchable = (q: string) => q.length > 1 || /[^\u0000-\u024f]/.test(q);
 const PAGE = 100;
+const NONE: Thread[] = [];
 
 interface Results {
   hits: SearchHit[];
@@ -103,12 +107,14 @@ function useResults(archiveId: string, filter: Filter, threadId: number | null, 
 
 type Picking = "conversations" | "messages";
 
-export function Library({ archiveId, onBack, onUpload, uploadLabel = "Upload" }: Props) {
+export function Library({ archiveId, onBack, showExport, onUpload, uploadLabel = "Upload" }: Props) {
   const client = getClient();
   const status = useConnectStatus();
   const full = status.state === "connected" && Boolean(status.hello.features?.includes("export-options"));
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [threads, setThreads] = useState<Thread[]>([]);
+  const [threads, setThreads] = useState<Thread[] | null>(null);
+  const [loadError, setLoadError] = useState<Explanation | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<Thread | null>(null);
   const [anchor, setAnchor] = useState<number | null>(null);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
@@ -133,33 +139,60 @@ export function Library({ archiveId, onBack, onUpload, uploadLabel = "Upload" }:
   const searching = limits(filter) > 0;
 
   useEffect(() => {
-    client.call("archive.summary", { archive_id: archiveId }).then(setSummary, () => {});
+    let alive = true;
+    // Whatever can't be read is said once. An empty list would look as if there were no messages.
+    const failed = (e: unknown) =>
+      alive && setLoadError((was) => was ?? (e instanceof HelperError ? explain(e.code, e.data.hint, e.message) : explain("internal", undefined, String(e))));
+    setLoadError(null);
+    client.call("archive.summary", { archive_id: archiveId }).then((s) => alive && setSummary(s), failed);
     client.call("archive.threads", { archive_id: archiveId }).then((t) => {
+      if (!alive) return;
       setThreads(t);
       if (window.matchMedia("(min-width: 761px)").matches) setSelected((s) => s ?? t[0] ?? null);
-    }, () => {});
-  }, [client, archiveId]);
+    }, failed);
+    if (full) {
+      client.call("export.formats", {}).then((c) => alive && setCatalog(c), failed);
+      Promise.all([client.call("archive.counts", { archive_id: archiveId }), client.call("archive.facets", { archive_id: archiveId })]).then(
+        ([counts, f]) =>
+          alive && setFacets({ people: counts.people.filter((p) => p.messages > 0), you: counts.you, services: f.services, lines: f.lines ?? [], attachments: f.attachments }),
+        failed,
+      );
+    }
+    return () => {
+      alive = false;
+    };
+  }, [client, archiveId, full, attempt]);
 
+  // Once: whoever closes the dialog wants to be here.
+  const shown = useRef(!showExport);
   useEffect(() => {
-    if (!full) return;
-    client.call("export.formats", {}).then(setCatalog, () => {});
-    Promise.all([client.call("archive.counts", { archive_id: archiveId }), client.call("archive.facets", { archive_id: archiveId })]).then(
-      ([counts, f]) => setFacets({ people: counts.people.filter((p) => p.messages > 0), you: counts.you, services: f.services, lines: f.lines ?? [], attachments: f.attachments }),
-      () => {},
-    );
-  }, [client, archiveId, full]);
+    if (shown.current || !catalog || job.name === "idle") return;
+    shown.current = true;
+    setExporting({ scope: "all", filter: NO_FILTER });
+  }, [catalog, job.name]);
 
+  const all = threads ?? NONE;
   const matching = useMemo(() => {
     const q = query.toLowerCase();
-    if (!q) return inUse ? [] : threads;
-    return threads.filter(
+    if (!q) return inUse ? [] : all;
+    return all.filter(
       (t) => t.title.toLowerCase().includes(q) || t.participants.some((p) => p.addresses.some((a) => a.toLowerCase().includes(q))),
     );
-  }, [threads, query, inUse]);
+  }, [all, query, inUse]);
 
-  function save(scope?: StartWith["scope"], from: Filter = NO_FILTER) {
-    if (full) setExporting({ scope: scope ?? "all", filter: from });
+  function save(scope: StartWith["scope"], from: Filter = NO_FILTER) {
+    if (full) setExporting({ scope, filter: from });
     else setLegacyOpen(true);
+  }
+
+  // What was looked for, as the helper read it. A name that only finds conversations isn't words to filter messages by.
+  const found = (): Filter => ({ ...filter, search: results?.total ? (results.selection?.search ?? "") : "" });
+
+  /** The main button starts with what is ticked and filtered on this screen. It can be changed in the dialog. */
+  function saveWhatIsHere() {
+    if (picking === "messages" ? pickedMessages.size : !pickedThreads.size && pickedMessages.size) save("messages");
+    else if (pickedThreads.size) save("threads", found());
+    else save(threadId !== null ? "current" : "all", found());
   }
 
   const togglePicked = (t: Thread) =>
@@ -240,7 +273,7 @@ export function Library({ archiveId, onBack, onUpload, uploadLabel = "Upload" }:
               </button>
             </>
           )}
-          <button className="btn btn-primary" disabled={full && !catalog} onClick={() => save()}>
+          <button className="btn btn-primary" disabled={!threads || (full && !catalog)} onClick={saveWhatIsHere}>
             {!full || job.name === "idle" || job.name === "stopped"
               ? "Save to this computer"
               : job.name === "running"
@@ -253,6 +286,14 @@ export function Library({ archiveId, onBack, onUpload, uploadLabel = "Upload" }:
       </header>
 
       <div className="lib-panels">
+        {loadError && (
+          <div className="lib-error">
+            <Notice explanation={loadError} onRetry={() => setAttempt((n) => n + 1)} />
+            <button className="btn btn-quiet" onClick={onBack}>
+              Back to all exports
+            </button>
+          </div>
+        )}
         {filtersOpen && (
           <section id="filters" className="filter-panel" aria-label="Filters">
             <DateFields filter={filter} onChange={setFilter} error={error} />
@@ -323,7 +364,7 @@ export function Library({ archiveId, onBack, onUpload, uploadLabel = "Upload" }:
         )}
       </div>
 
-      <div className="lib-body">
+      <div className="lib-body" hidden={!threads && loadError !== null}>
         <nav className="threads" aria-label="Conversations">
           {query && matching.length > 0 && <div className="group-label">{count(matching.length, "conversation")}</div>}
           <ul>
@@ -369,7 +410,7 @@ export function Library({ archiveId, onBack, onUpload, uploadLabel = "Upload" }:
                     <button
                       className="btn-link"
                       disabled={!catalog}
-                      onClick={() => save(threadId !== null ? "current" : "all", { ...filter, search: results.selection?.search ?? "" })}
+                      onClick={() => save(threadId !== null ? "current" : "all", found())}
                     >
                       Save these
                     </button>
@@ -390,7 +431,7 @@ export function Library({ archiveId, onBack, onUpload, uploadLabel = "Upload" }:
                     <button
                       aria-current={anchor === h.id}
                       onClick={() => {
-                        setSelected(threads.find((t) => t.id === h.thread_id) ?? null);
+                        setSelected(all.find((t) => t.id === h.thread_id) ?? null);
                         setAnchor(h.id);
                       }}
                     >
@@ -453,7 +494,7 @@ export function Library({ archiveId, onBack, onUpload, uploadLabel = "Upload" }:
           catalog={catalog}
           facets={facets}
           current={selected}
-          threads={threads}
+          threads={all}
           pickedThreads={threadIds}
           pickedMessages={messageIds}
           job={job}
@@ -462,7 +503,7 @@ export function Library({ archiveId, onBack, onUpload, uploadLabel = "Upload" }:
         />
       )}
       {!full && summary && (
-        <LegacyExportDialog open={legacyOpen} archiveId={archiveId} current={selected} totalThreads={threads.length} onClose={() => setLegacyOpen(false)} />
+        <LegacyExportDialog open={legacyOpen} archiveId={archiveId} current={selected} totalThreads={all.length} onClose={() => setLegacyOpen(false)} />
       )}
     </div>
   );

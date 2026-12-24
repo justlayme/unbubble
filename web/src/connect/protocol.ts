@@ -17,8 +17,12 @@ export interface Hello {
   /** Apple's iPhone driver (always ready outside Windows). */
   drivers: DriverStatus;
   export_dir: string;
-  job: { kind: "capture" | "export" | "recording"; last: ServerEvent | null } | null;
+  job: { kind: "capture" | "export" | "recording"; last: ServerEvent | null; /** Asked to stop, and clearing up. */ stopping?: boolean } | null;
+  /** How the last export ended, until `export.acknowledge` says that somebody has seen it. */
+  last_export?: LastExport | null;
 }
+
+export type LastExport = { id: string } & Extract<ServerEvent, { event: "export.saved" | "export.failed" | "export.cancelled" }>;
 
 export interface DriverStatus {
   installed: boolean;
@@ -171,6 +175,10 @@ export interface Message {
   notice: "undecodable" | "damaged_text" | "empty" | "spaces" | null;
   /** Plain sentences explaining anything unusual, ready to show. */
   notes: string[];
+  /** Screen recordings: set when somebody changed the words, with what was read at first. */
+  corrected?: { read_as: string | null };
+  /** Screen recordings: the words above this part of the conversation that its time comes from. */
+  time_heading?: string;
   chat_guids?: string[] | null;
   also_in_threads?: number[] | null;
   is_audio: boolean;
@@ -346,6 +354,11 @@ export interface ExportSaved {
   /** Attachments that the phone or computer had no file for. */
   missing_attachments?: number;
   record?: EvidenceRecord | null;
+  /** The formats that lack something, as "Plain text: 2 of 7 messages, 1 of 2 conversations". */
+  incomplete?: string[];
+  archive_id?: string;
+  /** For `export.acknowledge`. */
+  export_id?: string;
 }
 
 export interface ExportPlan {
@@ -353,6 +366,8 @@ export interface ExportPlan {
   messages: number;
   left_out: number;
   undated_left_out: number;
+  /** Messages that were left out because the archive doesn't say what a filter asks about, in sentences. */
+  unjudged_lines?: string[];
   attachments: { on_device: number; missing: number; bytes: number; included: boolean };
   /** The filter in sentences, as the export will show it. */
   filter: string[];
@@ -392,6 +407,14 @@ export interface EvidenceRecord {
 /** Lists hold at most 200 entries; `counts` has the whole number of each. */
 export interface Verification {
   ok: boolean;
+  /** The result in one sentence, which never says more than was checked. */
+  headline: string;
+  /** What the hash that was given says, or what can't be known without one. */
+  about_hash: string;
+  /** Every listed file is here and the same, and no other is. */
+  files_match: boolean;
+  /** What the given hash belongs to: the list, the ZIP, or neither. */
+  fits: "list" | "package" | "neither" | null;
   path: string;
   listed: number;
   matching: number;
@@ -420,8 +443,8 @@ export type ServerEvent =
   | { event: "export.saved"; data: ExportSaved }
   | { event: "verify.progress"; data: { fraction: number; message: string } }
   | { event: "export.done"; data: { archive_id: string } }
-  | { event: "export.failed"; data: HelperErrorData }
-  | { event: "export.cancelled"; data: Record<string, never> }
+  | { event: "export.failed"; data: HelperErrorData & { export_id?: string } }
+  | { event: "export.cancelled"; data: { export_id?: string } }
   | { event: "recording.progress"; data: { fraction: number; message: string } }
   | { event: "recording.event"; data: RecordingEvent }
   | { event: "recording.done"; data: { archive_id: string; summary: Summary } }
@@ -547,6 +570,10 @@ export interface Methods {
   "export.formats": [Record<string, never>, OptionsCatalog];
   /** Checks an export folder or its ZIP. `expect` is the hash that was noted when it was made. */
   "export.verify": [{ path: string; expect?: string }, Verification];
+  /** Helpers with the feature "verify-cancel". */
+  "export.verify_cancel": [Record<string, never>, { ok: boolean }];
+  /** Helpers with the feature "last-export": somebody has seen how this export ended. */
+  "export.acknowledge": [{ export_id: string }, { ok: boolean }];
   "export.choose_file": [{ kind: "certificate" | "zip" }, { path: string | null }];
   "export.reveal": [{ path: string }, { ok: boolean }];
   "export.choose_folder": [{ initial?: string }, { path: string | null; cloud_synced?: boolean }];

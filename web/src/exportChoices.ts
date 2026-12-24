@@ -107,11 +107,50 @@ export function applies(catalog: OptionsCatalog, c: Choices, format: ExportForma
   return "is" in when ? other === when.is : Boolean(other);
 }
 
+/** The settings of a case or a person that were typed in: what an export says about itself, not how it looks. */
+function caseDetails(settings: Settings, own: boolean): Settings {
+  const out: Settings = {};
+  for (const [f, values] of Object.entries(settings) as [ExportFormat, Values][]) {
+    const kept = Object.entries(values ?? {}).filter(([key]) => NOT_REMEMBERED.has(`${f}.${key}`) === own);
+    if (kept.length) out[f] = Object.fromEntries(kept);
+  }
+  return out;
+}
+
+function merged(...all: Settings[]): Settings {
+  const out: Settings = {};
+  for (const s of all) for (const [f, values] of Object.entries(s) as [ExportFormat, Values][]) out[f] = { ...out[f], ...values };
+  return out;
+}
+
+/** Purposes that are about a case, and so ask for its details. */
+export const isCase = (purpose: string) => purpose === "court" || purpose === "ediscovery";
+
+/** What was chosen and typed for each purpose while the dialog is open, so that looking at another one loses
+ *  nothing. It lives in memory only: see `remember` for what is kept. */
+export class PurposeMemory {
+  private readonly chosen = new Map<string, Choices>();
+  private typed: Settings = {};
+
+  /** Go from one purpose to another. The details of a case come along to every purpose that asks for them. */
+  switch(catalog: OptionsCatalog, from: Choices, to: string): Choices {
+    this.chosen.set(from.purpose, from);
+    if (isCase(from.purpose)) this.typed = caseDetails(from.settings, true);
+    const next = this.chosen.get(to) ?? recall(catalog, to);
+    return isCase(to) ? { ...next, settings: merged(caseDetails(next.settings, false), this.typed) } : next;
+  }
+}
+
+/** The usual choices of the purpose again. What was typed about the case isn't a choice, and stays. */
+export function usualAgain(catalog: OptionsCatalog, c: Choices): Choices {
+  return { ...fromPurpose(purposeOf(catalog, c.purpose)), settings: caseDetails(c.settings, true) };
+}
+
 export function isUsual(catalog: OptionsCatalog, c: Choices): boolean {
   const p = fromPurpose(purposeOf(catalog, c.purpose));
   return (
     [...c.formats].sort().join() === [...p.formats].sort().join() && c.include_attachments === p.include_attachments && c.clock === p.clock &&
-    c.time_zone === null && Object.values(c.settings).every((s) => Object.keys(s ?? {}).length === 0)
+    c.time_zone === null && Object.values(caseDetails(c.settings, false)).every((s) => Object.keys(s ?? {}).length === 0)
   );
 }
 
@@ -189,11 +228,7 @@ export function recall(catalog: OptionsCatalog, name?: string): Choices {
 
 /** Never the messages, dates or people chosen, nor what belongs to one case (NOT_REMEMBERED). */
 export function remember(c: Choices, folder?: string): void {
-  const settings: Settings = {};
-  for (const [f, values] of Object.entries(c.settings) as [ExportFormat, Values][]) {
-    const kept = Object.entries(values).filter(([key]) => !NOT_REMEMBERED.has(`${f}.${key}`));
-    if (kept.length) settings[f] = Object.fromEntries(kept);
-  }
+  const settings = caseDetails(c.settings, false);
   const saved = read();
   try {
     localStorage.setItem(KEY, JSON.stringify({

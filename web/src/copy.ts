@@ -53,7 +53,19 @@ export function explain(code: string, hint?: string, fallback?: string): Explana
     case "timeout":
       return { title: "That took too long", body: "Unbubble didn't answer in time. Try again.", action: { label: "Try again", kind: "retry" } };
     case "archive_too_new":
-      return { title: "Update Unbubble to open this", body: fallback ?? "These messages were saved by a newer version." };
+      return { title: "Update Unbubble to open this", body: "These messages were saved by a newer version of Unbubble than this one. They are all still there." };
+    case "archive_damaged":
+      return {
+        title: "These messages can't be read",
+        body: "The copy on this computer is damaged. Nothing on your iPhone is affected: go back and export from it again. If you have a backup of this computer, the copy in it may still be whole.",
+        action: { label: "Try again", kind: "retry" },
+      };
+    case "archive_in_use":
+      return { title: "An export is reading these messages", body: "Wait for it to finish, or stop it. Then they can be deleted." };
+    case "not_found":
+      return { title: "It isn't there any more", body: "It may have been moved or deleted." };
+    case "bad_destination":
+      return { title: "Nothing can be saved in that folder", body: `${(fallback ?? "It can't be used").replace(/\.$/, "")}. Choose another folder.` };
     case "busy":
       return { title: "Another export is running", body: "Wait for it to finish, then try again." };
     case "disconnected":

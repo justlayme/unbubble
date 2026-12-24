@@ -14,7 +14,7 @@ type View =
   | { name: "connect" }
   | { name: "capture"; state: CaptureState; udid?: string }
   | { name: "recording"; resume?: boolean }
-  | { name: "library"; archiveId: string };
+  | { name: "library"; archiveId: string; showExport?: boolean };
 
 export interface UnbubbleAppProps {
   /**
@@ -168,7 +168,7 @@ export function UnbubbleApp({ onUpload, uploadLabel = "Upload", onBack, brand }:
               state: { name: info.name, phase: "trust", fraction: 0, message: "Starting", incremental: false },
             })
           }
-          onOpenArchive={(id) => go({ name: "library", archiveId: id })}
+          onOpenArchive={(id, showExport) => go({ name: "library", archiveId: id, showExport })}
           onRecording={() => go({ name: "recording" })}
         />
       )}
@@ -191,7 +191,7 @@ export function UnbubbleApp({ onUpload, uploadLabel = "Upload", onBack, brand }:
       )}
       {view.name === "capture" && <Capture state={view.state} onCancel={() => void getClient().call("job.cancel", {})} />}
       {view.name === "library" && (
-        <Library archiveId={view.archiveId} onBack={() => go({ name: "connect" })} onUpload={onUpload} uploadLabel={uploadLabel} />
+        <Library archiveId={view.archiveId} showExport={view.showExport} onBack={() => go({ name: "connect" })} onUpload={onUpload} uploadLabel={uploadLabel} />
       )}
     </div>
   );

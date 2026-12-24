@@ -4,6 +4,7 @@ import { HelperError, type ArchiveInfo, type Device, type Hello, type ServerEven
 import { HOST, SOURCE_URL, WINDOWS_DOWNLOAD } from "../config";
 import { explain, type Explanation } from "../copy";
 import { ago, count, fmtShort, span } from "../format";
+import { useExportJob } from "../useExportJob";
 import { getClient, useConnectStatus, useHelperEvents, usePoll } from "../useHelper";
 import { Notice } from "../components/Notice";
 import { PasswordDialog } from "../components/PasswordDialog";
@@ -14,7 +15,7 @@ interface Props {
   passwordFor: string | null;
   onDismissError: () => void;
   onCaptureStarted: (info: { name: string; udid: string }) => void;
-  onOpenArchive: (id: string) => void;
+  onOpenArchive: (id: string, showExport?: boolean) => void;
   onNeedPassword: (udid: string | null) => void;
   onRecording: () => void;
   onBack?: () => void;
@@ -34,6 +35,8 @@ export function Connect({ error, passwordFor, onDismissError, onCaptureStarted, 
   const [archives, setArchives] = useState<ArchiveInfo[]>([]);
   const [starting, setStarting] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [archiveError, setArchiveError] = useState<Explanation | null>(null);
+  const [job] = useExportJob();
 
   // Poll for iPhones. A missing Apple driver comes back as a specific error, which drives the driver step.
   const listDevices = useCallback(async () => {
@@ -52,7 +55,7 @@ export function Connect({ error, passwordFor, onDismissError, onCaptureStarted, 
 
   useEffect(() => {
     if (!connected) return;
-    client.call("archives.list", {}).then(setArchives, () => {});
+    client.call("archives.list", {}).then(setArchives, (e) => e instanceof HelperError && setArchiveError(explain(e.code, undefined, e.message)));
   }, [client, connected]);
 
   useHelperEvents(
@@ -94,8 +97,13 @@ export function Connect({ error, passwordFor, onDismissError, onCaptureStarted, 
 
   async function removeArchive(a: ArchiveInfo) {
     if (!confirm(`Delete the export of ${a.device_name ?? a.label} from ${fmtShort(a.created)}? Files you saved to other folders aren't affected.`)) return;
-    await client.call("archive.delete", { archive_id: a.id });
-    setArchives((list) => list.filter((x) => x.id !== a.id));
+    setArchiveError(null);
+    try {
+      await client.call("archive.delete", { archive_id: a.id });
+      setArchives((list) => list.filter((x) => x.id !== a.id));
+    } catch (e) {
+      setArchiveError(e instanceof HelperError ? explain(e.code, undefined, e.message) : explain("internal", undefined, String(e)));
+    }
   }
 
   const steps = [
@@ -103,11 +111,24 @@ export function Connect({ error, passwordFor, onDismissError, onCaptureStarted, 
     { label: "Plug in your iPhone", detail: "Any Lightning or USB‑C cable that can carry data.", done: Boolean(device) },
     { label: "Unlock it and tap Trust", detail: "Your iPhone may also ask for its passcode once the export starts.", done: device?.state === "ready" },
   ];
+  // Any of them can show how the export goes. The messages it was made from may be deleted by now.
+  const exportOf = (archives.find((a) => "archiveId" in job && a.id === job.archiveId) ?? archives[0])?.id;
   const nowIndex = steps.findIndex((s) => !s.done);
   const shownError = error ?? deviceError;
 
   return (
     <>
+      {/* The result waits here for whoever closed the page while it was saved. */}
+      {connected && exportOf && (job.name === "running" || job.name === "saved" || job.name === "failed") && (
+        <div className="notice waiting" role="status" data-tone={job.name === "failed" ? "error" : undefined}>
+          <span>
+            {job.name === "running" ? `Saving, ${Math.floor(job.fraction * 100)}%` : job.name === "saved" ? "Your last export was saved" : "Your last export didn't finish"}
+          </span>
+          <button className="btn btn-quiet" onClick={() => onOpenArchive(exportOf, true)}>
+            {job.name === "running" ? "Show it" : job.name === "saved" ? "See the result" : "See why"}
+          </button>
+        </div>
+      )}
       <main className="stage">
         <section className="lede">
           {onBack && (
@@ -223,9 +244,10 @@ export function Connect({ error, passwordFor, onDismissError, onCaptureStarted, 
         </section>
       </main>
 
-      {connected && archives.length > 0 && (
+      {connected && (archives.length > 0 || archiveError) && (
         <section className="history" aria-labelledby="history-title">
           <h3 id="history-title">Your exports</h3>
+          {archiveError && <Notice explanation={{ ...archiveError, action: undefined }} />}
           <ul>
             {archives.map((a) => (
               <li key={a.id}>

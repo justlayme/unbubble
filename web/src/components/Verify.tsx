@@ -7,27 +7,45 @@ import { Notice } from "./Notice";
 
 type State = { name: "idle" } | { name: "checking"; fraction: number; message: string } | { name: "found"; found: Verification } | { name: "failed"; explanation: Explanation };
 
-/** Runs a check of the files in an export against its list of hashes. */
-export function useVerify(): [State, (path: string, expect?: string) => Promise<void>] {
+/** Runs a check of the files in an export against its list of hashes. `clear` forgets the result, and stops a
+ *  check that still runs: what it finds would be about something that isn't on the screen any more. */
+export function useVerify(): { state: State; check: (path: string, expect?: string) => Promise<void>; clear: () => void } {
   const [state, setState] = useState<State>({ name: "idle" });
+  const turn = useRef(0);
+  const running = useRef(false);
   useHelperEvents(
     useCallback((e: ServerEvent) => {
       if (e.event === "verify.progress") setState((s) => (s.name === "checking" ? { name: "checking", ...e.data } : s));
     }, []),
   );
-  const check = useCallback(async (path: string, expect?: string) => {
-    setState({ name: "checking", fraction: 0, message: "Reading the list of hashes" });
-    try {
-      setState({ name: "found", found: await getClient().call("export.verify", { path, ...(expect && { expect }) }, 24 * 3600_000) });
-    } catch (e) {
-      if (e instanceof HelperError)
-        setState({
-          name: "failed",
-          explanation: e.code === "bad_options" ? { title: "That isn't a SHA-256", body: e.message } : explain(e.code, undefined, e.message),
-        });
-    }
+  const stop = useCallback(() => {
+    turn.current++;
+    if (!running.current) return;
+    running.current = false;
+    const { status } = getClient();
+    if (status.state === "connected" && status.hello.features?.includes("verify-cancel")) void getClient().call("export.verify_cancel", {}).catch(() => {});
   }, []);
-  return [state, check];
+  const clear = useCallback(() => {
+    stop();
+    setState({ name: "idle" });
+  }, [stop]);
+  useEffect(() => stop, [stop]);
+  const check = useCallback(async (path: string, expect?: string) => {
+    const mine = ++turn.current;
+    running.current = true;
+    setState({ name: "checking", fraction: 0, message: "Reading the list of hashes" });
+    let next: State;
+    try {
+      next = { name: "found", found: await getClient().call("export.verify", { path, ...(expect && { expect }) }, 24 * 3600_000) };
+    } catch (e) {
+      const err = e instanceof HelperError ? e : new HelperError({ code: "internal", message: String(e) });
+      next = { name: "failed", explanation: err.code === "bad_options" ? { title: "That isn't a SHA-256", body: err.message } : explain(err.code, undefined, err.message) };
+    }
+    if (mine !== turn.current) return;
+    running.current = false;
+    setState(next);
+  }, []);
+  return { state, check, clear };
 }
 
 const KINDS = [
@@ -35,6 +53,7 @@ const KINDS = [
   ["missing", "missing"],
   ["added", "not in the list"],
   ["renamed", "renamed"],
+  ["system_files", "that computers add by themselves, not in the list and not counted as a difference"],
 ] as const;
 
 export function VerifyResult({ state }: { state: State }) {
@@ -54,17 +73,24 @@ export function VerifyResult({ state }: { state: State }) {
     kind === "renamed" ? f.renamed.map((r) => `${r.from}, now ${r.to}`) : kind === "changed" ? f.changed.map((c) => `${c.path}: ${c.reason}`) : f[kind];
   return (
     <div className="notice" role="status" data-tone={f.ok ? undefined : "error"}>
-      <strong>{f.ok ? `All ${count(f.listed, "file")} match the list` : "These files aren't the ones the list was made from"}</strong>
-      {f.ok
-        ? "Nothing was changed, added, renamed or removed since the list was made."
-        : `${count(f.matching, "file")} of ${f.listed.toLocaleString()} match.`}
-      {f.as_expected === true && " The SHA-256 of the list is the expected one."}
-      {f.as_expected === null && f.ok && " This can't show who made the list. For that, compare its SHA-256 with the one noted when the export was made."}
-      {f.as_expected === false && (
-        <p>
-          <b>The SHA-256 is not the one you gave.</b> The list of this export has <code>{f.record_sha256}</code>.
-        </p>
-      )}
+      <strong>{f.headline}</strong>
+      <p>{f.about_hash}</p>
+      <dl className="checked">
+        <dt>Checked</dt>
+        <dd className="path">{f.path}</dd>
+        <dt>SHA-256 of the list in it</dt>
+        <dd>
+          <code>{f.record_sha256}</code>
+        </dd>
+        {f.package_sha256 && (
+          <>
+            <dt>SHA-256 of the ZIP</dt>
+            <dd>
+              <code>{f.package_sha256}</code>
+            </dd>
+          </>
+        )}
+      </dl>
       {f.record_problems.map((p) => (
         <p key={p}>{p}</p>
       ))}
@@ -81,7 +107,6 @@ export function VerifyResult({ state }: { state: State }) {
           </ul>
         </details>
       ))}
-      {f.counts.system_files > 0 && <p>{count(f.counts.system_files, "file")} that computers add by themselves, such as .DS_Store, didn't count.</p>}
     </div>
   );
 }
@@ -91,20 +116,32 @@ export function VerifyDialog({ open, onClose }: { open: boolean; onClose: () => 
   const ref = useRef<HTMLDialogElement>(null);
   const [path, setPath] = useState("");
   const [expect, setExpect] = useState("");
-  const [state, check] = useVerify();
+  const { state, check, clear } = useVerify();
 
   useEffect(() => {
     if (open && !ref.current?.open) ref.current?.showModal();
   }, [open]);
 
+  const pick = (chosen: string) => {
+    clear(); // a result is about the files and the hash it was asked for
+    setPath(chosen);
+  };
   const choose = (what: "folder" | "zip") => {
     const asked =
       what === "folder" ? getClient().call("export.choose_folder", {}, 30 * 60_000) : getClient().call("export.choose_file", { kind: "zip" }, 30 * 60_000);
-    void asked.then((r) => r.path && setPath(r.path), () => {});
+    void asked.then((r) => r.path && pick(r.path), () => {});
   };
 
   return (
-    <dialog ref={ref} className="sheet" onClose={onClose} aria-labelledby="verify-title">
+    <dialog
+      ref={ref}
+      className="sheet"
+      aria-labelledby="verify-title"
+      onClose={() => {
+        clear();
+        onClose();
+      }}
+    >
       <form
         className="sheet-body"
         onSubmit={(e) => {
@@ -130,7 +167,17 @@ export function VerifyDialog({ open, onClose }: { open: boolean; onClose: () => 
         </div>
         <div className="setting">
           <label htmlFor="verify-expect">SHA-256 that was noted, if there is one</label>
-          <input id="verify-expect" className="field mono" autoComplete="off" spellCheck={false} value={expect} onChange={(e) => setExpect(e.target.value)} />
+          <input
+            id="verify-expect"
+            className="field mono"
+            autoComplete="off"
+            spellCheck={false}
+            value={expect}
+            onChange={(e) => {
+              clear();
+              setExpect(e.target.value);
+            }}
+          />
         </div>
         <VerifyResult state={state} />
         <div className="sheet-actions">

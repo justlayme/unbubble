@@ -54,17 +54,29 @@ export function ExportResult({ result, platform, onAgain, onDone }: { result: Ex
   const limits = result.limits ?? [];
   const limitCount = result.limit_count ?? limits.length;
   const record = result.record;
-  const [verified, verify] = useVerify();
+  const { state: verified, check: verify } = useVerify();
+  const incomplete = result.incomplete ?? [];
   const folderWord = platform === "windows" ? "File Explorer" : platform === "mac" ? "Finder" : "your files";
   return (
     <div className="sheet-body">
       <h2 id="export-title" tabIndex={-1} data-focus>
-        {problemCount ? "Saved, with gaps" : "Saved"}
+        {problemCount || incomplete.length ? "Saved, with gaps" : "Saved"}
       </h2>
       <p>
-        {count(result.messages, "message")} in {count(result.conversations, "conversation")}.
+        {count(result.messages, "message")} in {count(result.conversations, "conversation")}
+        {incomplete.length ? " were chosen, but not every format has all of them." : "."}
         {result.left_out ? ` Your choices left out ${count(result.left_out, "other message")}.` : ""}
       </p>
+      {incomplete.length > 0 && (
+        <div className="notice" data-tone="error" role="note">
+          <strong>What was written</strong>
+          <ul>
+            {incomplete.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {Boolean(result.missing_attachments) && (
         <p>
           {count(result.missing_attachments, "attachment")} couldn't be included, because {result.missing_attachments === 1 ? "its file wasn't" : "their files weren't"} on the
