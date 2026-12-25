@@ -48,7 +48,15 @@ details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px 
 .related{display:grid;gap:.6rem;padding:0;list-style:none}.related a{display:block;padding:.9rem 1rem;border:1px solid var(--line);text-decoration:none}.related span{color:var(--paper-dim)}.related span.mono{color:var(--paper)}.related a:hover{border-color:var(--signal)}
 footer{margin-top:4rem;padding:2rem 0;border-top:1px solid var(--line);color:var(--mute)}footer .wrap{display:flex;flex-wrap:wrap;gap:0 1rem;justify-content:space-between;align-items:baseline}footer .wrap>span+span{display:flex;flex-wrap:wrap;gap:0 1.2rem}footer a{display:inline-flex;align-items:center;min-height:44px;padding:.5rem 0;text-decoration:none;color:var(--paper-dim)}footer a:hover{color:var(--paper)}footer .wrap+.wrap{margin-top:.75rem}
 table.cmp{width:100%;border-collapse:collapse;margin:1rem 0;font-size:.97rem}table.cmp th,table.cmp td{text-align:left;vertical-align:top;padding:.75rem .6rem;border-top:1px solid var(--line)}table.cmp thead th{font-family:var(--mono);font-size:.74rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}table.cmp td{color:var(--paper-dim)}table.cmp th[scope=row]{font-weight:500;width:22%}
-.tablewrap{overflow-x:auto}.sources{font-size:.92rem}.sources li{color:var(--mute)}.srcs a{display:inline-block;padding:.65rem 0}.cross{border:1px solid var(--line);padding:1rem 1.2rem;margin:2rem 0}</style>
+.tablewrap{overflow-x:auto}.sources{font-size:.92rem}.sources li{color:var(--mute)}.srcs a{display:inline-block;padding:.65rem 0}.cross{border:1px solid var(--line);padding:1rem 1.2rem;margin:2rem 0}
+/* film */
+.film{margin:2rem 0;position:relative}.film a,.film>video{display:block;position:relative;width:100%;aspect-ratio:16/9;border:1px solid var(--line);background:#000;overflow:hidden}.film>video{height:auto}
+.film a img,.film a video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.film a video{opacity:0}.film a video.on{opacity:1}
+.film-play{position:absolute;left:.8rem;bottom:.8rem;display:inline-flex;align-items:center;min-height:44px;padding:0 1rem;background:var(--paper);color:var(--ink);font-weight:500}.film a:hover .film-play{background:var(--signal)}
+.film .film-pause{position:absolute;right:.8rem;top:.8rem;min-height:44px;padding:0 1rem;background:var(--ink);color:var(--paper);border:1px solid var(--line);cursor:pointer}
+.film figcaption{margin-top:.7rem;color:var(--paper-dim);font-size:.97rem}.film figcaption a{display:inline;border:0;background:none;overflow:visible;text-decoration:underline}
+@media (max-width:600px){.film>a,.film>video{aspect-ratio:9/16;max-width:340px;margin-inline:auto}.film .film-pause{right:calc(50% - min(50%,170px) + .8rem)}.film figcaption{max-width:340px;margin-inline:auto}}
+/* /film */</style>
 <script src="/ga.js" defer></script>
 </head>
 <body>
@@ -64,6 +72,9 @@ table.cmp{width:100%;border-collapse:collapse;margin:1rem 0;font-size:.97rem}tab
 <h2>Choose Decipher TextMessage if</h2><p>You have a Mac or PC, need every conversation on the phone, or are trying to get back messages that were deleted.</p>
 <h2>Choose Unbubble if</h2><p>You want one conversation as a numbered PDF today, from the phone in your hand, without buying software.</p>
 <h2>A one-time price vs free</h2><p>Decipher&#x27;s $29.99 is a one-time purchase that covers two devices, with free updates. Unbubble costs nothing for any number of exports.</p><h2>Numbered for citing</h2><p>Unbubble&#x27;s PDF numbers every message and every page, so a lawyer, a mediator and the other side can all point to the same line.</p>
+<figure class="film" data-film="tap"><a href="/media/free-your-texts-30s-wide.mp4" data-tall="/media/free-your-texts-30s-tall.mp4"><picture><source media="(max-width:600px)" srcset="/media/free-your-texts-tall.webp" width="720" height="1280"><img src="/media/free-your-texts-wide.webp" width="1280" height="720" loading="lazy" decoding="async" alt="Pixel text messages with eyes and legs run for an open door under the word RUN!"></picture><span class="film-play mono">Play the 30 second film</span></a>
+<figcaption>Your texts are planning an escape. Unbubble is free, with no paywall and no account, and <a href="https://github.com/justlayme/unbubble">the code is public</a>.</figcaption></figure>
+<script src="/film.js" defer></script>
 <h2>Questions</h2><details><summary>Does Decipher TextMessage work on iPhone?</summary><p>No. Decipher says you install it on a Mac or Windows computer, not on the iPhone.</p></details><details><summary>How much is Decipher TextMessage?</summary><p>Decipher lists it at $29.99 one time, for two device activations, with a free trial.</p></details><details><summary>Can Unbubble recover deleted texts?</summary><p>No. Unbubble exports what is in the conversation on the phone.</p></details>
 <a class="btn" href="https://apps.apple.com/us/app/unbubble-export-text-messages/id6829522001">Get Unbubble free</a>
 <p class="cross">Printing texts for court? Textimony, from the makers of Unbubble, turns the same conversation into a dated, source-linked review with numbered exhibits. <a href="https://textimony.io/?utm_source=unbubble&amp;utm_medium=site&amp;utm_campaign=vs_decipher">Learn about Textimony</a></p>

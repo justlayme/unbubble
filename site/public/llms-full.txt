@@ -396,7 +396,7 @@ Vocabulary, grammar, spelling, punctuation, humor, rhythm, emotion, formality, s
 You don't text your boss the way you text your mom. Each source is a register, and Blend mixes them, say 70% work and 30% home. Sound check scores a draft for how much it sounds like you and rewrites it.
 
 ### Private by design
-No account. Only messages you sent are kept, with codes, addresses and card numbers stripped first. Idle workspaces are deleted after 60 days.
+No account. Only messages you sent are kept, with codes, addresses and card numbers stripped first. A workspace that has never bought anything is deleted after 60 days without use.
 
 ### Why your own messages work better than a description
 Describing your style in a sentence gives the assistant adjectives. Messages you actually sent give it your vocabulary, punctuation, humor and rhythm, which is what makes the result sound like you.

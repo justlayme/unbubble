@@ -51,6 +51,8 @@ for slug, s in pages.items():
     if len(re.findall(r"<h1[ >]", s)) != 1: bad("needs exactly one h1")
     for tag in ("title", "description", "url", "image", "type"):
         if f'property="og:{tag}"' not in s: bad(f"no og:{tag}")
+    for src in re.findall(r'(?:src|srcset|data-tall)="(/[^"]+)"', s):
+        if not file_for(src) and slug not in LECT: bad(f"missing file {src}")
     text = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<script.*?</script>", "", s, flags=re.S)))
     types = set()
     for block in re.findall(r'<script type="application/ld\+json">(.*?)</script>', s, re.S):
@@ -62,6 +64,7 @@ for slug, s in pages.items():
                 if not n.get(k): bad(f"{t} has no {k}")
             if t == "Question" and n["name"] not in text: bad(f"FAQ markup not on the page: {n['name']}")
     if slug and slug not in LECT and "BreadcrumbList" not in types: bad("no BreadcrumbList")
+    if slug in ("", "messages", "notes") and "VideoObject" not in types: bad("no VideoObject")
     if slug in ("", "messages") and "MobileApplication" not in types: bad("no MobileApplication")
     for href in re.findall(r'<a [^>]*?href="([^"]+)"', s):
         href = html.unescape(href)
@@ -70,7 +73,7 @@ for slug, s in pages.items():
         links += 1
         path, _, frag = href.partition("#")
         path = path.split("?")[0]
-        target = s if not path else (lambda f: f and f.read_text())(file_for(path))
+        target = s if not path else (lambda f: f and (f.read_text() if f.suffix == ".html" else ""))(file_for(path))
         if target is None:
             if path.strip("/") not in LECT: bad(f"broken link {href}")
         elif frag and f'id="{frag}"' not in target: bad(f"no #{frag} for {href}")
