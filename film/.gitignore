@@ -1,2 +1,4 @@
 out/
 score.wav
+node_modules/
+package-lock.json

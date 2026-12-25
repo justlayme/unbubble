@@ -4,10 +4,11 @@ The Unbubble ad, as source. The picture is one web page that draws every frame o
 
 Watch it: open `index.html` in a browser (silent). Add `?w=1920&h=1080` for widescreen.
 
-Make the video (needs Node with Playwright, Python with numpy and scipy, and ffmpeg):
+Make the video (needs Node, Python with numpy and scipy, and ffmpeg):
 
 ```bash
 cd film && mkdir -p out
+npm install --no-save playwright && npx playwright install chromium
 node render.js events                          # cue list, written to events.json
 python3 score.py                               # music, written to score.wav
 node render.js 1080 1920 60 out/v.mp4 4        # vertical; use 1920 1080 for widescreen

@@ -35,7 +35,7 @@ function title(lines,y,pitch,t,t0,o={}){ // stacked title, each line o.step late
   const m=o.margin??(TALL?70:120);const p=Math.min(pitch,...lines.map(s=>(W-2*m)/cols(s)));
   const lh=p*(o.lh??10);const top=y-(lines.length*lh-p*3)/2;
   lines.forEach((s,i)=>{const k=P(t0+i*(o.step??.25),t0+i*(o.step??.25)+.45,t);if(k>0)px(s,o.x??CX,top+i*lh,p,(o.colors&&o.colors[i])||o.color||INK,k,{margin:m,out:o.out})});return p}
-function txt(s,x,y,size,color=SOFT,align='center',a=1){g.globalAlpha=a;g.font=size+'px VT';g.textAlign=align;g.textBaseline='alphabetic';g.fillStyle=color;g.fillText(s,x,y);g.globalAlpha=1}
+function txt(s,x,y,size,color=SOFT,align='center',a=1){const ga=g.globalAlpha;g.globalAlpha=ga*a;g.font=size+'px VT';g.textAlign=align;g.textBaseline='alphabetic';g.fillStyle=color;g.fillText(s,x,y);g.globalAlpha=ga}
 const R=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(x,y,w,h)};
 // ---------- the cast. x,y = where it stands
 function bub(x,y,o){
