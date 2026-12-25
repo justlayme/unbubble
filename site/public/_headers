@@ -1,0 +1,3 @@
+# File names change when a film does, so browsers can keep them.
+/media/*
+  Cache-Control: public, max-age=31536000, immutable

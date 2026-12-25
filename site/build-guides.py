@@ -207,6 +207,27 @@ table.cmp{width:100%;border-collapse:collapse;margin:1rem 0;font-size:.97rem}tab
 
 def esc(s): return html.escape(s, quote=True)
 
+# 2026-12-25: the 30 second film (source in /film). On the home, /messages and /notes pages it
+# plays silently in view; on guides it waits for a tap, below the answer people came for.
+FILM_CSS = """/* film */
+.film{margin:2rem 0;position:relative}.film a,.film>video{display:block;position:relative;width:100%;aspect-ratio:16/9;border:1px solid var(--line);background:#000;overflow:hidden}.film>video{height:auto}
+.film a img,.film a video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.film a video{opacity:0}.film a video.on{opacity:1}
+.film-play{position:absolute;left:.8rem;bottom:.8rem;display:inline-flex;align-items:center;min-height:44px;padding:0 1rem;background:var(--paper);color:var(--ink);font-weight:500}.film a:hover .film-play{background:var(--signal)}
+.film .film-pause{position:absolute;right:.8rem;top:.8rem;min-height:44px;padding:0 1rem;background:var(--ink);color:var(--paper);border:1px solid var(--line);cursor:pointer}
+.film figcaption{margin-top:.7rem;color:var(--paper-dim);font-size:.97rem}.film figcaption a{display:inline;border:0;background:none;overflow:visible;text-decoration:underline}
+@media (max-width:600px){.film>a,.film>video{aspect-ratio:9/16;max-width:340px;margin-inline:auto}.film .film-pause{right:calc(50% - min(50%,170px) + .8rem)}.film figcaption{max-width:340px;margin-inline:auto}}
+/* /film */"""
+FILM_LD = {"@context": "https://schema.org", "@type": "VideoObject", "name": "Free Your Texts: the Unbubble film",
+           "description": "Your old texts are buried in your phone and planning an escape. Unbubble, a free and open-source iPhone app, is the open door.",
+           "thumbnailUrl": f"{SITE}/media/free-your-texts-wide.jpg", "uploadDate": "2026-12-25T18:00:00-06:00", "duration": "PT30S",
+           "contentUrl": f"{SITE}/media/free-your-texts-30s-wide.mp4", "publisher": {"@type": "Organization", "@id": "https://thegreymirror.com/#wentropy-labs", "name": "Wentropy Labs"}}
+
+def film(auto=False):
+    ld = f'<script type="application/ld+json">{json.dumps(FILM_LD, ensure_ascii=False)}</script>\n' if auto else ""
+    return f"""{ld}<figure class="film" data-film="{'auto' if auto else 'tap'}"><a href="/media/free-your-texts-30s-wide.mp4" data-tall="/media/free-your-texts-30s-tall.mp4"><picture><source media="(max-width:600px)" srcset="/media/free-your-texts-tall.webp" width="720" height="1280"><img src="/media/free-your-texts-wide.webp" width="1280" height="720" loading="lazy" decoding="async" alt="Pixel text messages with eyes and legs run for an open door under the word RUN!"></picture><span class="film-play mono">Play the 30 second film</span></a>
+<figcaption>Your texts are planning an escape. Unbubble is free, with no paywall and no account, and <a href="https://github.com/justlayme/unbubble">the code is public</a>.</figcaption></figure>
+<script src="/film.js" defer></script>"""
+
 # Wentropy Labs family (2026-12-08, owner: every site advertises the others).
 # One list feeds the footer of every generated page and the "after the export"
 # section, so the links and their attribution never drift. Product links carry
@@ -278,7 +299,7 @@ def shell(slug, title, desc, body, ld, og_type="article"):
 <link rel="preload" href="https://fonts.bunny.net/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link href="https://fonts.bunny.net/css?family=instrument-serif:400,400i|ibm-plex-mono:400,500|hanken-grotesk:400,500,600&display=optional" rel="stylesheet">
 <script type="application/ld+json">{json.dumps(ld, ensure_ascii=False)}</script>
-<style>{CSS}</style>
+<style>{CSS}{chr(10) + FILM_CSS if 'class="film"' in body else ""}</style>
 <script src="/ga.js" defer></script>
 </head>
 <body>
@@ -342,6 +363,7 @@ for p in PAGES:
 <a class="btn" href="{href}">{esc(label)}</a>
 <h2>Step by step</h2><ol class="steps">{steps}</ol>
 {body}
+{"" if p["slug"] in LECT_SLUGS else film()}
 <h2>Questions</h2>{faq}
 <a class="btn" href="{href}">{esc(label)}</a>
 <h2>Related guides</h2><ul class="related">{rel}</ul>"""
@@ -402,6 +424,7 @@ for c in cmp.COMPARE:
 <h2>Choose {esc(c['competitor'])} if</h2><p>{esc(c['pick_them'])}</p>
 <h2>Choose Unbubble if</h2><p>{esc(c['pick_us'])}</p>
 {body}
+{film()}
 <h2>Questions</h2>{faq}
 <a class="btn" href="{STORE}">Get Unbubble free</a>
 <p class="cross">{esc(xt)} <a href="{esc(xu)}">Learn about {esc(xn)}</a></p>
@@ -424,6 +447,7 @@ main = f"""<p class="crumbs mono"><a href="/guides">Guides</a> / Free iPhone tex
 <p class="crumbs mono">Checked <time datetime="{cmp.CHECKED}">{CHECKED_TXT}</time></p>
 <h2>Actually free</h2><ol class="steps">{opts}</ol>
 <h2>Free to try, paid to finish</h2><ul class="sources">{paid}</ul>
+{film()}
 <h2>Questions</h2>{faq}
 <a class="btn" href="{STORE}">Get Unbubble free</a>
 <p class="cross">Have the whole conversation as a file? <a href="{esc(cmp.utm(cmp.GM, 'best_free_pdf'))}">The Grey Mirror</a> reads it end to end and shows the patterns in it, and <a href="{esc(cmp.utm(cmp.TX, 'best_free_pdf'))}">Textimony</a> turns it into numbered evidence for a case. Both are from the makers of Unbubble, and both are optional.</p>
@@ -485,6 +509,7 @@ compare = f"""<p class="crumbs mono"><a href="/guides">Guides</a> / Comparisons<
 <div class="tablewrap"><table class="cmp"><thead><tr><th scope="col">Tool</th><th scope="col">Runs on</th><th scope="col">Price</th><th scope="col">Formats</th></tr></thead><tbody>{cmp_rows}</tbody></table></div>
 <h2>When another tool fits better</h2><ul class="sources">{picks}</ul>
 <h2>Only want the free ones?</h2><p><a href="/{cmp.BEST_PDF['slug']}">{esc(cmp.BEST_PDF['title'])}</a> goes through the free ways to turn iPhone texts into a PDF.</p>
+{film()}
 <h2>Questions</h2>{cmp_faq}
 <a class="btn" href="{STORE}">Get Unbubble free</a>"""
 ld = {"@context": "https://schema.org", "@graph": [
@@ -511,6 +536,7 @@ home_faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></detail
 home = f"""<h1>Your words, <em>out of the bubble.</em></h1>
 <p class="lede">Free tools for getting your messages and notes off an iPhone, in files you keep. No Mac, no PC, no account, no subscription.</p>
 <a class="btn" href="{STORE}">Get Unbubble free on the App Store</a>
+{film(auto=True)}
 <h2>The tools</h2><ul class="related">{tool_html}</ul>
 <h2>Start here</h2><ul class="related">{start_html}</ul>
 <h2>How Unbubble compares</h2><p>Side by side with the other ways to export iPhone messages, including when another tool fits better.</p><ul class="related">{cmp_html}</ul>
@@ -528,6 +554,15 @@ ld = {"@context": "https://schema.org", "@graph": [
     faq_ld(HOME_FAQ)]}
 (OUT / "index.html").write_text(shell("", "Unbubble: Free iPhone Message and Apple Notes Exporter",
     "Export iMessage and text conversations to PDF or CSV and every Apple Note to Markdown, free on your iPhone. No Mac, no account. Open source, from Wentropy Labs.", home, ld, og_type="website"))
+
+# /messages and /notes are written by hand; only their film comes from here.
+for f in ("messages", "notes"):
+    page = (OUT / f"{f}.html").read_text()
+    page = re.sub(r"/\* film \*/.*?/\* /film \*/\n", "", page, flags=re.S).replace("</style>", FILM_CSS + "\n</style>", 1)
+    page = re.sub(r"<!-- film -->.*?<!-- /film -->\n\n", "", page, flags=re.S)
+    block = f'<!-- film -->\n<section id="film">\n  <div class="wrap">\n{film(auto=True)}\n  </div>\n</section>\n<!-- /film -->\n\n'
+    assert page.count('<section id="formats">') == 1, f
+    (OUT / f"{f}.html").write_text(page.replace('<section id="formats">', block + '<section id="formats">'))
 
 # The app pages (AI/app, notes/app) are noindex, so they stay out of the sitemap.
 urls = ["", "messages", "notes", "AI", "guides", "compare"] + [p["slug"] for p in PAGES] + [c["slug"] for c in CMP_ALL]
