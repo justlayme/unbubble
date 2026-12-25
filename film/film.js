@@ -205,7 +205,7 @@ scene(54,57,t=>{head(['SAVE IT','AS A PDF'],'every message numbered and dated',t
 cue(57,'hit',{g:.8});for(let i=0;i<8;i++)cue(57.1+i*.09,'cell',{v:i});
 scene(57,59,t=>{head(['OR A','SPREADSHEET'],'one row per message. sort away.',t,57);
   const w=TALL?940:1300,x=CX-w/2,y=TALL?740:420,lh=TALL?104:68,cw=TALL?[.13,.2,.2,.47]:[.1,.22,.18,.5],fs=TALL?54:48;const hd=['#','date','sender','text'];
-  for(let r=0;r<9;r++){let cx=x;for(let c=0;c<4;c++){const k=out(P(57+r*.05+c*.07,57.35+r*.05+c*.07,t)),ww=cw[c]*w;const yy=y+r*lh+(1-k)*(200+r*30),hdr=!r;if(k>0&&yy<H+lh){g.globalAlpha=k;R(cx+3,yy+3,ww-6,lh-6,hdr?SIG:(r==1+Math.floor((t-57)*8)%8?INK:DARK));const on=r==1+Math.floor((t-57)*8)%8;const row=ROWS[r-1]||[];const s=hdr?hd[c]:[r,'9/1'+(r%9)+'/21',row[0],row[1]][c];txt(''+s,cx+18,yy+lh*.68,fs,hdr||on?GROUND:c==3?INK:SOFT,'left',k)}cx+=ww}g.globalAlpha=1}
+  for(let r=0;r<9;r++){let cx=x;for(let c=0;c<4;c++){const k=out(P(57+r*.05+c*.07,57.35+r*.05+c*.07,t)),ww=cw[c]*w;const yy=y+r*lh+(1-k)*(200+r*30),hdr=!r;if(k>0&&yy<H+lh){g.globalAlpha=k;R(cx+3,yy+3,ww-6,lh-6,hdr?SIG:(r==1+Math.floor((t-57)*8)%8?INK:DARK));const on=r==1+Math.floor((t-57)*8)%8;const row=ROWS[r-1]||[];const s=hdr?hd[c]:[r,'9/1'+(r%9)+'/21',row[0],row[1]][c];txt(''+s,cx+18,yy+lh*.68,fs,hdr||on?GROUND:c==3?INK:SOFT,'left')}cx+=ww}g.globalAlpha=1}
   bub(x+w*.84,y+4,{text:'neat',fs:TALL?72:84,look:[-.6,1],lid:blink(t,2),pop:spring(P(57.6,58,t)),legs:.7,run:0})});
 // files
 cue(59,'hit',{g:.8});for(let i=0;i<8;i++)cue(59.35+i*.18,'toss',{v:i});
@@ -221,7 +221,7 @@ scene(59,61,t=>{head(['PHOTOS. VIDEOS.','FILES.'],'all in one zip',t,59);
 cue(61,'hit',{g:.8});cue(61.6,'zip');
 scene(61,63,t=>{head(['ONLY THE DATES','YOU NEED'],'or the whole history',t,61);
   const n=26,yr=TALL?9:7,w=TALL?900:1240,p=w/(n+3),x=CX-w/2,y=TALL?760:400,ph=TALL?82:76;const a=io(P(61.5,62.1,t)),c0=Math.round(mix(0,7,a)),c1=Math.round(mix(25,18,a)),r0=Math.round(mix(0,3,a)),r1=Math.round(mix(yr-1,TALL?5:4,a));
-  for(let r=0;r<yr;r++){txt(''+(2018+r),x-(TALL?30:20),y+r*ph+p*.95,TALL?52:50,r>=r0&&r<=r1?INK:DIM,'left');for(let c=0;c<n;c++){const k=P(61+(r+c)*.012,61.2+(r+c)*.012,t),v=.25+.75*rnd(r*50+c);const inS=(r>r0||r==r0&&c>=c0)&&(r<r1||r==r1&&c<=c1);g.globalAlpha=k*(inS?v:.16);const X=x+(c+3)*p;R(X,y+r*ph,p*.8,ph*.62,inS&&a>0?SIG:INK)}}g.globalAlpha=1;
+  for(let r=0;r<yr;r++){g.globalAlpha=1;txt(''+(2018+r),x-(TALL?30:20),y+r*ph+p*.95,TALL?52:50,r>=r0&&r<=r1?INK:DIM,'left');for(let c=0;c<n;c++){const k=P(61+(r+c)*.012,61.2+(r+c)*.012,t),v=.25+.75*rnd(r*50+c);const inS=(r>r0||r==r0&&c>=c0)&&(r<r1||r==r1&&c<=c1);g.globalAlpha=k*(inS?v:.16);const X=x+(c+3)*p;R(X,y+r*ph,p*.8,ph*.62,inS&&a>0?SIG:INK)}}g.globalAlpha=1;
 });
 // notes
 cue(63,'hit',{g:.8});say('n1',63.45,'room for us?',{v:74,cps:26});

@@ -1,7 +1,7 @@
 // node render.js W H FPS out.mp4 [workers]   |   node render.js still W H t1,t2,... prefix   |   node render.js events
 const {chromium}=require('playwright'),{spawn}=require('child_process'),fs=require('fs'),path=require('path');
 const a=process.argv.slice(2),dir=__dirname;
-const done=p=>new Promise((ok,no)=>{p.on('error',no);p.on('close',c=>c?no(Error('ffmpeg exited with '+c)):ok())});
+const done=p=>new Promise((ok,no)=>{p.on('error',no);p.on('close',(c,sig)=>c===0?ok():no(Error('ffmpeg stopped: '+(sig||c))))});
 const open=async(b,W,H)=>{const p=await b.newPage({viewport:{width:200,height:200}});p.on('pageerror',e=>{console.error(e);process.exit(1)});await p.goto(`file://${dir}/index.html?render=1&w=${W}&h=${H}`);await p.evaluate(()=>ready);return p};
 (async()=>{const b=await chromium.launch({args:['--allow-file-access-from-files']});
  if(a[0]=='events'){const p=await open(b,1080,1920);fs.writeFileSync(dir+'/events.json',JSON.stringify(await p.evaluate(()=>EVENTS)));await b.close();return}
