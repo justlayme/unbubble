@@ -18,9 +18,36 @@
     if (text != null) n.textContent = text;
     return n;
   };
-  const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
-  const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-  const shortFmt = new Intl.DateTimeFormat(undefined, { year: "2-digit", month: "numeric", day: "numeric" });
+  // Times are in the zone chosen for the export, wherever the page is opened.
+  let zone = INDEX.zone;
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: zone });
+  } catch (e) {
+    zone = "UTC"; // a browser that doesn't know the zone; the page then says UTC
+  }
+  const fmt = (options) => new Intl.DateTimeFormat(undefined, Object.assign({ timeZone: zone }, options));
+  const dayFmt = fmt({ weekday: "long", year: "numeric", month: "long", day: "numeric" });
+  const timeFmt = fmt(INDEX.h24 ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } : { hour: "numeric", minute: "2-digit", hour12: true });
+  const shortFmt = fmt({ year: "2-digit", month: "numeric", day: "numeric" });
+  // In the hour that clocks went through twice, the distance from UTC says which of the two it was.
+  const wallFmt = fmt({ day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: "h23" });
+  let offsetFmt = null;
+  try {
+    offsetFmt = fmt({ timeZoneName: "longOffset" });
+  } catch (e) {} // an old browser: the other formats have it
+  const fmtTime = (d) => {
+    const shown = timeFmt.format(d), wall = wallFmt.format(d);
+    const twice = [-60, -30, 30, 60].some((min) => wallFmt.format(new Date(d.getTime() + min * 60000)) === wall);
+    if (!twice || !offsetFmt) return shown;
+    const name = offsetFmt.formatToParts(d).find((p) => p.type === "timeZoneName").value.replace("GMT", "UTC");
+    return shown + " " + (name === "UTC" ? "UTC+00:00" : name);
+  };
+  // The time, with the date when it isn't the same day as the message.
+  const fmtWhen = (ts, sent) => {
+    const d = new Date(ts);
+    const sameDay = sent && dayFmt.format(new Date(sent)) === dayFmt.format(d);
+    return (sameDay ? "" : shortFmt.format(d) + ", ") + fmtTime(d);
+  };
   const fmtDay = (ts) => (ts ? dayFmt.format(new Date(ts)) : "Undated");
 
   function loadChunk(tid, n) {
@@ -39,7 +66,23 @@
   const shell = $(".shell");
   const list = $(".threads");
   $(".side h1").textContent = INDEX.label;
-  $(".side .source").textContent = INDEX.subtitle;
+  $(".side .source").textContent = INDEX.subtitle + zone + ".";
+  if (INDEX.filter && INDEX.filter.length) {
+    const box = $(".left-out");
+    box.hidden = false;
+    $("summary", box).textContent = "Filtered: " + INDEX.leftOut.toLocaleString() +
+      (INDEX.leftOut === 1 ? " message was" : " messages were") + " left out";
+    INDEX.filter.forEach((line) => $("ul", box).append(el("li", null, line)));
+  }
+  if (INDEX.about && INDEX.about.length) {
+    const box = $(".recorded");
+    box.hidden = false;
+    box.open = true;
+    INDEX.about.forEach((line) => $("ul", box).append(el("li", null, line)));
+  }
+  if (INDEX.failed && INDEX.failed.length) {
+    $(".side header").append(el("p", "failed", "Couldn't be written: " + INDEX.failed.join(", ") + ". See Export report.txt."));
+  }
   document.title = INDEX.label + " — Messages";
 
   function renderList(filter) {
@@ -96,10 +139,8 @@
   }
 
   function attachmentNode(a) {
-    if (!a.f) {
-      const span = el("span", "file missing", "⌁ " + (a.n || "Attachment") + " (not on device)");
-      return span;
-    }
+    // Not on the device, left out by choice, or failed to copy: the export says which.
+    if (!a.f) return el("span", "file missing", "⌁ " + (a.lb || a.n || "Attachment"));
     const src = a.p || a.f;
     const mime = a.m || "";
     if (mime.startsWith("image/") || a.p) {
@@ -141,47 +182,53 @@
       frag.append(el("div", "day", day));
       lastDay = day;
     }
-    if (m.k === "system") {
-      frag.append(el("div", "sys", (m.y || "") + (m.t ? " · " + timeFmt.format(new Date(m.t)) : "")));
-      return frag;
-    }
-    const wrap = el("div", "msg" + (m.me ? " me" : ""));
-    const showWho = current.group && !m.me && (!prev || prev.s !== m.s || prev.me || prev.k === "system");
+    const system = m.k === "system";
+    const wrap = el("div", "msg" + (system ? " update" : m.me ? " me" : ""));
+    if (system) wrap.append(el("div", "sys", m.y || ""));
+    const showWho = !system && current.group && !m.me && (!prev || prev.i !== m.i || prev.s !== m.s || prev.me || prev.k === "system");
     if (showWho) wrap.append(el("div", "who", m.s));
-    if (m.r) wrap.append(el("div", "quote", "↩ " + m.r.s + ": " + (m.r.x || "")));
+    if (m.r) wrap.append(el("div", "quote", "↩ No. " + m.r.n + ", " + m.r.s + ": " + (m.r.x || "")));
     const atts = m.a || [];
     if (atts.length) {
       const media = el("div", "media");
       atts.forEach((a) => media.append(attachmentNode(a)));
       wrap.append(media);
     }
-    if (m.k === "unsent") {
-      wrap.append(el("div", "bubble unsent", (m.me ? "You" : m.s) + " unsent a message"));
-    } else if (m.x || m.sub) {
+    if (m.x || m.sub) {
       const b = el("div", "bubble");
       if (m.sub) b.append(el("span", "subject", m.sub));
       if (m.x) richText(m.x, b);
       wrap.append(b);
     }
+    if (m.k === "unsent") wrap.append(el("div", "bubble unsent", (m.me ? "You" : m.s) + " unsent a message" + (m.ut ? " " + fmtWhen(m.ut, m.t) : "")));
+    const appOnly = m.k !== "unsent" && m.app && !m.x && !m.sub && !atts.length;
+    if (appOnly) wrap.append(el("div", "bubble unsent", m.app));
+    (m.nt || []).forEach((n) => wrap.append(el("div", "note", n === INDEX.partUnsent && m.ut ? n + " " + fmtWhen(m.ut, m.t) : n)));
     if (m.re && m.re.length) {
       const r = el("div", "reacts");
       m.re.forEach((x) => {
         const chip = el("span", "react", x.e || "•");
-        chip.title = x.s + " reacted " + (x.e || x.k);
+        chip.title = x.s + " reacted " + (x.e || x.k) + (x.t ? ", " + fmtWhen(x.t, m.t) : "");
+        chip.setAttribute("aria-label", chip.title);
         r.append(chip);
       });
       wrap.append(r);
     }
     const meta = el("div", "meta");
     const bits = [];
-    if (m.t) bits.push(timeFmt.format(new Date(m.t)));
-    if (m.svc && m.svc !== "iMessage") bits.push(m.svc);
+    if (m.t) bits.push(fmtTime(new Date(m.t)));
+    bits.push("No. " + m.n); // the same in every format
+    if (!system && m.svc && m.svc !== "iMessage") bits.push(m.svc);
+    if (m.ad) bits.push(m.ad);
     if (m.fx) bits.push("Sent with " + m.fx);
-    if (m.app && m.app !== "link") bits.push(m.app);
+    if (m.app && m.app !== "link" && !appOnly) bits.push(m.app);
+    if (m.dl) bits.push("Delivered " + fmtWhen(m.dl, m.t));
+    if (m.rd) bits.push((m.me ? "Read " : "Read by you ") + fmtWhen(m.rd, m.t));
+    if (m.et) bits.push("Edited " + fmtWhen(m.et, m.t));
     meta.append(bits.join(" · "));
     if (m.ed) {
       meta.append(" · ");
-      const btn = el("button", null, "Edited");
+      const btn = el("button", null, "Edit history");
       btn.setAttribute("aria-expanded", "false");
       btn.addEventListener("click", () => {
         const open = btn.getAttribute("aria-expanded") === "true";
@@ -189,7 +236,10 @@
         if (open) return btn._panel && btn._panel.remove();
         const panel = el("div", "edits");
         const ol = el("ol");
-        m.ed.forEach((e) => ol.append(el("li", null, e.text + (e.ts ? "  (" + timeFmt.format(new Date(e.ts)) + ")" : ""))));
+        // A message can have several parts, each with its own history.
+        const parts = new Set(m.ed.map((e) => e.part));
+        m.ed.forEach((e) => ol.append(el("li", null, (parts.size > 1 ? "Part " + (e.part + 1) + ": " : "") +
+          (e.text == null ? "[couldn't be decoded]" : e.text) + (e.ts ? "  (" + fmtWhen(e.ts, m.t) + ")" : ""))));
         panel.append(el("div", null, "Edit history"), ol);
         btn._panel = panel;
         wrap.append(panel);
@@ -220,7 +270,9 @@
     list.querySelectorAll("button").forEach((b) => b.setAttribute("aria-current", String(Number(b.dataset.id) === t.id)));
     $(".convo-head h2").textContent = t.title;
     const range = [t.first && shortFmt.format(new Date(t.first)), t.last && shortFmt.format(new Date(t.last))].filter(Boolean).join(" – ");
-    $(".convo-head p").textContent = t.count.toLocaleString() + (t.count === 1 ? " message" : " messages") + (range ? " · " + range : "") +
+    $(".excerpt").textContent = t.excerpt || "";
+    $(".excerpt").hidden = !t.excerpt;
+    $(".convo-head .facts").textContent = t.count.toLocaleString() + (t.count === 1 ? " message" : " messages") + (range ? " · " + range : "") +
       (t.addresses ? " · " + t.addresses : "");
     stream.textContent = "";
     lowest = t.chunks - 1;

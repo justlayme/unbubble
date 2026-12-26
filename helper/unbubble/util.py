@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import sys
+import tempfile
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -32,25 +35,52 @@ def iso_from_ms(ms: Optional[int]) -> Optional[str]:
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-_NON_DIGIT = re.compile(r"\D+")
+# Marks that are invisible in an address book but would make two equal addresses differ.
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+# Messages adds these to the numbers of filtered senders, e.g. "+15555550123(smsfp)".
+_FILTER_MARK = re.compile(r"\((?:sms[a-z_]+|filtered)\)$", re.I)
+_PHONE = re.compile("[\\s(]*\\+?[\\d\\s()./\u2010-\u2015-]+")
 
 
-def address_key(address: Optional[str]) -> str:
-    """A stable matching key for a phone number or email.
+def _bare(address: str) -> str:
+    return _FILTER_MARK.sub("", _INVISIBLE.sub("", address).strip()).strip()
 
-    Emails are lower-cased. Phone numbers are reduced to digits and matched on their last ten
-    digits, which absorbs country-code and formatting differences between the Messages database
-    and the address book without pulling in carrier-specific rules.
+
+def phone_digits(address: Optional[str]) -> Optional[tuple[str, bool]]:
+    """(digits, whether they start with a country code) if the address looks like a phone number:
+    only digits and the punctuation people write in numbers. "BANK24" is a name, not a number."""
+    bare = _bare(address or "")
+    if not _PHONE.fullmatch(bare):
+        return None
+    international = bare.lstrip(" (").startswith("+")
+    if international:
+        bare = bare.replace("(0)", "")  # "+44 (0)7700 900123": the 0 is only dialled within the country
+    digits = "".join(str(unicodedata.digit(c)) for c in bare if c.isdigit())
+    return (digits, international) if digits else None
+
+
+def address_key(address: Optional[str], region: str = "US") -> str:
+    """Who an address belongs to: two addresses with the same key are the same sender.
+
+    Phone numbers become their full international form, numbers without a country code being read
+    as local to `region`. Everything else (emails, business and text sender names) is the whole
+    address, ignoring case. Nothing is shortened: two senders must never become one.
     """
     if not address:
         return ""
-    address = address.strip()
-    if "@" in address:
-        return address.lower()
-    digits = _NON_DIGIT.sub("", address)
-    if not digits:
-        return address.lower()
-    return digits[-10:] if len(digits) > 10 else digits
+    phone = phone_digits(address)
+    if phone is None:
+        return _bare(address).casefold()
+    digits, international = phone
+    try:
+        import phonenumbers
+
+        parsed = phonenumbers.parse(f"+{digits}" if international else digits, None if international else region)
+        if phonenumbers.is_possible_number(parsed):
+            return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+    except Exception:
+        pass
+    return f"+{digits}" if international else digits
 
 
 def pretty_address(address: Optional[str], region: str = "US") -> str:
@@ -105,7 +135,8 @@ _RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f
 
 def safe_filename(name: str, limit: int = 80) -> str:
     """A file or folder name that's valid on Windows, macOS and Linux."""
-    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name)
+    # Also what can't be seen, or turns the letters after it around: "gpj.exe" could look like "exe.jpg".
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]', "", name)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     cleaned = cleaned[:limit].rstrip(" .")  # Windows drops trailing dots and spaces
     if not cleaned:
@@ -113,3 +144,30 @@ def safe_filename(name: str, limit: int = 80) -> str:
     if cleaned.split(".")[0].upper() in _RESERVED:
         cleaned = f"_{cleaned}"
     return cleaned
+
+
+class BadDestination(ValueError):
+    """An export can't be saved there. The message is for the person who chose the folder."""
+
+
+def prepare_folder(path: Path) -> None:
+    """Make the folder if it isn't there, and see whether files can be saved in it, before hours of work."""
+    from .windows_support import longpath
+
+    if not path.is_absolute():
+        raise BadDestination(f"“{path}” doesn't say where the folder is. Choose the folder, or give its whole path")
+    there = longpath(path)
+    try:
+        os.makedirs(there, exist_ok=True)
+        with tempfile.TemporaryFile(dir=there) as fh:
+            fh.write(b"x")
+            fh.flush()
+    except OSError as e:
+        # Windows says only "not found" for a folder inside a file, so look for the file.
+        blocking = next((p for p in (path, *path.parents) if os.path.isfile(longpath(p))), None)
+        if blocking:
+            raise BadDestination(f"“{path}” can't be a folder, because a file is in the way: “{blocking}”") from None
+        why = ("this computer doesn't allow Unbubble to save files there" if isinstance(e, PermissionError) else
+               "the disk can only be read" if e.errno == errno.EROFS else "the disk is full" if e.errno == errno.ENOSPC else
+               "the disk or folder isn't there. Is it connected?" if isinstance(e, FileNotFoundError) else e.strerror or type(e).__name__)
+        raise BadDestination(f"Nothing can be saved in “{path}”: {why}") from None

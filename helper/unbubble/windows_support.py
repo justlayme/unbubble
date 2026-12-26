@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 IS_WINDOWS = sys.platform == "win32"
 SERVICE = "Apple Mobile Device Service"
@@ -104,11 +105,28 @@ def documents_dir() -> Path:
     return docs if docs.exists() else Path.home()
 
 
+# Folders that a program copies to its servers, by the names those programs give them.
+_CLOUD = re.compile(r"onedrive( - .+)?|dropbox( \(.+\))?|google ?drive|icloud ?drive|iclouddrive|box sync|pcloud ?drive|creative cloud files", re.I)
+
+
+def _in_cloud(parts: Sequence[str]) -> bool:
+    """Whether one of the folders of a path is one of these. Whole names are compared: "OneDriveBackup" is just a folder."""
+    low = [p.casefold() for p in parts]
+    if any(_CLOUD.fullmatch(p) for p in low):
+        return True
+    # On a Mac everything is below ~/Library. Google Drive for Windows makes a disk with "My Drive" on it.
+    mac = any(a == "library" and b in ("mobile documents", "cloudstorage") for a, b in zip(low, low[1:], strict=False))
+    return mac or len(low) > 1 and low[1] in ("my drive", "shared drives")
+
+
 def is_cloud_synced(path: Path) -> bool:
-    """True when a folder is inside OneDrive (and so would upload private messages to the cloud)."""
-    roots = [os.environ.get(k) for k in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")]
-    p = str(path.resolve()).lower()
-    return any(r and p.startswith(str(Path(r).resolve()).lower()) for r in roots) or "\\onedrive" in p
+    """True when a folder is inside iCloud Drive, OneDrive, Dropbox or Google Drive, and so would
+    upload private messages."""
+    roots = [Path(r) for k in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial") if (r := os.environ.get(k))]
+    for p in {path, path.resolve()}:  # a folder can be a link into one of them
+        if _in_cloud(p.parts) or any(os.path.normcase(r) in map(os.path.normcase, (p, *p.parents)) for r in roots):
+            return True
+    return False
 
 
 def choose_folder(initial: Path) -> Optional[str]:
@@ -138,25 +156,29 @@ def choose_folder(initial: Path) -> Optional[str]:
 
 def choose_video(initial: Path) -> Optional[str]:
     """Native file picker for a screen recording. Returns None if the person cancels."""
+    return choose_file(initial, "Choose your screen recording", "Screen recordings", ("mp4", "mov", "m4v"))
+
+
+def choose_file(initial: Path, title: str, what: str, suffixes: tuple[str, ...]) -> Optional[str]:
+    """Native file picker. The words are ours, never a page's: they end up in a script."""
+    patterns = [f"*.{x}" for x in suffixes]
     try:
         if IS_WINDOWS:
             script = (
                 "Add-Type -AssemblyName System.Windows.Forms;"
                 "$d = New-Object System.Windows.Forms.OpenFileDialog;"
-                "$d.Title = 'Choose your screen recording';"
-                "$d.Filter = 'Screen recordings (*.mp4;*.mov;*.m4v)|*.mp4;*.mov;*.m4v|All files (*.*)|*.*';"
+                f"$d.Title = '{title}';"
+                f"$d.Filter = '{what} ({';'.join(patterns)})|{';'.join(patterns)}|All files (*.*)|*.*';"
                 f"$d.InitialDirectory = '{str(initial).replace(chr(39), chr(39) * 2)}';"
                 "$f = New-Object System.Windows.Forms.Form -Property @{TopMost=$true; ShowInTaskbar=$false};"
                 "if ($d.ShowDialog($f) -eq 'OK') { [Console]::Out.Write($d.FileName) }"
             )
             r = _run(["powershell", "-NoProfile", "-STA", "-Command", script], timeout=600)
         elif sys.platform == "darwin":
-            r = _run(["osascript", "-e",
-                      'POSIX path of (choose file with prompt "Choose your screen recording" of type {"public.movie"})'],
-                     timeout=600)
+            types = ", ".join(f'"{x}"' for x in suffixes)
+            r = _run(["osascript", "-e", f'POSIX path of (choose file with prompt "{title}" of type {{{types}}})'], timeout=600)
         else:
-            r = _run(["zenity", "--file-selection", "--file-filter=*.mp4 *.mov *.m4v", f"--filename={initial}/"],
-                     timeout=600)
+            r = _run(["zenity", "--file-selection", f"--title={title}", f"--file-filter={' '.join(patterns)}", f"--filename={initial}/"], timeout=600)
     except (OSError, subprocess.TimeoutExpired):
         return None
     chosen = r.stdout.strip()
@@ -236,3 +258,25 @@ def longpath(path: Path) -> str:
     if IS_WINDOWS and not p.startswith("\\\\?\\"):
         return "\\\\?\\UNC\\" + p[2:] if p.startswith("\\\\") else "\\\\?\\" + p
     return p
+
+
+def remove(path: Path) -> None:
+    """Delete a file of ours, if it is there."""
+    try:
+        os.unlink(longpath(path))
+    except FileNotFoundError:
+        pass
+
+
+def stored_file(path: Optional[Path | str]) -> Optional[Path]:
+    """The file at `path` in a form every later open/stat/copy can use, or None if it isn't there.
+
+    Use this for every existence check: files are written through `longpath`, so on Windows a very
+    long path that was stored would look missing to a plain `exists()`."""
+    if not path:
+        return None
+    full = longpath(Path(path))
+    try:
+        return Path(full) if os.path.isfile(full) else None
+    except (OSError, ValueError):
+        return None

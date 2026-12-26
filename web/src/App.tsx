@@ -14,7 +14,7 @@ type View =
   | { name: "connect" }
   | { name: "capture"; state: CaptureState; udid?: string }
   | { name: "recording"; resume?: boolean }
-  | { name: "library"; archiveId: string };
+  | { name: "library"; archiveId: string; showExport?: boolean };
 
 export interface UnbubbleAppProps {
   /**
@@ -168,7 +168,7 @@ export function UnbubbleApp({ onUpload, uploadLabel = "Upload", onBack, brand }:
               state: { name: info.name, phase: "trust", fraction: 0, message: "Starting", incremental: false },
             })
           }
-          onOpenArchive={(id) => go({ name: "library", archiveId: id })}
+          onOpenArchive={(id, showExport) => go({ name: "library", archiveId: id, showExport })}
           onRecording={() => go({ name: "recording" })}
         />
       )}
@@ -185,13 +185,13 @@ export function UnbubbleApp({ onUpload, uploadLabel = "Upload", onBack, brand }:
         <div className="drop-veil" aria-hidden="true">
           <div>
             <h2>Drop to read it.</h2>
-            <p>Your screen recording is read on this PC and becomes a conversation you can export.</p>
+            <p>Your screen recording is read on this computer and becomes a conversation you can export.</p>
           </div>
         </div>
       )}
       {view.name === "capture" && <Capture state={view.state} onCancel={() => void getClient().call("job.cancel", {})} />}
       {view.name === "library" && (
-        <Library archiveId={view.archiveId} onBack={() => go({ name: "connect" })} onUpload={onUpload} uploadLabel={uploadLabel} />
+        <Library archiveId={view.archiveId} showExport={view.showExport} onBack={() => go({ name: "connect" })} onUpload={onUpload} uploadLabel={uploadLabel} />
       )}
     </div>
   );

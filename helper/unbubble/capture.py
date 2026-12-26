@@ -14,10 +14,9 @@ from __future__ import annotations
 import asyncio
 import shutil
 import sys
-from pathlib import Path
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Callable
 
-from . import device_store
+from . import device_store, provenance
 from .archive import Archive
 from .contacts import ContactBook
 from .normalize import normalize
@@ -88,6 +87,7 @@ async def capture_device(udid: str, password: str, emit: Emit) -> str:
     """Capture Messages + Contacts from `udid` and build an archive. Returns the archive id."""
     exceptions, lockdown, _usbmux, BackupSelection, Mobilebackup2Service = _mb()
     loop = asyncio.get_running_loop()
+    started = provenance.now()
 
     # 1. Trust ------------------------------------------------------------------------------
     emit("capture.phase", {"phase": "trust", "message": "Unlock your iPhone and tap Trust if asked"})
@@ -112,6 +112,12 @@ async def capture_device(udid: str, password: str, emit: Emit) -> str:
         values = client.all_values or {}
         label = values.get("DeviceName") or "iPhone"
         device_meta = {"device_name": label, "model": client.display_name, "ios": values.get("ProductVersion"), "udid": udid}
+        try:
+            disk = await asyncio.wait_for(client.get_value(domain="com.apple.disk_usage"), 6)
+        except Exception:
+            disk = None  # nice to have: the capture doesn't depend on it
+        # The serial number and the like stay out of the manifest, which every connected page can read.
+        device = provenance.device_info(values, disk if isinstance(disk, dict) else None, model=client.display_name, udid=udid)
 
         backup = Mobilebackup2Service(client)
         encrypted = await backup.get_will_encrypt()
@@ -199,8 +205,8 @@ async def capture_device(udid: str, password: str, emit: Emit) -> str:
         raise CaptureError("no_messages", "The iPhone didn't return a Messages database")
     directory = Archive.create("iphone", label, {**device_meta, "incremental": incremental, "new_files": unpack["files"]})
     try:
-        snapshot = await asyncio.to_thread(_snapshot_sqlite, sms_db, directory / "source.db")
-        contacts = ContactBook.from_ios(unpacked / "HomeDomain" / "Library" / "AddressBook" / "AddressBook.sqlitedb")
+        contacts = await asyncio.to_thread(
+            ContactBook.from_ios, unpacked / "HomeDomain" / "Library" / "AddressBook" / "AddressBook.sqlitedb")
 
         def progress(fraction: float, message: str) -> None:
             loop.call_soon_threadsafe(emit, "capture.progress",
@@ -208,26 +214,15 @@ async def capture_device(udid: str, password: str, emit: Emit) -> str:
 
         emit("capture.phase", {"phase": "rebuild", "message": "Rebuilding every conversation"})
         result = await asyncio.to_thread(
-            normalize, snapshot, directory / "archive.db", contacts, device_store.resolver(udid),
+            normalize, sms_db, directory / "archive.db", contacts, device_store.resolver(udid),
             source_label="iphone", progress=progress,
+            acquisition={"method": "iphone_usb", "capture_started": started, "device": device, "encrypted_backup": unpack["encrypted"],
+                         "incremental": incremental, "new_files": unpack["files"], "database_modified": unpack["database_modified"]},
+            sources=unpack["index"], remember_hashes=device_store.store_dir(udid) / "hashes.db",
         )
-        snapshot.unlink(missing_ok=True)
         Archive.finalize(directory, threads=result.threads, messages=result.messages, attachments=result.attachments,
                          missing_attachments=result.missing_attachments, first_ts=result.first_ts, last_ts=result.last_ts)
         return directory.name
     except BaseException:
         shutil.rmtree(directory, ignore_errors=True)
         raise
-
-
-def _snapshot_sqlite(src: Path, dest: Path) -> Path:
-    """Consistent copy of a SQLite database (folds in any -wal file)."""
-    import sqlite3
-
-    source = sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True)
-    target = sqlite3.connect(dest)
-    with target:
-        source.backup(target)
-    source.close()
-    target.close()
-    return dest

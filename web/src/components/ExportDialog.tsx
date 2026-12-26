@@ -1,199 +1,578 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { HelperError, type ExportFormat, type ServerEvent, type Thread } from "../connect/protocol";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { HelperError, type ExportFormat, type ExportPlan, type OptionsCatalog, type Selection, type Thread } from "../connect/protocol";
 import { explain, type Explanation } from "../copy";
-import { getClient, useConnectStatus, useHelperEvents } from "../useHelper";
+import {
+  applies, formatInfo, isCase, isUsual, limits, NO_FILTER, purposeOf, PurposeMemory, recall, remember, rememberedFolder, settingValue, toOptions,
+  toSelection, usualAgain, withSetting, type Choices, type Filter,
+} from "../exportChoices";
+import { CASE_SETTINGS, nameOf, SETTING_GROUPS } from "../exportCopy";
+import { bytes, count, span } from "../format";
+import { getClient, useConnectStatus } from "../useHelper";
+import type { ExportJob } from "../useExportJob";
+import { ExportResult } from "./ExportResult";
+import { DateFields, FilterFields, type Facets } from "./FilterFields";
 import { Notice } from "./Notice";
+import { PdfPreview } from "./PdfPreview";
+import { SettingField } from "./SettingField";
 
-const FORMATS: { id: ExportFormat; label: string; detail: string }[] = [
-  { id: "html", label: "Browsable archive", detail: "Opens in any browser, offline, and looks like your conversations." },
-  { id: "pdf", label: "PDF for each conversation", detail: "For printing or records. Dates, reactions and edits are kept." },
-  { id: "csv", label: "Spreadsheet (CSV)", detail: "One row per message, for Excel, Numbers or Sheets." },
-  { id: "json", label: "Data (JSON)", detail: "Everything, structured, for developers and other tools." },
-];
+export type Scope = "all" | "current" | "threads" | "messages";
+
+/** What the dialog opens with: what was chosen or found in the library. */
+export interface StartWith {
+  scope: Scope;
+  filter: Filter;
+}
 
 interface Props {
   open: boolean;
+  startWith: StartWith;
   archiveId: string;
+  catalog: OptionsCatalog;
+  facets: Facets | null;
   current: Thread | null;
-  totalThreads: number;
+  threads: Thread[];
+  pickedThreads: number[];
+  pickedMessages: number[];
+  job: ExportJob;
+  onJob: (job: ExportJob) => void;
   onClose: () => void;
 }
 
-type Phase = { name: "choose" } | { name: "running"; fraction: number; message: string } | { name: "done"; path: string };
+/** The choices of an export that was started, so that somebody whose export stopped or failed can go on from them. */
+interface Draft {
+  choices: Choices;
+  scope: Scope;
+  filter: Filter;
+}
 
-export function ExportDialog({ open, archiveId, current, totalThreads, onClose }: Props) {
+interface Wrong {
+  /** The option, e.g. "settings.pdf.margin" or "selection.start". */
+  where: string;
+  message: string;
+  explanation: Explanation;
+}
+
+const WIDE = "(min-width: 921px)";
+const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+function useMedia(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const update = () => setMatches(m.matches);
+    m.addEventListener("change", update);
+    return () => m.removeEventListener("change", update);
+  }, [query]);
+  return matches;
+}
+
+export function ExportDialog(props: Props) {
+  const { open, job, onJob, onClose } = props;
   const ref = useRef<HTMLDialogElement>(null);
+  const draft = useRef<Draft | null>(null);
   const status = useConnectStatus();
   const platform = status.state === "connected" ? status.hello.platform : "mac";
-  const [formats, setFormats] = useState<Set<ExportFormat>>(new Set(["html", "pdf"]));
-  const [scope, setScope] = useState<"all" | "current">("all");
-  const [withAttachments, setWithAttachments] = useState(true);
-  const [dest, setDest] = useState<{ path: string; cloud: boolean } | null>(null);
-  const defaultDir = status.state === "connected" ? status.hello.export_dir : "";
-  const [phase, setPhase] = useState<Phase>({ name: "choose" });
-  const [error, setError] = useState<Explanation | null>(null);
-
-  useEffect(() => {
-    if (!open || dest || !defaultDir) return;
-    getClient().call("export.check_folder", { path: defaultDir }).then(
-      (r) => setDest({ path: r.path, cloud: r.cloud_synced }),
-      () => setDest({ path: defaultDir, cloud: false }),
-    );
-  }, [open, dest, defaultDir]);
-
-  async function chooseFolder() {
-    const r = await getClient().call("export.choose_folder", { initial: dest?.path }, 30 * 60_000);
-    if (r.path) setDest({ path: r.path, cloud: Boolean(r.cloud_synced) });
-  }
+  const phase = job.name === "running" || job.name === "saved" ? job.name : "choose";
 
   useEffect(() => {
     const d = ref.current;
-    if (!d) return;
-    if (open && !d.open) {
-      setPhase((p) => (p.name === "running" ? p : { name: "choose" }));
-      setError(null);
-      d.showModal();
-    } else if (!open && d.open) d.close();
+    if (open && d && !d.open) d.showModal();
+    else if (!open && d?.open) d.close();
   }, [open]);
 
-  useHelperEvents(
-    useCallback((e: ServerEvent) => {
-      if (e.event === "export.progress") setPhase({ name: "running", fraction: e.data.fraction, message: e.data.message });
-      else if (e.event === "export.saved") setPhase({ name: "done", path: e.data.path });
-      else if (e.event === "export.failed") {
-        setPhase({ name: "choose" });
-        setError(explain(e.data.code, e.data.hint, e.data.message));
-      }
-    }, []),
+  // The content was replaced, so tell a screen reader where it is now.
+  const before = useRef(phase);
+  useEffect(() => {
+    if (before.current !== phase && open) ref.current?.querySelector<HTMLElement>("[data-focus]")?.focus();
+    before.current = phase;
+  }, [phase, open]);
+
+  const close = () => ref.current?.close();
+  return (
+    <dialog
+      ref={ref}
+      className={`sheet${phase === "choose" ? " export" : ""}`}
+      aria-labelledby="export-title"
+      onClose={() => {
+        if (job.name === "saved" || job.name === "stopped" || job.name === "failed") onJob({ name: "idle" });
+        onClose();
+      }}
+    >
+      {open && phase === "choose" && <Choose {...props} draft={draft} close={close} />}
+      {job.name === "running" && (
+        <div className="sheet-body">
+          <h2 id="export-title" tabIndex={-1} data-focus>
+            {job.stopping ? "Stopping…" : "Saving…"}
+          </h2>
+          <div
+            className="percent"
+            style={{ fontSize: 72 }}
+            role="progressbar"
+            aria-label="Saving"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.floor(job.fraction * 100)}
+            aria-valuetext={`${Math.floor(job.fraction * 100)}%, ${job.message}`}
+          >
+            {Math.floor(job.fraction * 100)}
+            <small>%</small>
+          </div>
+          <div className="track" aria-hidden="true">
+            <i style={{ transform: `scaleX(${job.fraction})` }} />
+          </div>
+          <p>{job.stopping ? "Removing what was written so far" : job.message}</p>
+          <div className="sheet-actions">
+            <button
+              className="btn btn-quiet"
+              disabled={job.stopping}
+              onClick={() => {
+                onJob({ ...job, stopping: true });
+                void getClient().call("job.cancel", {}).catch(() => {});
+              }}
+            >
+              Stop and remove
+            </button>
+            <button className="btn btn-primary" onClick={close}>
+              Keep browsing
+            </button>
+          </div>
+        </div>
+      )}
+      {job.name === "saved" && <ExportResult result={job.result} platform={platform} onAgain={() => onJob({ name: "idle" })} onDone={close} />}
+    </dialog>
   );
+}
+
+function Choose({ startWith, archiveId, catalog, facets, current, threads, pickedThreads, pickedMessages, job, onJob, draft, close }: Props & { draft: RefObject<Draft | null>; close: () => void }) {
+  const status = useConnectStatus();
+  const wide = useMedia(WIDE);
+  const [earlier] = useState(() => (job.name === "failed" || job.name === "stopped" ? draft.current : null));
+  const [choices, setChoices] = useState<Choices>(() => earlier?.choices ?? recall(catalog));
+  const [purposes] = useState(() => new PurposeMemory());
+  const [scope, setScope] = useState<Scope>(earlier?.scope ?? startWith.scope);
+  const [filter, setFilter] = useState<Filter>(earlier?.filter ?? startWith.filter);
+  const [moreFilters, setMoreFilters] = useState(() => limits({ ...filter, start: "", end: "" }) > 0);
+  const [previewAsked, setPreviewAsked] = useState(false);
+  const [refused, setRefused] = useState<Explanation | null>(null);
+
+  const selection = useMemo<Selection>(() => {
+    if (scope === "messages") return { messages: pickedMessages }; // chosen one by one, so nothing else decides
+    const only = scope === "current" && current ? { threads: [current.id] } : scope === "threads" ? { threads: pickedThreads } : {};
+    return toSelection(filter, only);
+  }, [scope, filter, current, pickedThreads, pickedMessages]);
+  const options = useMemo(() => toOptions(catalog, choices, selection), [catalog, choices, selection]);
+  const { plan, wrong, busy } = usePlan(archiveId, options);
+  const dest = useDestination(status.state === "connected" ? status.hello.export_dir : "");
+
+  const has = (f: ExportFormat) => choices.formats.includes(f);
+  const changed = !isUsual(catalog, choices);
+  const wrongAt = (where: string) => (wrong?.where === where ? wrong.message : null);
+  const field = (format: ExportFormat, name: string) => {
+    const info = formatInfo(catalog, format)?.settings.find((s) => s.name === name);
+    if (!info || !applies(catalog, choices, format, name)) return null;
+    return (
+      <SettingField
+        key={`${format}.${name}`}
+        format={format}
+        info={info}
+        value={settingValue(catalog, choices, format, name)}
+        onChange={(v) => setChoices((c) => withSetting(catalog, c, format, name, v))}
+        error={wrongAt(`settings.${format}.${name}`)}
+      />
+    );
+  };
 
   async function start() {
-    setError(null);
+    setRefused(null);
     try {
-      await getClient().call("export.start", {
-        archive_id: archiveId,
-        formats: [...formats],
-        include_attachments: withAttachments,
-        ...(dest ? { destination: dest.path } : {}),
-        ...(scope === "current" && current ? { thread_ids: [current.id] } : {}),
-      });
-      setPhase({ name: "running", fraction: 0, message: "Preparing" });
+      await getClient().call("export.start", { archive_id: archiveId, options, ...(dest.path && { destination: dest.path }) });
+      remember(choices, dest.path);
+      draft.current = { choices, scope, filter };
+      onJob({ name: "running", fraction: 0, message: "Preparing", stopping: false });
     } catch (e) {
-      if (e instanceof HelperError) setError(explain(e.code, e.data.hint, e.message));
+      if (e instanceof HelperError) setRefused(explain(e.code, e.data.hint, e.message));
     }
   }
 
-  const toggle = (f: ExportFormat) =>
-    setFormats((s) => {
-      const n = new Set(s);
-      if (n.has(f)) n.delete(f);
-      else n.add(f);
-      return n;
-    });
-
-  const folderWord = platform === "windows" ? "File Explorer" : platform === "mac" ? "Finder" : "your files";
+  const nothing = plan?.messages === 0;
+  const caseFields = has("evidence") || isCase(choices.purpose)
+    ? CASE_SETTINGS.map((s) => s.split(".") as [ExportFormat, string]).filter(([f]) => has(f)).map(([f, name]) => field(f, name)).filter(Boolean)
+    : [];
+  const preview = has("pdf") && plan && !nothing && !wrong && (
+    <PdfPreview archiveId={archiveId} options={options} threadId={current?.id} conversations={plan.conversations} />
+  );
 
   return (
-    <dialog ref={ref} className="sheet" onClose={onClose} aria-labelledby="export-title">
-      <div className="sheet-body">
-        {phase.name === "choose" && (
-          <>
-            <h2 id="export-title">Save to this computer</h2>
-            <fieldset className="choices">
-              <legend>Formats</legend>
-              {FORMATS.map((f) => (
-                <label key={f.id} className="choice">
-                  <input type="checkbox" checked={formats.has(f.id)} onChange={() => toggle(f.id)} />
-                  <div>
-                    <span>{f.label}</span>
-                    <small>{f.detail}</small>
-                  </div>
-                </label>
-              ))}
-            </fieldset>
-            <fieldset className="choices">
-              <legend>Conversations</legend>
-              <label className="choice">
-                <input type="radio" name="scope" checked={scope === "all"} onChange={() => setScope("all")} />
+    <form
+      className="export-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void start();
+      }}
+    >
+      <header className="export-head">
+        <h2 id="export-title" tabIndex={-1} data-focus>
+          Save to this computer
+        </h2>
+      </header>
+
+      <div className="export-body">
+        <div className="export-choices">
+          {job.name === "failed" && <Notice explanation={job.explanation} />}
+          {job.name === "stopped" && (
+            <p className="notice" role="status">
+              <strong>Stopped</strong>
+              What was written so far was removed.
+            </p>
+          )}
+
+          <fieldset className="choices purposes">
+            <legend>What is it for?</legend>
+            {catalog.purposes.map((p) => (
+              <label key={p.name} className="choice">
+                <input type="radio" name="purpose" checked={choices.purpose === p.name} onChange={() => setChoices((c) => purposes.switch(catalog, c, p.name))} />
                 <div>
-                  <span>All {totalThreads.toLocaleString()} conversations</span>
+                  <span>{p.label}</span>
+                  <small>{p.detail}</small>
                 </div>
               </label>
+            ))}
+          </fieldset>
+
+          <fieldset className="choices">
+            <legend>Which messages?</legend>
+            <div className="scopes">
+              <ScopeChoice value="all" scope={scope} onChange={setScope}>
+                All {count(threads.length, "conversation")}
+              </ScopeChoice>
               {current && (
-                <label className="choice">
-                  <input type="radio" name="scope" checked={scope === "current"} onChange={() => setScope("current")} />
-                  <div>
-                    <span>Only {current.title}</span>
-                  </div>
-                </label>
+                <ScopeChoice value="current" scope={scope} onChange={setScope}>
+                  Only {current.title}
+                </ScopeChoice>
               )}
-            </fieldset>
-            <label className="choice">
-              <input type="checkbox" checked={withAttachments} onChange={(e) => setWithAttachments(e.target.checked)} />
-              <div>
-                <span>Include photos and attachments</span>
-                <small>Original files, saved next to the export.</small>
-              </div>
-            </label>
-            <div className="dest">
-              <div>
-                <span className="dest-label">Save to</span>
-                <span className="path">{dest?.path ?? defaultDir}</span>
-              </div>
-              <button className="btn btn-quiet" onClick={chooseFolder}>
-                Change…
-              </button>
+              {pickedThreads.length > 0 && (
+                <ScopeChoice value="threads" scope={scope} onChange={setScope}>
+                  The {count(pickedThreads.length, "conversation")} you chose
+                </ScopeChoice>
+              )}
+              {pickedMessages.length > 0 && (
+                <ScopeChoice value="messages" scope={scope} onChange={setScope}>
+                  The {count(pickedMessages.length, "message")} you chose
+                </ScopeChoice>
+              )}
             </div>
-            {dest?.cloud && (
-              <p className="notice" role="note">
-                <strong>This folder syncs to OneDrive</strong>
-                Your messages would be uploaded to the cloud. Choose a folder outside OneDrive to keep them only on this PC.
-              </p>
+            {pickedThreads.length === 0 && pickedMessages.length === 0 && (
+              <p className="hint">To choose several conversations, or single messages, close this and press Select.</p>
             )}
-            {error && <Notice explanation={error} />}
-            <div className="sheet-actions">
-              <button className="btn btn-quiet" onClick={() => ref.current?.close()}>
-                Cancel
-              </button>
-              <button className="btn btn-primary" disabled={formats.size === 0} onClick={start}>
-                Save
-              </button>
+            {scope !== "messages" && (
+              <>
+                <DateFields filter={filter} onChange={setFilter} error={wrong && { where: wrong.where.replace("selection.", ""), message: wrong.message }} />
+                <details className="more" open={moreFilters} onToggle={(e) => setMoreFilters(e.currentTarget.open)}>
+                  <summary>
+                    People, words and attachments <Badge n={limits({ ...filter, start: "", end: "" })} />
+                  </summary>
+                  <div className="more-body">
+                    <div className="setting">
+                      <label htmlFor="export-search">Only messages with these words</label>
+                      <input
+                        id="export-search"
+                        className="field"
+                        type="search"
+                        value={filter.search}
+                        aria-invalid={wrong?.where.startsWith("selection.search") || undefined}
+                        aria-describedby="export-search-help"
+                        onChange={(e) => setFilter({ ...filter, search: e.target.value })}
+                      />
+                      <small id="export-search-help">
+                        {wrong?.where.startsWith("selection.search") ? <span className="field-error">{wrong.message}</span> : "All words must be there. Also: \"exact words\", dinner OR lunch, NOT work, din*"}
+                      </small>
+                    </div>
+                    <FilterFields filter={filter} facets={facets} onChange={setFilter} />
+                  </div>
+                </details>
+                {limits(filter) > 0 && (
+                  <button type="button" className="btn-link clear" onClick={() => setFilter(NO_FILTER)}>
+                    Clear dates and filters
+                  </button>
+                )}
+              </>
+            )}
+          </fieldset>
+
+          <label className="choice">
+            <input type="checkbox" checked={choices.include_attachments} onChange={(e) => setChoices({ ...choices, include_attachments: e.target.checked })} />
+            <div>
+              <span>Include photos and files</span>
+              <small>
+                The originals, in a folder next to the export.
+                {plan && plan.attachments.on_device > 0 && ` ${count(plan.attachments.on_device, "file")}, ${bytes(plan.attachments.bytes) || "0 B"}.`}
+              </small>
             </div>
-          </>
-        )}
-        {phase.name === "running" && (
-          <>
-            <h2 id="export-title">Saving…</h2>
-            <div className="percent" style={{ fontSize: 72 }} role="progressbar" aria-valuenow={Math.floor(phase.fraction * 100)}>
-              {Math.floor(phase.fraction * 100)}
-              <small>%</small>
+          </label>
+
+          {caseFields.length > 0 && (
+            <fieldset className="choices">
+              <legend>Case details</legend>
+              <p className="hint">Written as you type them. All of it can stay empty.</p>
+              <div className="settings">{caseFields}</div>
+            </fieldset>
+          )}
+
+          <Destination dest={dest} need={plan && choices.include_attachments ? plan.attachments.bytes * (has("evidence") && settingValue(catalog, choices, "evidence", "package") ? 2 : 1) : 0} />
+
+          <details className="more advanced">
+            <summary>
+              Advanced <span className="unit">formats, layout, time zone</span>
+            </summary>
+            <div className="more-body">
+              <fieldset className="choices formats">
+                <legend>Formats</legend>
+                {catalog.formats
+                  .filter((f) => f.available)
+                  .map((f) => (
+                    <label key={f.name} className="choice">
+                      <input
+                        type="checkbox"
+                        checked={has(f.name)}
+                        onChange={(e) => setChoices({ ...choices, formats: e.target.checked ? [...choices.formats, f.name] : choices.formats.filter((x) => x !== f.name) })}
+                      />
+                      <div>
+                        <span>{f.label}</span>
+                        <small>{f.detail}</small>
+                      </div>
+                    </label>
+                  ))}
+              </fieldset>
+
+              <fieldset className="choices">
+                <legend>Times</legend>
+                <div className="settings">
+                  <div className="setting">
+                    <label htmlFor="export-zone">Time zone</label>
+                    <select id="export-zone" className="field" value={choices.time_zone ?? ""} onChange={(e) => setChoices({ ...choices, time_zone: e.target.value || null })}>
+                      <option value="">This computer's{plan && !choices.time_zone ? ` (${plan.time_zone})` : ""}</option>
+                      {zones(choices.time_zone).map((z) => (
+                        <option key={z}>{z}</option>
+                      ))}
+                    </select>
+                    {wrongAt("time_zone") && <small className="field-error">{wrongAt("time_zone")}</small>}
+                  </div>
+                  <div className="setting">
+                    <label htmlFor="export-clock">Clock</label>
+                    <select id="export-clock" className="field" value={choices.clock} onChange={(e) => setChoices({ ...choices, clock: e.target.value === "24" ? 24 : 12 })}>
+                      <option value={12}>5:30 PM</option>
+                      <option value={24}>17:30</option>
+                    </select>
+                  </div>
+                </div>
+              </fieldset>
+
+              {catalog.formats
+                .filter((f) => has(f.name) && f.settings.length > 0)
+                .map((f) => (
+                  <details key={f.name} className="more">
+                    <summary>{f.label}</summary>
+                    <div className="more-body">
+                      {(SETTING_GROUPS[f.name] ?? [{ title: "", names: f.settings.map((s) => s.name) }]).map((g) => (
+                        <fieldset key={g.title} className="choices" aria-label={g.title ? undefined : f.label}>
+                          {g.title && <legend>{g.title}</legend>}
+                          <div className="settings">{g.names.map((n) => field(f.name, n))}</div>
+                        </fieldset>
+                      ))}
+                    </div>
+                  </details>
+                ))}
             </div>
-            <div className="track">
-              <i style={{ transform: `scaleX(${phase.fraction})` }} />
-            </div>
-            <p>{phase.message}</p>
-            <div className="sheet-actions">
-              <button className="btn btn-quiet" onClick={() => ref.current?.close()}>
-                Keep browsing
-              </button>
-            </div>
-          </>
-        )}
-        {phase.name === "done" && (
-          <>
-            <h2 id="export-title">Saved</h2>
-            <p className="path">{phase.path}</p>
-            <div className="sheet-actions">
-              <button className="btn btn-quiet" onClick={() => ref.current?.close()}>
-                Done
-              </button>
-              <button className="btn btn-primary" onClick={() => void getClient().call("export.reveal", { path: phase.path })}>
-                Show in {folderWord}
-              </button>
-            </div>
-          </>
-        )}
+          </details>
+
+          <p className="hint">
+            {changed && (
+              <>
+                You changed the usual choices for “{purposeOf(catalog, choices.purpose).label}”.{" "}
+                <button type="button" className="btn-link" onClick={() => setChoices((c) => usualAgain(catalog, c))}>
+                  Put them back
+                </button>
+                .{" "}
+              </>
+            )}
+            Your choices are remembered on this computer, but never the messages, dates, people or case details.
+          </p>
+        </div>
+
+        <aside className="export-side" aria-label="What will be saved">
+          <Summary plan={plan} wrong={wrong} busy={busy} choices={choices} catalog={catalog} />
+          {wide || previewAsked
+            ? preview
+            : has("pdf") && !nothing && !wrong && (
+                <button type="button" className="btn btn-quiet" onClick={() => setPreviewAsked(true)}>
+                  Preview the PDF
+                </button>
+              )}
+        </aside>
       </div>
-    </dialog>
+
+      <footer className="export-foot">
+        {refused && <Notice explanation={refused} />}
+        <div className="sheet-actions">
+          <button type="button" className="btn btn-quiet" onClick={close}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={Boolean(wrong) || nothing || choices.formats.length === 0}>
+            {plan && !nothing && !wrong ? `Save ${count(plan.messages, "message")}` : "Save"}
+          </button>
+        </div>
+      </footer>
+    </form>
+  );
+}
+
+const Badge = ({ n }: { n: number }) => (n ? <span className="badge" aria-label={`${n} in use`}>{n}</span> : null);
+
+function ScopeChoice({ value, scope, onChange, children }: { value: Scope; scope: Scope; onChange: (s: Scope) => void; children: ReactNode }) {
+  return (
+    <label className="choice">
+      <input type="radio" name="scope" checked={scope === value} onChange={() => onChange(value)} />
+      <span>{children}</span>
+    </label>
+  );
+}
+
+let allZones: string[] | null = null;
+function zones(chosen: string | null): string[] {
+  allZones ??= [...new Set([ZONE, "UTC", ...Intl.supportedValuesOf("timeZone")])].sort();
+  return chosen && !allZones.includes(chosen) ? [chosen, ...allZones] : allZones;
+}
+
+/** Counts what an export with these options would save, and finds out whether they fit together. */
+function usePlan(archiveId: string, options: object): { plan: ExportPlan | null; wrong: Wrong | null; busy: boolean } {
+  const [state, setState] = useState<{ plan: ExportPlan | null; wrong: Wrong | null; busy: boolean }>({ plan: null, wrong: null, busy: true });
+  const wanted = JSON.stringify(options);
+  useEffect(() => {
+    let alive = true; // an answer to an earlier question must not replace a later one
+    setState((s) => ({ ...s, busy: true }));
+    const id = setTimeout(() => {
+      getClient()
+        .call("export.preview", { archive_id: archiveId, options: JSON.parse(wanted) })
+        .then(
+          (plan) => alive && setState({ plan, wrong: null, busy: false }),
+          (e) => {
+            if (!alive) return;
+            const err = e instanceof HelperError ? e : new HelperError({ code: "internal", message: String(e) });
+            const where = String(err.data.where ?? "");
+            const name = nameOf(where);
+            const explanation = explain(err.code, undefined, name ? `${name}: ${err.message}` : err.message);
+            setState({ plan: null, wrong: { where, message: err.message, explanation }, busy: false });
+          },
+        );
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(id);
+    };
+  }, [archiveId, wanted]);
+  return state;
+}
+
+function Summary({ plan, wrong, busy, choices, catalog }: { plan: ExportPlan | null; wrong: Wrong | null; busy: boolean; choices: Choices; catalog: OptionsCatalog }) {
+  const first = plan?.threads.reduce<number | null>((n, t) => (t.first_ts && (!n || t.first_ts < n) ? t.first_ts : n), null);
+  const last = plan?.threads.reduce<number | null>((n, t) => (t.last_ts && (!n || t.last_ts > n) ? t.last_ts : n), null);
+  return (
+    <section className="summary" aria-live="polite" aria-busy={busy} data-busy={busy}>
+      {wrong && <Notice explanation={wrong.explanation} />}
+      {!wrong && !plan && <p className="hint">Counting…</p>}
+      {!wrong && plan && (
+        <>
+          <p className="total">
+            {plan.messages.toLocaleString()} <small>{plan.messages === 1 ? "message" : "messages"}</small>
+          </p>
+          {plan.messages === 0 ? (
+            <p>No message matches. Choose other dates, or fewer filters.</p>
+          ) : (
+            <p>
+              in {count(plan.conversations, "conversation")}
+              {first && last ? `, ${span(first, last)}` : ""}
+            </p>
+          )}
+          <ul>
+            {plan.left_out > 0 && <li>{count(plan.left_out, "other message")} {plan.left_out === 1 ? "is" : "are"} left out by your choices</li>}
+            {(plan.unjudged_lines ?? []).map((line) => (
+              <li key={line}>{line.replace(/\.$/, "")}</li>
+            ))}
+            {plan.attachments.missing > 0 && <li>{count(plan.attachments.missing, "attachment")} can't be saved, because {plan.attachments.missing === 1 ? "its file isn't" : "their files aren't"} on this computer. The export says which</li>}
+            <li>As {choices.formats.map((f) => formatInfo(catalog, f)?.label ?? f).join(", ") || "nothing yet: choose a format"}</li>
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+interface Dest {
+  path: string;
+  cloud: boolean;
+  free: number | null;
+  /** The folder is there. One that somebody chose before may be on a disk that isn't connected now. */
+  exists: boolean;
+  choose: () => void;
+}
+
+function useDestination(defaultDir: string): Dest {
+  const [found, setFound] = useState({ path: rememberedFolder() ?? defaultDir, cloud: false, free: null as number | null, exists: true });
+  const path = found.path || defaultDir;
+  useEffect(() => {
+    if (!path) return;
+    let alive = true;
+    getClient().call("export.check_folder", { path }).then(
+      (r) => alive && setFound({ path: r.path, cloud: r.cloud_synced, free: r.free ?? null, exists: r.exists }),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [path]);
+  return {
+    ...found,
+    exists: found.exists || path === defaultDir, // Unbubble's own folder is made without a word
+    path,
+    choose: () =>
+      void getClient()
+        .call("export.choose_folder", { initial: path }, 30 * 60_000)
+        .then((r) => r.path && setFound({ path: r.path, cloud: Boolean(r.cloud_synced), free: null, exists: true }), () => {}),
+  };
+}
+
+function Destination({ dest, need }: { dest: Dest; need: number }) {
+  return (
+    <div className="choices">
+      <div className="dest">
+        <div>
+          <span className="dest-label">Save to</span>
+          <span className="path" title={dest.path}>
+            {dest.path}
+          </span>
+        </div>
+        <button type="button" className="btn btn-quiet" onClick={dest.choose}>
+          Change…
+        </button>
+      </div>
+      {!dest.exists && (
+        <p className="notice" role="note">
+          <strong>This folder isn't there now</strong>
+          Unbubble will make it. If it is on another disk, connect that first.
+        </p>
+      )}
+      {dest.cloud && (
+        <p className="notice" role="note">
+          <strong>This folder syncs to the cloud</strong>
+          Your messages would be uploaded there. Choose another folder to keep them only on this computer.
+        </p>
+      )}
+      {dest.free !== null && need > dest.free * 0.95 && (
+        <p className="notice" data-tone="error" role="note">
+          <strong>There may not be enough space</strong>
+          The photos and files alone take {bytes(need)}, and {bytes(dest.free) || "nothing"} is free.
+        </p>
+      )}
+    </div>
   );
 }

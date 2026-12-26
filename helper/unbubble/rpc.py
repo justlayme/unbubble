@@ -11,21 +11,36 @@ import asyncio
 import base64
 import os
 import platform
+import shutil
+import sqlite3
 import sys
+import threading
 import traceback
+import uuid
+from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Coroutine, Optional
 
 from . import PROTOCOL_VERSION, __version__, device_store
-from .archive import Archive
+from .archive import Archive, ArchiveTooNew
 from .capture import CaptureError, capture_device, list_devices
+from .clock import Clock, computer_zone, zone_name
+from .query import QueryError
 from .recording import RecordingError
 from . import mock
 from . import windows_support as win
 from .media import browser_image, guess_mime
-from .util import default_export_dir
+from .selection import NothingSelected, Selection, SelectionError
+from .settings import OptionsError
+from .util import BadDestination, default_export_dir, prepare_folder
 
 Send = Callable[[dict], Awaitable[None]]
+
+_ABSENT: Any = object()  # a parameter that was not sent at all, as opposed to null
+
+# About the phone's owner rather than the conversation, so it stays on this computer when a
+# conversation is handed to the website for analysis.
+_OWNER_FIELDS = ("account", "line", "chat_guids", "also_in_threads")
 
 
 class Hub:
@@ -36,8 +51,18 @@ class Hub:
         self.job: Optional[asyncio.Task] = None
         self.job_kind: Optional[str] = None
         self.last_job_event: Optional[dict] = None
+        self.job_archive: Optional[str] = None  # the archive it reads from
+        self.stopping = False  # it was asked to stop, and is still clearing up
+        # How the last export ended, until a page says that the person has seen it: they may have
+        # closed the page, or the computer slept, while it ran.
+        self.last_export: Optional[dict] = None
         self.archives: dict[str, Archive] = {}
         self.exported: set[str] = set()
+        self.indexing: set[asyncio.Task] = set()
+
+    @property
+    def running(self) -> bool:
+        return self.job is not None and not self.job.done()
 
     def archive(self, archive_id: str) -> Archive:
         a = self.archives.get(archive_id)
@@ -46,10 +71,26 @@ class Hub:
             self.archives[archive_id] = a
         return a
 
+    def prepare_search(self, archive_id: str) -> None:
+        """Make the search index of an archive that has just been opened, if it has none yet, so that
+        the first search doesn't have to wait for it."""
+        async def run() -> None:
+            try:
+                await asyncio.to_thread(self.archive(archive_id).open_index)
+            except Exception:
+                traceback.print_exc()  # a search will try again, and report it
+
+        task = asyncio.get_running_loop().create_task(run())
+        self.indexing.add(task)
+        task.add_done_callback(self.indexing.discard)
+
     def broadcast(self, event: str, data: dict) -> None:
         msg = {"event": event, "data": data}
         if event.startswith(("capture.", "export.", "recording.")):
             self.last_job_event = msg
+        if event in ("export.saved", "export.failed", "export.cancelled"):
+            self.last_export = {"id": uuid.uuid4().hex, **msg}
+            msg = {**msg, "data": {**data, "export_id": self.last_export["id"]}}
         for s in list(self.sessions):
             s.push(msg)
 
@@ -69,10 +110,12 @@ class Rpc:
         self.transport = transport
         self._queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=2000)
         self._pump = asyncio.create_task(self._drain())
+        self.verify_stop = threading.Event()
         HUB.sessions.add(self)
 
     def close(self) -> None:
         HUB.sessions.discard(self)
+        self.verify_stop.set()
         self._pump.cancel()
 
     def push(self, msg: dict) -> None:
@@ -103,8 +146,21 @@ class Rpc:
             self.push({"id": mid, "error": {"code": e.code, "message": e.message, **e.data}})
         except CaptureError as e:
             self.push({"id": mid, "error": {"code": e.code, "message": str(e), **e.data}})
+        except ArchiveTooNew as e:
+            self.push({"id": mid, "error": {"code": "archive_too_new", "message": str(e)}})
+        except OptionsError as e:
+            code = ("bad_query" if isinstance(e, QueryError) else "nothing_selected" if isinstance(e, NothingSelected)
+                    else "bad_selection" if isinstance(e, SelectionError) else "bad_options")
+            self.push({"id": mid, "error": {"code": code, "message": e.message, "where": e.where}})
         except TypeError as e:
             self.push({"id": mid, "error": {"code": "bad_params", "message": str(e)}})
+        except sqlite3.DatabaseError as e:
+            traceback.print_exc()
+            damaged = e.sqlite_errorcode & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB) if hasattr(e, "sqlite_errorcode") else False
+            if damaged or "no such table" in str(e):
+                self.push({"id": mid, "error": {"code": "archive_damaged", "message": f"The copy of these messages on this computer is damaged ({e})"}})
+            else:
+                self.push({"id": mid, "error": {"code": "internal", "message": str(e)}})
         except FileNotFoundError as e:
             self.push({"id": mid, "error": {"code": "not_found", "message": str(e)}})
         except Exception as e:  # never crash the helper on one bad call
@@ -118,12 +174,15 @@ class Rpc:
             "app": "Unbubble",
             "version": __version__,
             "protocol": PROTOCOL_VERSION,
+            # What a page can count on beyond the protocol's first version, so that it never has to guess from `version`.
+            "features": ["export-options", "last-export", "verify-cancel"],
             "platform": mock.platform_override() or {"darwin": "mac", "win32": "windows"}.get(sys.platform, "linux"),
             "os_version": platform.release(),
             "transport": self.transport,
             "drivers": mock.driver_status() if mock.enabled() else await asyncio.to_thread(win.driver_status),
             "export_dir": str(default_export_dir()),
-            "job": {"kind": HUB.job_kind, "last": HUB.last_job_event} if HUB.job and not HUB.job.done() else None,
+            "job": {"kind": HUB.job_kind, "last": HUB.last_job_event, "stopping": HUB.stopping} if HUB.running else None,
+            "last_export": HUB.last_export,
         }
 
     # ---- devices --------------------------------------------------------------------------
@@ -141,15 +200,16 @@ class Rpc:
         return device_store.list_devices()
 
     async def m_devices_forget(self, udid: str) -> dict:
-        if HUB.job and not HUB.job.done():
+        if HUB.running:
             raise RpcError("busy", "Wait for the current export to finish")
         await asyncio.to_thread(device_store.forget_device, udid)
         return {"forgotten": True}
 
     # ---- capture --------------------------------------------------------------------------
 
-    def _start_job(self, kind: str, coro: Awaitable[str]) -> None:
-        if HUB.job and not HUB.job.done():
+    def _start_job(self, kind: str, coro: Coroutine[Any, Any, str], archive_id: Optional[str] = None) -> None:
+        if HUB.running:
+            coro.close()
             raise RpcError("busy", f"A {HUB.job_kind} is already running")
 
         async def runner() -> None:
@@ -167,7 +227,9 @@ class Rpc:
                 traceback.print_exc()
                 HUB.broadcast(f"{kind}.failed", {"code": "internal", "message": str(e)})
 
-        HUB.job_kind = kind
+        HUB.job_kind, HUB.job_archive, HUB.stopping, HUB.last_job_event = kind, archive_id, False, None
+        if kind == "export":
+            HUB.last_export = None
         HUB.job = asyncio.create_task(runner())
 
     async def m_capture_start(self, udid: str, password: str = "") -> dict:
@@ -178,8 +240,12 @@ class Rpc:
         return {"started": True}
 
     async def m_job_cancel(self) -> dict:
-        if HUB.job and not HUB.job.done():
-            HUB.job.cancel()
+        if HUB.running:
+            # Once: a job that is clearing up must be left to it. Asking again would break off the
+            # clearing up, and announce that it stopped while it still writes.
+            if not HUB.stopping:
+                HUB.stopping = True
+                HUB.job.cancel()
             return {"cancelled": True}
         return {"cancelled": False}
 
@@ -224,7 +290,6 @@ class Rpc:
         self, path: Optional[str] = None, udid: Optional[str] = None, device_path: Optional[str] = None,
         recorded_at: Optional[str] = None, upload_id: Optional[str] = None,
     ) -> dict:
-        import threading
         from datetime import datetime
 
         from .recording import pull_device_video, read_recording, recording_created_at, write_archive
@@ -275,7 +340,7 @@ class Rpc:
                 result = await asyncio.to_thread(read_recording, video, progress=scaled, cancel=stop,
                                                  recorded_at=when, on_event=on_event)
                 name = dropped_name or Path(device_path or path).name
-                return await asyncio.to_thread(write_archive, result, name)
+                return await asyncio.to_thread(write_archive, result, name, video)
             except asyncio.CancelledError:
                 stop.set()
                 raise
@@ -344,7 +409,7 @@ class Rpc:
     ) -> dict:
         from .recording import update_archive
 
-        if HUB.job and not HUB.job.done():
+        if HUB.running:
             raise RpcError("busy", f"Wait for the current {HUB.job_kind} to finish")
         a = HUB.archives.pop(archive_id, None) or Archive(archive_id)
         a.close()
@@ -362,7 +427,7 @@ class Rpc:
         return await asyncio.to_thread(win.driver_status)
 
     async def m_drivers_install(self) -> dict:
-        if HUB.job and not HUB.job.done():
+        if HUB.running:
             raise RpcError("busy", "Wait for the current export to finish")
         installer = mock.install_driver if mock.enabled() else win.install_driver
         return await installer(lambda phase, msg: HUB.broadcast("drivers.progress", {"phase": phase, "message": msg}))
@@ -373,10 +438,28 @@ class Rpc:
         return Archive.list_all()
 
     async def m_archive_summary(self, archive_id: str) -> dict:
-        return await asyncio.to_thread(lambda: HUB.archive(archive_id).summary())
+        summary = await asyncio.to_thread(lambda: HUB.archive(archive_id).summary())
+        HUB.prepare_search(archive_id)
+        return summary
 
-    async def m_archive_threads(self, archive_id: str, query: str = "") -> list[dict]:
-        return await asyncio.to_thread(lambda: HUB.archive(archive_id).threads(query))
+    async def m_archive_threads(
+        self, archive_id: str, query: str = "", sort: str = "recent", kind: Optional[str] = None,
+        service: Optional[str] = None, person: Optional[int] = None, with_attachments: bool = False,
+    ) -> list[dict]:
+        return await asyncio.to_thread(lambda: HUB.archive(archive_id).threads(
+            query, sort=sort, kind=kind, service=service, person=person, with_attachments=with_attachments))
+
+    async def m_archive_counts(self, archive_id: str, thread_id: Optional[int] = None) -> dict:
+        """Messages per person and in total, in one conversation or in all."""
+        return await asyncio.to_thread(lambda: HUB.archive(archive_id).counts(thread_id))
+
+    async def m_archive_numbers(self, archive_id: str) -> list[dict]:
+        """Every phone number and address with messages."""
+        return await asyncio.to_thread(lambda: HUB.archive(archive_id).numbers())
+
+    async def m_archive_facets(self, archive_id: str) -> dict:
+        """What there is to filter by: services, your own numbers and types of attachments."""
+        return await asyncio.to_thread(lambda: HUB.archive(archive_id).facets())
 
     async def m_archive_messages(self, archive_id: str, thread_id: int, before: Optional[list] = None, limit: int = 200) -> dict:
         cursor = (int(before[0]), int(before[1])) if before else None
@@ -388,7 +471,27 @@ class Rpc:
     async def m_archive_search(self, archive_id: str, query: str, thread_id: Optional[int] = None) -> list[dict]:
         return await asyncio.to_thread(lambda: HUB.archive(archive_id).search(query, thread_id))
 
+    async def m_archive_find(
+        self, archive_id: str, selection: Optional[dict] = None, time_zone: Optional[str] = None,
+        sort: str = "newest", limit: int = 100, after: Optional[list] = None, typing: bool = False,
+    ) -> dict:
+        """The full search (see query.py and selection.py). Pass the reply's `selection` and
+        `time_zone` to `export.start` to save exactly these results. With `typing`, the last word of
+        the search may be unfinished; the returned selection then has it as the beginning of a word."""
+        from . import query
+
+        wanted = dict(selection or {})
+        if typing and isinstance(wanted.get("search"), str):
+            wanted["search"] = str(query.parse(wanted["search"], typing=True))
+        chosen = Selection.from_dict(wanted)
+        clock = Clock(zone_name(time_zone) if time_zone else computer_zone())
+        cursor = (int(after[0]), int(after[1])) if after else None
+        page = await asyncio.to_thread(lambda: HUB.archive(archive_id).find(chosen, clock, sort=sort, limit=limit, after=cursor))
+        return {**page, "selection": {k: v for k, v in chosen.to_dict().items() if v is not None}, "time_zone": clock.zone_name}
+
     async def m_archive_delete(self, archive_id: str) -> dict:
+        if HUB.running and HUB.job_archive == archive_id:
+            raise RpcError("archive_in_use", "An export is reading these messages. Wait for it to finish, or stop it, and then delete them")
         a = HUB.archives.pop(archive_id, None) or Archive(archive_id)
         await asyncio.to_thread(a.delete)
         return {"deleted": True}
@@ -400,7 +503,8 @@ class Rpc:
         if thread is None:
             raise RpcError("not_found", "No such conversation")
         messages = await asyncio.to_thread(lambda: list(a.iter_thread(int(thread_id))))
-        return {"thread": thread, "messages": messages}
+        return {"thread": thread,
+                "messages": [{k: v for k, v in m.items() if k not in _OWNER_FIELDS} for m in messages]}
 
     async def m_attachment_get(self, archive_id: str, attachment_id: int, size: str = "preview") -> dict:
         """Return an attachment as base64. Images are converted to JPEG (HEIC included) and capped
@@ -411,7 +515,10 @@ class Rpc:
             raise RpcError("not_found", "Attachment isn't stored on this device")
         path, mime, name = found
         edge = 480 if size == "thumb" else 1600
-        img = await asyncio.to_thread(browser_image, path, mime, a.dir / "cache" / "web", edge)
+        try:
+            img = await asyncio.to_thread(browser_image, path, mime, a.dir / "cache" / "web", edge)
+        except OSError:  # a full disk has no room for a smaller copy, but the file itself can be shown
+            img = None
         if img:
             data, out_mime = img[0].read_bytes(), img[1]
         else:
@@ -422,32 +529,114 @@ class Rpc:
 
     # ---- export ---------------------------------------------------------------------------
 
-    async def m_export_start(
-        self, archive_id: str, formats: list[str], thread_ids: Optional[list[int]] = None,
-        include_attachments: bool = True, destination: Optional[str] = None,
-    ) -> dict:
-        from .exporters import run_export
+    async def m_export_formats(self) -> dict:
+        """The formats and everything that can be chosen, with defaults and limits."""
+        from .options import describe_options
 
+        return await asyncio.to_thread(describe_options)
+
+    async def m_export_preview(self, archive_id: str, options: Optional[dict] = None) -> dict:
+        """What an export with these options would hold; nothing is written."""
+        from .exporters import plan
+        from .options import ExportOptions
+
+        chosen = ExportOptions.from_dict({} if options is None else options)
+        return await asyncio.to_thread(lambda: plan(HUB.archive(archive_id), chosen))
+
+    async def m_export_preview_pages(self, archive_id: str, options: Optional[dict] = None, pages: int = 4,
+                                     thread_id: Optional[int] = None) -> dict:
+        """The first pages of the PDF with these options, as a PDF in base64; nothing is saved."""
+        from .exporters import preview_pdf
+        from .options import ExportOptions
+
+        chosen = ExportOptions.from_dict({} if options is None else options)
+        if HUB.job_kind == "export" and HUB.running:
+            raise RpcError("busy", "An export is running")
+
+        def make() -> dict:
+            worker = Archive(archive_id)  # its own connection, so that the page can go on browsing
+            try:
+                return preview_pdf(worker, chosen, max(1, min(int(pages), 12)), thread_id)
+            finally:
+                worker.close()
+
+        found = await asyncio.to_thread(make)
+        return {**found, "pdf": base64.b64encode(found["pdf"]).decode("ascii")}
+
+    async def m_export_start(
+        self, archive_id: str, options: Any = _ABSENT, destination: Optional[str] = None,
+        formats: Any = _ABSENT, thread_ids: Any = _ABSENT, include_attachments: Any = _ABSENT,
+    ) -> dict:
+        """`options` is an `ExportOptions` as JSON. Pages made for Unbubble 1.2 send `formats`,
+        `thread_ids` and `include_attachments` instead: there too, leaving `thread_ids` out saves
+        every conversation, and an empty list or null is an error."""
+        from .exporters import NOTHING, Stopped, check, export, plan
+        from .options import ExportOptions
+
+        older = {k: v for k, v in (("formats", formats), ("include_attachments", include_attachments)) if v is not _ABSENT}
+        if thread_ids is not _ABSENT:
+            older["selection"] = Selection(threads=[] if thread_ids is None else thread_ids)
+        if options is not _ABSENT and older:
+            raise RpcError("bad_options", "Put the formats and conversations inside options")
+        chosen = ExportOptions.from_dict(older if options is _ABSENT else options)
         archive = HUB.archive(archive_id)
+        # Say what is wrong now, not after the page has shown a progress bar.
+        await asyncio.to_thread(check, chosen)
+        expected = await asyncio.to_thread(plan, archive, chosen)
+        if not expected["messages"]:
+            raise NothingSelected(NOTHING)
         dest = Path(destination).expanduser() if destination else default_export_dir()
+        if HUB.running:
+            raise RpcError("busy", f"A {HUB.job_kind} is already running")
+        try:
+            await asyncio.to_thread(prepare_folder, dest)
+        except BadDestination as e:
+            raise RpcError("bad_destination", str(e)) from e
         loop = asyncio.get_running_loop()
+        stop = threading.Event()
 
         def progress(fraction: float, message: str) -> None:
             loop.call_soon_threadsafe(HUB.broadcast, "export.progress", {"fraction": round(fraction, 4), "message": message})
 
-        async def job() -> str:
+        def work() -> Any:
             # Exporters use their own connection so the UI can keep browsing while they run.
             worker = Archive(archive_id)
             try:
-                root = await asyncio.to_thread(run_export, worker, dest, formats, thread_ids, include_attachments, progress)
+                return export(worker, dest, chosen, progress, stop.is_set)
+            except Stopped:
+                return None
             finally:
                 worker.close()
-            HUB.exported.add(str(root.resolve()))
-            HUB.broadcast("export.saved", {"path": str(root)})
+
+        async def job() -> str:
+            working = asyncio.ensure_future(asyncio.to_thread(work))
+            try:
+                result = await asyncio.shield(working)
+            except asyncio.CancelledError:
+                stop.set()
+                # Only when it has really stopped, and removed its folder, is there room for another export.
+                await asyncio.wait([working])
+                result = working.result()
+                if result is None:
+                    raise
+                # It was finished before it heard of that. Everything is there, and is reported.
+            HUB.exported.add(str(result.root.resolve()))
+            problems, limits = result.problem_dicts(), [asdict(x) for x in result.limits]
+            HUB.broadcast("export.saved", {
+                "archive_id": archive_id, "incomplete": result.incomplete,
+                "path": str(result.root), "formats": list(chosen.formats), "messages": result.messages, "conversations": result.threads,
+                "left_out": result.left_out, "problems": problems[:50], "problem_count": len(problems), "limits": limits[:50],
+                "limit_count": len(limits), "missing_attachments": expected["attachments"]["missing"], "record": result.record or None})
             return archive_id
 
-        self._start_job("export", job())
+        self._start_job("export", job(), archive_id)
         return {"started": True, "destination": str(dest)}
+
+    async def m_export_acknowledge(self, export_id: str) -> dict:
+        """The person has seen how this export ended, so no page has to show it again."""
+        if HUB.last_export and HUB.last_export["id"] == export_id:
+            HUB.last_export = None
+        return {"ok": True}
 
     async def m_export_choose_folder(self, initial: Optional[str] = None) -> dict:
         start = Path(initial).expanduser() if initial else default_export_dir().parent
@@ -458,7 +647,46 @@ class Rpc:
 
     async def m_export_check_folder(self, path: str) -> dict:
         p = Path(path).expanduser()
-        return {"path": str(p), "cloud_synced": win.is_cloud_synced(p), "exists": p.exists()}
+        there = next((x for x in (p, *p.parents) if x.exists()), None)
+        try:
+            free = await asyncio.to_thread(lambda: shutil.disk_usage(there).free) if there else None
+        except OSError:
+            free = None
+        return {"path": str(p), "cloud_synced": win.is_cloud_synced(p), "exists": p.exists(), "free": free}
+
+    async def m_export_choose_file(self, kind: str) -> dict:
+        """The person picks a file on this computer. The page only learns where it is."""
+        wanted = {"certificate": ("Choose your certificate", "Certificates", ("p12", "pfx")), "zip": ("Choose an exported ZIP", "ZIP files", ("zip",))}
+        if kind not in wanted:
+            raise RpcError("bad_params", f"There is no such kind of file: {kind!r}")
+        return {"path": await asyncio.to_thread(win.choose_file, default_export_dir(), *wanted[kind])}
+
+    async def m_export_verify(self, path: str, expect: Optional[str] = None) -> dict:
+        """Compare an export, or its ZIP, with its evidence record (record.py). Only a folder with such
+        a record gets an answer, so a page can't use this to look into other folders."""
+        from .record import NoRecord, verify
+
+        loop = asyncio.get_running_loop()
+        self.verify_stop.set()  # one at a time for each page
+        self.verify_stop = stop = threading.Event()
+
+        def check_stop() -> None:
+            if stop.is_set():
+                raise RpcError("cancelled", "The check was stopped")
+
+        def progress(fraction: float, message: str) -> None:
+            loop.call_soon_threadsafe(self.push, {"event": "verify.progress", "data": {"fraction": round(fraction, 4), "message": message}})
+
+        try:
+            found = (await asyncio.to_thread(verify, Path(path).expanduser(), expect, progress, check_stop)).to_dict()
+        except NoRecord as e:
+            raise RpcError("no_record", str(e)) from e
+        counts = {k: len(v) for k, v in found.items() if isinstance(v, list)}
+        return {**{k: v[:200] if isinstance(v, list) else v for k, v in found.items()}, "counts": counts}
+
+    async def m_export_verify_cancel(self) -> dict:
+        self.verify_stop.set()
+        return {"ok": True}
 
     async def m_export_reveal(self, path: str) -> dict:
         target = Path(path)

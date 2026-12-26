@@ -31,10 +31,13 @@ Times come from Messages' own headers ("Today 9:41 AM", "Saturday 1:30 AM",
 
 from __future__ import annotations
 
+import os
 import re
-import unicodedata
+import sqlite3
 import struct
 import threading
+import unicodedata
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
@@ -1475,11 +1478,19 @@ def _to_ms(when: Optional[datetime]) -> Optional[int]:
     return int(when.timestamp() * 1000) if when else None
 
 
-def write_archive(result: RecordingResult, video_name: str) -> str:
-    """Save what was read as a new one-conversation archive. Returns the archive id."""
+def write_archive(result: RecordingResult, video_name: str, video: Optional[Path] = None) -> str:
+    """Save what was read as a new one-conversation archive. Returns the archive id. `video` is the
+    file it was read from, to record its hash."""
     import json
+    from dataclasses import asdict
 
+    from . import provenance
     from .archive import Archive
+
+    started = provenance.now()
+    source = provenance.read_file(video, "screen_recording") if video else None
+    if source:
+        source.name = video_name
 
     directory = Archive.create(
         SOURCE, f"{result.title} (screen recording)",
@@ -1490,7 +1501,7 @@ def write_archive(result: RecordingResult, video_name: str) -> str:
     cv2 = _cv2()
     entries = []
     for i, m in enumerate(result.messages):
-        entry = {"text": m.text, "from_me": m.from_me, "sender": m.sender, "header": m.header,
+        entry = {"id": i + 1, "text": m.text, "from_me": m.from_me, "sender": m.sender, "header": m.header,
                  "confidence": round(m.confidence, 3)}
         # Worth a glance: what couldn't be read as text (except photos, which are photos) and
         # anything read with low confidence. The review screen shows each as it looked.
@@ -1505,14 +1516,41 @@ def write_archive(result: RecordingResult, video_name: str) -> str:
         "title": result.title,
         "is_group": result.is_group,
         "recorded_at": result.recorded_at.isoformat(timespec="minutes") if result.recorded_at else None,
+        # Headings such as "Today" need a day. When the video doesn't say when it was made, today's is
+        # taken, and kept, so that a later correction doesn't move every date.
+        "recorded_at_assumed": None if result.recorded_at else datetime.now().isoformat(timespec="minutes"),
         "video": video_name,
         "names": {},
         "messages": entries,
+        "removed": [],
+        # Kept here because a correction writes the database again.
+        "source_files": [asdict(source)] if source else [],
+        "acquisition": provenance.acquisition(started, {"method": "screen_recording"}),
     }
     (directory / SIDECAR).write_text(json.dumps(sidecar, indent=1, ensure_ascii=False), encoding="utf-8")
     meta = _write_db(directory, sidecar)
-    Archive.finalize(directory, **meta)
+    Archive.finalize(directory, recorded_at_assumed=sidecar["recorded_at_assumed"], **meta)
     return directory.name
+
+
+def _shown(data: dict) -> str:
+    """Everything the messages database is written from, to see whether a correction changed any of it."""
+    import json
+
+    return json.dumps([data["title"], data.get("title_override"), data["recorded_at"], data.get("names", {}),
+                       [(m.get("id"), m["text"]) for m in data["messages"]]])
+
+
+def _number_messages(data: dict, manifest: dict) -> None:
+    """Recordings read by an older version have no numbers yet, and don't say which texts are corrections."""
+    if all("id" in m for m in data["messages"]):
+        return
+    for i, m in enumerate(data["messages"], start=1):
+        m["id"] = i
+        if m.get("review") is False:  # only the review screen wrote this
+            m["read_as"] = None
+    if not data["recorded_at"] and not data.get("recorded_at_assumed") and manifest.get("created"):
+        data["recorded_at_assumed"] = datetime.fromtimestamp(manifest["created"] / 1000).isoformat(timespec="minutes")
 
 
 def update_archive(directory: Path, *, recorded_at: Optional[str] = None,
@@ -1528,8 +1566,16 @@ def update_archive(directory: Path, *, recorded_at: Optional[str] = None,
     if not path.exists():
         raise RecordingError("This conversation wasn't made from a screen recording.")
     data = json.loads(path.read_text(encoding="utf-8"))
+    before = _shown(data)
+    _number_messages(data, Archive(directory.name).manifest)
+    # What a person changed is kept and counted, because every export has to say so: the words that
+    # were read first (`read_as`), the messages that were removed, and the number each one had.
+    removed = data.setdefault("removed", [])
+    by_hand = data.setdefault("by_hand", {})
     if recorded_at:
-        data["recorded_at"] = datetime.fromisoformat(recorded_at).isoformat(timespec="minutes")
+        day = datetime.fromisoformat(recorded_at).isoformat(timespec="minutes")
+        by_hand["dates"] = by_hand.get("dates", 0) + (day != data["recorded_at"])
+        data["recorded_at"] = day
     if names:
         clean = {k: v.strip() for k, v in names.items() if isinstance(v, str) and v.strip() and k != "Me"}
         data["names"] = {**data.get("names", {}), **clean}
@@ -1544,40 +1590,79 @@ def update_archive(directory: Path, *, recorded_at: Optional[str] = None,
             if value is None:
                 drop.add(i)
             elif isinstance(value, str) and value.strip():
-                m = data["messages"][i]
-                m["text"], m["confidence"], m["review"] = value.strip()[:4000], 1.0, False
-        data["messages"] = [m for i, m in enumerate(data["messages"]) if i not in drop]
-        if not data["messages"]:
+                m, text = data["messages"][i], value.strip()[:4000]
+                if text != m["text"]:
+                    m.setdefault("read_as", m["text"])
+                    if m["read_as"] == text:
+                        del m["read_as"]  # as it was read again
+                m["text"], m["confidence"], m["review"] = text, 1.0, False
+        if len(drop) == len(data["messages"]):
             raise RecordingError("That would leave the conversation empty.")
-    path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-    db = directory / "archive.db"
-    for suffix in ("", "-wal", "-shm"):
-        p = Path(str(db) + suffix)
-        if p.exists():
-            p.unlink()
-    meta = _write_db(directory, data)
+        removed += [m for i, m in enumerate(data["messages"]) if i in drop]
+        data["messages"] = [m for i, m in enumerate(data["messages"]) if i not in drop]
+    by_hand["corrected"] = sum(m.get("read_as") is not None for m in data["messages"])
+    by_hand["reviewed"] = sum("read_as" in m and m["read_as"] is None for m in data["messages"])
+    by_hand["removed"] = len(removed)
+    # The correction and the database made from it change together: both are written beside the ones in
+    # use and take their place at the end, so a correction that can't be finished changes nothing.
+    corrected = path.with_name(SIDECAR + ".new")
+    corrected.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+    if _shown(data) == before:
+        os.replace(corrected, path)
+        return {k: Archive(directory.name).manifest.get(k) for k in ("threads", "messages", "people", "first_ts", "last_ts")}
+    try:
+        meta = _write_db(directory, data)
+        os.replace(corrected, path)
+    finally:
+        corrected.unlink(missing_ok=True)
     label = f"{data.get('title_override') or data['title']} (screen recording)"
-    Archive.finalize(directory, label=label, recorded_at=data["recorded_at"], **meta)
+    Archive.finalize(directory, label=label, recorded_at=data["recorded_at"], recorded_at_assumed=data.get("recorded_at_assumed"), **meta)
     return meta
 
 
 def _write_db(directory: Path, data: dict) -> dict:
+    """Make `archive.db` from what was read. An older one stays until the new one is complete."""
+    db, partial = directory / "archive.db", directory / "archive.db.new"
+    _remove_db(partial)  # left by a computer that was switched off
+    try:
+        with closing(sqlite3.connect(partial)) as con:  # closing also brings everything into the one file
+            meta = _fill_db(con, directory, data)
+        try:
+            os.replace(partial, db)
+        except PermissionError:  # Windows doesn't replace a file that something has open
+            raise RecordingError("This conversation is open somewhere else, so nothing was changed. "
+                                 "Wait for its export to finish, or close other Unbubble windows, and try again.") from None
+        for suffix in ("-wal", "-shm"):  # they belong to the database that was replaced
+            Path(str(db) + suffix).unlink(missing_ok=True)
+        return meta
+    finally:
+        _remove_db(partial)
+
+
+def _remove_db(db: Path) -> None:
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        Path(str(db) + suffix).unlink(missing_ok=True)
+
+
+def _fill_db(con: sqlite3.Connection, directory: Path, data: dict) -> dict:
     import json
-    import sqlite3
 
-    from .normalize import ARCHIVE_SCHEMA
+    from . import provenance
+    from .normalize import ARCHIVE_FORMAT, ARCHIVE_SCHEMA
+    from .search_index import new_build
 
-    recorded_at = datetime.fromisoformat(data["recorded_at"]) if data.get("recorded_at") else datetime.now()
+    day = data.get("recorded_at") or data.get("recorded_at_assumed")
+    recorded_at = datetime.fromisoformat(day) if day else datetime.now()
     names: dict[str, str] = data.get("names", {})
     title = data.get("title_override") or names.get(data["title"]) or data["title"]
-    con = sqlite3.connect(directory / "archive.db")
     con.executescript(ARCHIVE_SCHEMA)
     people: dict[str, int] = {}
     rows = []
     first = last = None
     preview = ""
     me_count = 0
-    for i, m in enumerate(data["messages"], start=1):
+    for n, m in enumerate(data["messages"], start=1):
+        i = m.get("id", n)
         ts = _to_ms(parse_header(m["header"], recorded_at)) if m.get("header") else None
         sender_id = None
         if not m["from_me"]:
@@ -1588,12 +1673,17 @@ def _write_db(directory: Path, data: dict) -> dict:
         else:
             me_count += 1
         rows.append((i, 1, f"rec:{directory.name}:{i}", ts, int(m["from_me"]), sender_id, m["text"], None,
-                     "iMessage", "message", None, None, None, None, None, 0, 0, None, None, 0))
+                     None, "message", None, None, None, None, None, 0, 0, None, None, 0))  # a video doesn't say which service
         if ts is not None:
             first = ts if first is None else min(first, ts)
             last = ts if last is None else max(last, ts)
         preview = m["text"]
-    con.executemany(f"INSERT INTO messages VALUES ({','.join('?' * 20)})", rows)
+    con.executemany(
+        "INSERT INTO messages (id, thread_id, guid, ts, from_me, sender_id, text, subject, service, kind, system_text,"
+        " effect, app, reply_to_guid, edits, is_unsent, is_audio, read_ts, delivered_ts, attachment_count)"
+        f" VALUES ({','.join('?' * 20)})", rows)
+    con.executemany("INSERT INTO thread_messages (thread_id, ts, message_id) VALUES (1,?,?)",
+                    [(row[3] or 0, row[0]) for row in rows])
     con.executemany(
         "INSERT INTO people (id, key, name, addresses, is_contact) VALUES (?,?,?,?,0)",
         [(pid, f"rec:{name}", name, "[]") for name, pid in people.items()],
@@ -1601,15 +1691,22 @@ def _write_db(directory: Path, data: dict) -> dict:
     con.execute(
         "INSERT INTO threads (id, key, title, is_group, services, participant_ids, message_count, attachment_count,"
         " first_ts, last_ts, last_preview, from_me_count) VALUES (1,?,?,?,?,?,?,0,?,?,?,?)",
-        (f"rec:{directory.name}", title, int(data["is_group"]), json.dumps(["iMessage"]),
+        (f"rec:{directory.name}", title, int(data["is_group"]), "[]",
          json.dumps(sorted(people.values())), len(rows), first, last, preview, me_count),
     )
-    con.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+    by_hand = {**data.get("by_hand", {}), "names": len(names) + bool(data.get("title_override"))}
     meta = {"source": SOURCE, "threads": 1, "messages": len(rows), "attachments": 0, "missing_attachments": 0,
-            "reactions": 0, "people": len(people), "first_ts": first, "last_ts": last, "contacts_resolved": 0}
+            "reactions": 0, "people": len(people), "first_ts": first, "last_ts": last, "contacts_resolved": 0,
+            "format_version": ARCHIVE_FORMAT, "build": new_build(),
+            # What only a recording has: the heading each time is from, and what was read before a correction.
+            "recording": {"headings": {m.get("id", n): m["header"] for n, m in enumerate(data["messages"], start=1) if m.get("header")},
+                          "corrected": {m["id"]: m["read_as"] for m in data["messages"] if "read_as" in m},
+                          "by_hand": by_hand if any(by_hand.values()) else None}}
     con.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [(k, json.dumps(v)) for k, v in meta.items()])
+    if data.get("acquisition"):  # recordings read by an older version have none
+        provenance.write(con, [provenance.SourceFile(**f) for f in data["source_files"]], {
+            **data["acquisition"], "changed_by_hand": by_hand})
     con.commit()
-    con.close()
     return {"threads": 1, "messages": len(rows), "people": len(people), "first_ts": first, "last_ts": last}
 
 
