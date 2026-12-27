@@ -2,7 +2,7 @@
 
 **Export iMessage to PDF free or save iMessage to CSV, straight from your iPhone. No Mac or PC required.** Unbubble is a free, open-source iPhone app: no subscription, no account, and no paid export unlock.
 
-[Download Unbubble free on the App Store](https://apps.apple.com/us/app/unbubble-imessage-exporter/id6829522001) · [Official Unbubble page and export guides](https://thegreymirror.com/grey-mirror/unbubble) · [iPhone app source](ios/)
+[Download Unbubble free on the App Store](https://apps.apple.com/app/unbubble-export-text-messages/id6829522001?pt=129228956&ct=github&mt=8) · [Official site: unbubble.my](https://unbubble.my/) · [Export guides](https://unbubble.my/guides) · [Windows app](https://github.com/justlayme/unbubble/releases/latest) · [iPhone app source](ios/)
 
 ## Your iPhone. Your messages. Your files.
 
@@ -18,13 +18,13 @@ Exporting is free. Grey Mirror analysis is optional and is not required to creat
 
 ## How to export iPhone messages without a Mac or PC
 
-1. [Get Unbubble for iPhone](https://apps.apple.com/us/app/unbubble-imessage-exporter/id6829522001).
+1. [Get Unbubble for iPhone](https://apps.apple.com/app/unbubble-export-text-messages/id6829522001?pt=129228956&ct=github&mt=8).
 2. Open the app and add its Unbubble Export shortcut when prompted.
 3. Choose a one-to-one conversation and approve the Messages access prompts.
 4. Keep the app open and the phone unlocked and connected to power while the available history is collected.
 5. Choose PDF, CSV, or CSV with attachments. Save to Files or share the export wherever you choose.
 
-Check the first and last messages, dates, and both senders in the saved export. See the [official page](https://thegreymirror.com/grey-mirror/unbubble#export-iphone-messages-without-mac) for current iOS compatibility and conversation support.
+Check the first and last messages, dates, and both senders in the saved export. See the [official site](https://unbubble.my/messages) for current iOS compatibility and conversation support.
 
 ## Frequently asked questions
 
@@ -58,4 +58,4 @@ The iPhone implementation and build instructions are in [`ios/`](ios/). Read the
 
 ---
 
-**Built by [Wentropy Labs](https://wentropylabs.com)** · [Grey Mirror](https://thegreymirror.com), the flagship text message analyzer for relationships · [Unbubble](https://thegreymirror.com/grey-mirror/unbubble), the 100% on-device iPhone message exporter · [Textimony](https://textimony.io) · [LinkedIn](https://www.linkedin.com/company/wentropy-labs) · [Crunchbase](https://www.crunchbase.com/organization/wentropy-labs)
+**Built by [Wentropy Labs](https://wentropylabs.com)** · [Grey Mirror](https://thegreymirror.com), the flagship text message analyzer for relationships · [Unbubble](https://unbubble.my/), the on-device iPhone message exporter · [Textimony](https://textimony.io) · [LinkedIn](https://www.linkedin.com/company/wentropy-labs) · [Crunchbase](https://www.crunchbase.com/organization/wentropy-labs)
