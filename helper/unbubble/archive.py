@@ -24,13 +24,17 @@ from .clock import Clock
 from .normalize import ARCHIVE_FORMAT
 from .selection import Resolved, Selection, attachment_type, resolve
 from .util import address_key, data_dir, phone_digits
-from .windows_support import stored_file
+from .windows_support import longpath, remove, stored_file
 
 
 @dataclass
 class _Connection:
     con: Optional[sqlite3.Connection] = None
     searches: bool = False  # whether the search index is attached to it
+
+
+class NotDeleted(Exception):
+    """Some or all of an archive is still on disk. The message says which, for the person who deleted it."""
 
 
 class ArchiveTooNew(ValueError):
@@ -143,10 +147,24 @@ class Archive:
             except (OSError, json.JSONDecodeError):
                 shutil.rmtree(d, ignore_errors=True)
 
-    def delete(self) -> None:
+    def delete(self, once_locked: Callable[[], None] = lambda: None) -> None:
         with search_index.lock(self.dir):  # an index being made would keep its files open
+            once_locked()
             self.close()
-            shutil.rmtree(self.dir, ignore_errors=True)
+            # The messages first. While Windows has them open for someone, nothing is deleted, and that is said.
+            for attempt in range(5):
+                try:
+                    remove(self.dir / "archive.db")
+                    break
+                except PermissionError as e:
+                    if attempt == 4:
+                        raise NotDeleted("Another program has these messages open, so nothing was deleted. Close it, and delete them again") from e
+                    time.sleep(0.1 * (attempt + 1))
+            shutil.rmtree(longpath(self.dir), ignore_errors=True)
+            if self.dir.exists():
+                (self.dir / "manifest.json").unlink(missing_ok=True)  # without it, the rest goes at the next start
+                raise NotDeleted("The messages were deleted, but some of their photos or files are open in another program. "
+                                 "Close it and start Unbubble again: it deletes the rest then")
 
     @property
     def con(self) -> sqlite3.Connection:

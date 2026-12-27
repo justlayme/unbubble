@@ -102,6 +102,8 @@ export function Connect({ error, passwordFor, onDismissError, onCaptureStarted, 
       await client.call("archive.delete", { archive_id: a.id });
       setArchives((list) => list.filter((x) => x.id !== a.id));
     } catch (e) {
+      // The messages may be gone although some of the files aren't.
+      client.call("archives.list", {}).then(setArchives, () => undefined);
       setArchiveError(e instanceof HelperError ? explain(e.code, undefined, e.message) : explain("internal", undefined, String(e)));
     }
   }

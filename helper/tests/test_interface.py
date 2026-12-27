@@ -663,6 +663,65 @@ def test_a_correction_waits_for_the_index_that_is_being_made(data_dir, monkeypat
     rpc_calls(scenario)
 
 
+def test_messages_read_while_a_deletion_waits_dont_keep_the_archive(phone):  # noqa: F811
+    from unbubble import search_index
+
+    a = talk(phone)
+
+    async def scenario(call, hub, replies):
+        with search_index.lock(a.dir):
+            deleting = asyncio.create_task(call("archive.delete", archive_id=a.id))
+            await asyncio.sleep(0.3)
+            assert (await call("archive.threads", archive_id=a.id))["error"]["code"] == "not_found"
+        assert (await deleting)["result"]["deleted"] and not a.dir.exists() and a.id not in hub.archives
+        assert a.id not in [x["id"] for x in (await call("archives.list"))["result"]]
+
+    rpc_calls(scenario)
+
+
+def test_a_deletion_that_windows_refuses_deletes_nothing_and_says_so(phone, monkeypatch):  # noqa: F811
+    from unbubble import archive
+
+    a = talk(phone)
+    before = {p: p.read_bytes() for p in a.dir.rglob("*") if p.is_file()}
+    remove = archive.remove
+
+    def refuse(path):
+        raise PermissionError(13, "The process cannot access the file because it is being used by another process", str(path))
+
+    async def scenario(call, hub, replies):
+        monkeypatch.setattr(archive, "remove", refuse)
+        error = (await call("archive.delete", archive_id=a.id))["error"]
+        assert error["code"] == "not_deleted" and "nothing was deleted" in error["message"]
+        assert {p: p.read_bytes() for p in before} == before
+        assert (await call("archive.threads", archive_id=a.id))["result"]  # and it can still be read
+        monkeypatch.setattr(archive, "remove", remove)
+        assert (await call("archive.delete", archive_id=a.id))["result"]["deleted"] and not a.dir.exists()
+
+    rpc_calls(scenario)
+
+
+def test_files_left_by_a_deletion_are_named_and_go_at_the_next_start(phone, monkeypatch):  # noqa: F811
+    from unbubble import archive
+
+    a = talk(phone)
+    held = a.dir / "held by a viewer.jpg"
+    held.write_bytes(b"photo")
+    real = archive.shutil.rmtree
+
+    async def scenario(call, hub, replies):
+        monkeypatch.setattr(archive.shutil, "rmtree", lambda *args, **kwargs: None)
+        error = (await call("archive.delete", archive_id=a.id))["error"]
+        assert error["code"] == "not_deleted" and "The messages were deleted" in error["message"]
+        assert held.exists() and not (a.dir / "archive.db").exists()
+        assert a.id not in [x["id"] for x in (await call("archives.list"))["result"]]
+        monkeypatch.setattr(archive.shutil, "rmtree", real)
+        archive.Archive.discard_incomplete()
+        assert not a.dir.exists()
+
+    rpc_calls(scenario)
+
+
 @pytest.mark.parametrize("opened", ["before the correction", "during it"])
 def test_what_the_page_reads_while_a_correction_waits_isnt_kept(data_dir, monkeypatch, opened):  # noqa: F811
     """Otherwise the page and the count in the export dialog keep the old text, while the exports have the new one."""

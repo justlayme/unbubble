@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import os
 import platform
 import shutil
@@ -19,10 +20,10 @@ import traceback
 import uuid
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Coroutine, Optional
+from typing import Any, Awaitable, Callable, Coroutine, Iterator, Optional
 
 from . import PROTOCOL_VERSION, __version__, device_store, search_index
-from .archive import Archive, ArchiveTooNew, is_damaged
+from .archive import Archive, ArchiveTooNew, NotDeleted, is_damaged
 from .capture import CaptureError, capture_device, list_devices
 from .clock import Clock, computer_zone, zone_name
 from .query import QueryError
@@ -58,6 +59,7 @@ class Hub:
         self.last_export: Optional[dict] = None
         self.archives: dict[str, Archive] = {}
         self._opening = threading.Lock()
+        self._closed: set[str] = set()  # archives being deleted
         self.exported: set[str] = set()
         self.indexing: set[asyncio.Task] = set()
 
@@ -67,11 +69,24 @@ class Hub:
 
     def archive(self, archive_id: str) -> Archive:
         with self._opening:
+            if archive_id in self._closed:
+                raise RpcError("not_found", "These messages are being deleted")
             a = self.archives.get(archive_id)
             if a is None:
                 a = Archive(archive_id)
                 self.archives[archive_id] = a
             return a
+
+    @contextlib.contextmanager
+    def closed(self, archive_id: str) -> Iterator[None]:
+        """Let nobody open an archive that is being deleted."""
+        with self._opening:
+            self._closed.add(archive_id)
+        try:
+            yield
+        finally:
+            with self._opening:
+                self._closed.discard(archive_id)
 
     def forget(self, archive_id: str) -> None:
         """Close an archive that is being rewritten. Whoever asks for it next opens it again."""
@@ -509,8 +524,17 @@ class Rpc:
     async def m_archive_delete(self, archive_id: str) -> dict:
         if HUB.running and HUB.job_archive == archive_id:
             raise RpcError("archive_in_use", "An export is reading these messages. Wait for it to finish, or stop it, and then delete them")
-        a = HUB.archives.pop(archive_id, None) or Archive(archive_id)
-        await asyncio.to_thread(a.delete)
+        a = Archive(archive_id)
+
+        def delete() -> None:
+            # The page's own copy is closed once no index is being made, and none is opened until the files are gone.
+            with HUB.closed(archive_id):
+                a.delete(once_locked=lambda: HUB.forget(archive_id))
+
+        try:
+            await asyncio.to_thread(delete)
+        except NotDeleted as e:
+            raise RpcError("not_deleted", str(e)) from e
         return {"deleted": True}
 
     async def m_archive_thread_dump(self, archive_id: str, thread_id: int) -> dict:
