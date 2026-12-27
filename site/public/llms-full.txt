@@ -2,6 +2,12 @@
 
 > Every guide and comparison on unbubble.my in one file. The short index is https://unbubble.my/llms.txt.
 
+- App Store: https://apps.apple.com/app/unbubble-export-text-messages/id6829522001?pt=129228956&ct=llms&mt=8
+- Source code: https://github.com/justlayme/unbubble (GPL-3.0)
+- Requires iOS or iPadOS 26 or later; iPhone and iPad.
+- Current version: 1.3.2, 2026-12-24.
+- Windows app: https://github.com/justlayme/unbubble/releases/latest (free, open source, Windows 10 and 11, version 1.2.0, 2026-10-17). There is no Mac app.
+
 ## What Unbubble is
 
 ### What is Unbubble?
@@ -10,154 +16,440 @@ Free tools from Wentropy Labs for getting your own words out of an iPhone: Unbub
 ### Is Unbubble free?
 Yes. The iPhone app and its PDF, CSV and attachment exports are free, with no subscription, account or paid unlock.
 
+### Why is it free?
+There is no paid version to sell you later: the app is open source under GPL-3.0. Wentropy Labs, which makes it, earns its money from separate products, such as The Grey Mirror and Textimony. They are optional, and the export never needs them.
+
 ### Do I need a computer?
-No. Unbubble works on the iPhone through an Apple Shortcut you approve, and Unbubble Notes runs from Safari on the iPhone.
+No. Unbubble works on the iPhone or iPad through an Apple Shortcut you approve, and Unbubble Notes runs from Safari on the iPhone.
+
+### Which iPhones does it work on?
+Any iPhone or iPad running iOS or iPadOS 26 or later.
+
+### Can I print the messages?
+Yes. Export the conversation to a PDF and print it from the iPhone. Every message has its date, time and sender, and the pages are numbered.
+
+### Is there a version for Windows or Mac?
+There is a free, open-source app for Windows 10 and 11 that reads every conversation over a USB cable, group chats included. There is no Mac app.
 
 ### Is it open source?
-Yes. Unbubble's source code is public under GPL-3.0.
+Yes. Unbubble's source code is public on GitHub under GPL-3.0.
 
-Get Unbubble for iPhone (free): https://apps.apple.com/us/app/unbubble-export-text-messages/id6829522001
+Get Unbubble for iPhone (free): https://apps.apple.com/app/unbubble-export-text-messages/id6829522001?pt=129228956&ct=llms&mt=8
+
+## How to Export Text Messages from iPhone (Free, 2026 Guide)
+
+URL: https://unbubble.my/export-text-messages-from-iphone
+
+Messages on the iPhone has no Export button. With only the phone, use Unbubble: it is free and open source, and saves a conversation with one other person as a PDF or CSV without a computer. For every conversation at once, or group chats, use a Mac or PC.
+
+1. Install Unbubble and open it. Get it free from the App Store. It needs an iPhone or iPad on iOS or iPadOS 26 or later. There is no account to make.
+2. Tap Start export and add the Shortcut. Apple lets Shortcuts read Messages, not other apps, so Unbubble works through a Shortcut. The first time, Start export opens Apple's page for it: tap Add Shortcut, then go back to Unbubble. You only do this once.
+3. Pick who the conversation is with. Shortcuts shows your chats. Choose one with one other person and tap Always Allow whenever iPhone asks.
+4. Leave it open while it reads. Keep the phone unlocked and plugged in. Unbubble reads back through your messages and shows how many it has found and how far back it is. Long conversations take a while.
+5. Choose a format. PDF to read or print, CSV for a spreadsheet. Tap Add photos and files first if you want those too; CSV with attachments then appears as a third choice.
+6. Save or share the file. Pick Save to Files, AirDrop, Mail or any app in the share sheet. The file goes only where you send it.
+
+### Every way to export iPhone texts, compared
+| Method | Runs on | Conversations | Files you get | Cost |
+| --- | --- | --- | --- | --- |
+| Unbubble | iPhone or iPad, iOS 26 or later | One at a time, with one other person | PDF, CSV, ZIP with attachments | Free, open source |
+| Unbubble for Windows | Windows 10 or 11, USB cable | All, group chats included | PDF, HTML, CSV, JSON | Free, open source |
+| TextPort | iPhone, Mac or Windows | One or more on iPhone; all on a computer | PDF, CSV, text | Computer apps free; iPhone app needs a subscription to export |
+| imessage-exporter | Mac, Linux or Windows command line | All, group chats included | HTML or text | Free, open source |
+| iMazing | Mac or Windows | All | PDF, Excel, CSV, text | Yearly subscription; the trial exports 25 messages |
+| Decipher TextMessage | Mac or Windows | All | PDF, CSV, text | $29.99 once |
+| Messages on a Mac | Mac | One at a time | PDF or paper | Free |
+| Screenshots | iPhone | What fits on screen | Images | Free |
+
+We make Unbubble. The other rows come from each product's own pages, listed under Sources.
+
+### Which file should you choose?
+- PDF for reading, printing, or handing to someone. Messages and pages are numbered. [How to export iMessage to PDF](https://unbubble.my/export-imessage-to-pdf) shows the pages.
+- CSV for sorting, searching and counting in Excel, Numbers or Google Sheets. [What each column holds](https://unbubble.my/export-text-messages-to-csv).
+- CSV with attachments when you want the photos, videos and files themselves. It is a ZIP holding the spreadsheet and an attachments folder, and each row names its file.
+
+You can make all of them from one read of the conversation. The export stays in the app until you delete it, so there is no need to choose just one.
+
+These are the first rows of the sample CSV:
+
+| Date | Time | Sender | Direction | Type | Message |
+| --- | --- | --- | --- | --- | --- |
+| 2016-01-01 | 10:30:29 | Sam Rivera | Received | Message | How did the interview go? |
+| 2016-01-01 | 12:04:34 | Sam Rivera | Received | Message | Happy birthday!! |
+| 2016-01-01 | 12:18:05 | Sam Rivera | Received | Message | Did you see the game last night? |
+| 2016-01-01 | 13:00:13 | Alex Morgan | Sent | Message | Haha that's perfect |
+
+The file also has a full timestamp with its time zone and a column for attachments. [Download the sample CSV](https://unbubble.my/samples/unbubble-sample-messages.csv) (2.3 MB) or the [sample PDF](https://unbubble.my/samples/unbubble-sample-conversation.pdf) (10 pages). Both are real exports of a made-up conversation.
+
+### How to save or download a whole text conversation
+Leave Only export some dates off and Unbubble saves everything iPhone can hand over, back to the first message. The finished screen shows the first and last dates, so you can see at a glance whether it reached the beginning.
+
+The Files app is the simplest place to keep it. Save the PDF or CSV to On My iPhone to keep it on the phone, or to iCloud Drive to open it on your other devices.
+
+### How to get text messages from an iPhone to a computer
+For one conversation, export it on the phone and send the file across. AirDrop works for a Mac; for a PC, use iCloud Drive or email.
+
+For everything on the phone, a computer is quicker. The free [Unbubble app for Windows](https://github.com/justlayme/unbubble/releases/latest) (version 1.2.0, October 17, 2026) reads the messages over a USB cable, group chats included, and keeps only messages and contacts from what the phone sends. The first run takes about as long as an iPhone backup. There is no Unbubble app for Mac; on a Mac, TextPort for Mac and imessage-exporter are both free.
+
+### What an export does not include
+- Messages that have been deleted from the phone.
+- Photos and files that iPhone no longer holds, for example ones kept only in iCloud. The PDF's cover says about how many are missing.
+- Group chats, on the iPhone. WhatsApp, Instagram and other chat apps, on any version.
+
+### If the export stops or looks incomplete
+- Nothing arrives from Shortcuts. iPhone is usually waiting for an answer. Open Shortcuts and tap Always Allow.
+- It asks about 127.0.0.1. That is the iPhone's own address for itself. The Shortcut uses it to hand messages to the app on the same phone, so tap Allow.
+- It stopped part of the way. What was read is saved. Open Unbubble and tap Resume.
+- Older messages are missing. iPhone reads from its Messages search index, which can take hours or days to rebuild after an update or on a new phone. Leave the phone charging on Wi-Fi overnight and export again.
+- Only one side shows up. iPhone can file part of a conversation under another number or email. Unbubble looks for it and asks whether it is the same person.
+
+### Can you export text messages from an iPhone for free?
+Yes. Unbubble exports a conversation to PDF or CSV for free, with no subscription, account or paid unlock.
+
+### What app exports text messages from an iPhone?
+Unbubble does it on the phone for free. TextPort also runs on the iPhone, with a subscription to export. iMazing and Decipher TextMessage run on a computer.
+
+### Can I export only part of a conversation?
+Yes. When the reading is done, turn on Only export some dates and pick the first and last day.
+
+### Does the other person know I exported our texts?
+No. The app reads the conversation on your own phone and sends nothing to anyone.
+
+### Can I move the export into a new phone's Messages app?
+No. An export is a file to read, print or analyze. To move conversations to a new iPhone, use Apple's own transfer or an iCloud or computer backup.
+
+### Is Unbubble safe?
+Its source code is public under GPL-3.0, the export is made on your iPhone, and there is no account or server.
+
+### Does it work with group chats?
+Not on the iPhone: Unbubble for iPhone exports conversations with one other person, and says so if you pick a group. The free Windows app reads group chats too.
 
 ## How to Export iMessage to PDF on iPhone (Free, No Computer)
 
 URL: https://unbubble.my/export-imessage-to-pdf
 
-Unbubble turns a one-to-one conversation into a readable PDF with dates, times, sender labels, numbered messages and pages, plus the photos that are still available.
+You can turn a whole iMessage conversation into a PDF on the iPhone itself. Unbubble is a free, open-source app that does it with no Mac, PC, backup or subscription. It reads the conversation through an Apple Shortcut you approve and builds the PDF on the phone.
 
-1. Install Unbubble free from the App Store.
-2. Open it and add the Unbubble Export shortcut when it asks. That Apple Shortcut reads the conversation, only after you approve it.
-3. Pick a one-to-one conversation and approve the Messages access prompts.
-4. Keep the app open, the phone unlocked and plugged in while it collects the history. Long threads take a while.
-5. Choose PDF, then save it to Files or share it.
+1. Install Unbubble and open it. Get it free from the App Store. It needs an iPhone or iPad on iOS or iPadOS 26 or later. There is no account to make.
+2. Tap Start export and add the Shortcut. Apple lets Shortcuts read Messages, not other apps, so Unbubble works through a Shortcut. The first time, Start export opens Apple's page for it: tap Add Shortcut, then go back to Unbubble. You only do this once.
+3. Choose the iMessage conversation. Pick a chat with one other person when Shortcuts asks, and tap Always Allow at each prompt.
+4. Leave it open while it reads. Keep the phone unlocked and plugged in. Unbubble reads back through your messages and shows how many it has found and how far back it is. Long conversations take a while.
+5. Add the photos. A PDF made straight away holds the text. To put the photos in it, tap Add photos and files first: Unbubble goes back through the conversation for them.
+6. Tap PDF. The app builds the file and opens the share sheet. Save it to Files, AirDrop it, email it or print it.
 
-### What the PDF looks like
-Every message is numbered, with its date, time and who sent it, and the pages are numbered too, so you can point someone to message #412 on page 9. Photos that are still on the phone appear in place.
+### What is in the PDF
+- A cover page with the first and last message, how many were sent and received, photos and files saved, pages, time zone, and when the messages were read.
+- A number on every message, with its time and sender, under a heading for each day.
+- Photos in place, under the message they came with. Videos and other files are listed by name.
+- Reactions, each marked as a reaction.
+- A footer on every page with the name of the conversation, the dates on that page, and the page number out of the total.
+- What is missing. If iPhone could not hand over part of the conversation, or you chose only some dates, the cover says so.
 
-### Why not screenshots?
-Screenshots of a long thread mean hundreds of images with no dates on most of them. One PDF holds the whole conversation in order and is easy to print, search and send.
+If iPhone gives no way to tell who sent a message, the PDF says Unknown instead of guessing.
 
-### Where the PDF goes
-The PDF is made on your iPhone and stays there until you save it to Files, AirDrop it or share it. The conversation is processed on the phone; nothing is uploaded to make the export.
+### The fingerprint on the cover, and how to check it
+The cover prints a SHA-256 fingerprint. It belongs to the CSV made from the same export: change one character of that CSV and its fingerprint no longer matches the PDF. Keep the two files together and anyone can compare them.
+
+Try it with ours. Download the [sample CSV](https://unbubble.my/samples/unbubble-sample-messages.csv) (2.3 MB, 20,049 messages) and run `shasum -a 256` on it in Terminal on a Mac, or `certutil -hashfile` with `SHA256` at the end on Windows. The result starts with `bd3afed23e19` and ends with `889218335`, as printed on the cover above.
+
+The fingerprint shows that the CSV has not changed since the PDF was made. It does not show who wrote a message.
+
+### PDF, screenshots or a Mac?
+| Method | Whole thread | Dates and senders | Good for |
+| --- | --- | --- | --- |
+| Unbubble on the iPhone | Yes, one conversation per file | On every message | One conversation, with only the phone at hand |
+| Screenshots | Only by scrolling and capturing every screen | Dates only where Messages shows them | A few messages, or showing exactly how a bubble looked |
+| Messages on a Mac | What has reached that Mac | As Messages shows them | People who already have the thread on a Mac |
+| A desktop tool such as iMazing | Yes, and other conversations too | Yes | Many conversations at once, from a backup |
+
+For every option with its price, see [free ways to export iPhone texts to PDF](https://unbubble.my/best-free-way-to-export-iphone-texts-to-pdf).
+
+### Long conversations and file size
+There is no message limit. The conversation in our pictures runs from 2016 to 2026: 20,049 messages and 181 small photos made a PDF of 1,240 pages and 6.4 MB. Real photos are larger, so expect a bigger file if you add many.
+
+If a file is too big to email, use AirDrop or a shared iCloud Drive link, or turn on Only export some dates and make one PDF per year.
+
+### Where the PDF is made and kept
+On the phone. Unbubble has no server and no account, and nothing is uploaded to make the file. The export stays in the app, outside your iCloud and computer backups, until you delete it or share it. The [privacy policy](https://github.com/justlayme/unbubble/blob/main/ios/PRIVACY.md) and the [source code](https://github.com/justlayme/unbubble) are public.
+
+### If the export stops or looks incomplete
+- Nothing arrives from Shortcuts. iPhone is usually waiting for an answer. Open Shortcuts and tap Always Allow.
+- It asks about 127.0.0.1. That is the iPhone's own address for itself. The Shortcut uses it to hand messages to the app on the same phone, so tap Allow.
+- It stopped part of the way. What was read is saved. Open Unbubble and tap Resume.
+- Older messages are missing. iPhone reads from its Messages search index, which can take hours or days to rebuild after an update or on a new phone. Leave the phone charging on Wi-Fi overnight and export again.
+- Only one side shows up. iPhone can file part of a conversation under another number or email. Unbubble looks for it and asks whether it is the same person.
+
+Before you rely on the file, compare its first and last messages with the conversation in Messages.
 
 ### Is exporting iMessage to PDF free?
-Yes. Unbubble's PDF, CSV and attachment exports are free, with no subscription, account or purchase.
+Yes. PDF, CSV and attachment exports are all free in Unbubble, with no subscription, account or purchase.
 
-### Do I need a Mac or PC?
-No. The export is made on your iPhone through an Apple Shortcut you approve.
+### Can I export iMessage to PDF without a Mac?
+Yes. Unbubble makes the PDF on the iPhone or iPad.
 
-### Does it work with group chats?
-Exports work on one-to-one conversations.
+### Are SMS messages included?
+Yes. Green SMS texts and blue iMessages with the same person are exported together, in order.
 
-### Can I include photos in the PDF?
-Photos that are still on your phone appear in place in the PDF. To get every available attachment as separate files, choose CSV with attachments, which puts them in a ZIP.
+### Can I search the PDF?
+Yes. The messages are real text, not pictures, so you can search, select and copy them.
+
+### Can I edit the PDF afterwards?
+Unbubble makes a finished record. If you want to sort, filter or work on the messages, export a CSV as well.
 
 ### How long does a long conversation take?
-Long threads take a while to collect. Keep Unbubble open and the phone unlocked and plugged in until it finishes.
+It depends on how many messages the phone has to read through. Keep Unbubble open and the phone unlocked and plugged in. If it stops, it carries on from where it was.
+
+### Does it work with group chats?
+Not on the iPhone: Unbubble for iPhone exports conversations with one other person, and says so if you pick a group. The free Windows app reads group chats too.
+
+## How to Print Text Messages from iPhone (Whole Thread, Free)
+
+URL: https://unbubble.my/print-text-messages-from-iphone
+
+Messages on the iPhone has no Print button for a conversation. Turn the conversation into a PDF first, then print the PDF. Unbubble, a free and open-source app, makes that PDF on the iPhone itself, with the date, time and sender of every message.
+
+1. Install Unbubble and open it. Get it free from the App Store. It needs an iPhone or iPad on iOS or iPadOS 26 or later. There is no account to make.
+2. Tap Start export and add the Shortcut. Apple lets Shortcuts read Messages, not other apps, so Unbubble works through a Shortcut. The first time, Start export opens Apple's page for it: tap Add Shortcut, then go back to Unbubble. You only do this once.
+3. Pick the conversation. Shortcuts asks which chat you want. Choose a conversation with one other person and tap Always Allow each time iPhone asks.
+4. Leave it open while it reads. Keep the phone unlocked and plugged in. Unbubble reads back through your messages and shows how many it has found and how far back it is. Long conversations take a while.
+5. Choose the dates and photos to print. To print one week or one month, turn on Only export some dates. To see photos on the printed pages, tap Add photos and files and let it finish.
+6. Tap PDF, then Print. When the PDF is ready, iPhone's share sheet opens. Tap Print, pick your printer and the pages you want, and tap Print again.
+
+### What the printed pages look like
+The first page is a cover: who the conversation is with, the first and last message, how many were sent and received, the number of pages and the time zone. After that come the messages under a heading for each day. Each has a number, its time to the second and its sender, and each page has the dates it covers and its page number at the foot.
+
+Test-print a couple of pages from the sample before you export your own. It shows how the text size and the photos come out on your printer.
+
+### Can I print text messages from my iPhone without a computer?
+Yes, if the printer supports AirPrint. The phone and the printer have to be on the same Wi-Fi network. Without an AirPrint printer, the PDF still does the job:
+
+- AirDrop or email it to any computer and print it there.
+- Save it to Files and open it later from iCloud Drive.
+- Take it to a print shop as a PDF. It is ordinary US Letter pages, dark text on white, so nothing needs adjusting.
+
+### How to print iMessages and SMS texts
+The steps are the same for both. Blue iMessages and green SMS texts with the same person sit in one conversation on the iPhone, and Unbubble keeps them together in the order they were sent. Reactions are printed as their own numbered lines, marked Reaction.
+
+On paper every message is plain text under a name and a time instead of a colored bubble. That uses less ink, and it stays readable in black and white, where blue and green bubbles turn into similar grays.
+
+### How to print text messages for free
+Unbubble has nothing to buy: no trial, no page limit, no subscription. Some other tools with the word free have a limit that matters when you print a long thread. iMazing's trial exports 25 messages. TextPort's iPhone app imports 3 conversations free, but its App Store page says exporting needs a subscription; its Mac and Windows apps are free.
+
+| Way to print | What it needs | Cost | What to know |
+| --- | --- | --- | --- |
+| Unbubble on the iPhone | iOS 26 or later | Free | One conversation at a time, numbered messages and pages, optional photos |
+| Messages on a Mac | A Mac with your messages on it | Free | Apple's guide covers printing a conversation or making a PDF of it. Only what has reached the Mac is there |
+| Unbubble for Windows | Windows 10 or 11 and a USB cable | Free | Reads every conversation, group chats included, and makes one PDF each |
+| TextPort | iPhone, Mac or Windows PC | Free on a computer; subscription to export on iPhone | Prints chat bubbles or a numbered transcript |
+| Decipher TextMessage | Mac or Windows PC | $29.99 once | Reads an iPhone backup, or Messages on a Mac |
+| Screenshots | Nothing | Free | Fine for a handful of messages. Most show no date, and a long thread becomes hundreds of images |
+
+### How to print only part of a conversation
+There are two ways, and they give different page and message numbers. Choose dates in Unbubble and the PDF holds only those days, numbered from 1, and the cover says which dates were chosen and how many messages were read in all. Export everything and choose pages in the print screen and each message keeps the number it has in the full record.
+
+If someone else has the full PDF and you will both be pointing at the same messages, the second way keeps your numbers in step.
+
+### How many pages will it be?
+Short messages take about 16 to a page. Our test conversation of 20,049 short messages and 181 photos came to 1,240 pages, so look at the page count on the cover before you print. If it is more than you want on paper, pick a date range, print two pages per sheet, or print the part you need and keep the rest as a file.
+
+### Printing text messages for court or a lawyer
+Ask the court or your lawyer first what they accept: rules on format, copies and who has to vouch for a printout differ from place to place. Keep the phone and the original conversation too, because the printout is a copy. [How to print text messages for court from an iPhone](https://unbubble.my/text-messages-for-court) covers what the record shows and what it does not prove.
+
+### If something goes wrong
+- Nothing arrives from Shortcuts. iPhone is usually waiting for an answer. Open Shortcuts and tap Always Allow.
+- It asks about 127.0.0.1. That is the iPhone's own address for itself. The Shortcut uses it to hand messages to the app on the same phone, so tap Allow.
+- It stopped part of the way. What was read is saved. Open Unbubble and tap Resume.
+- Older messages are missing. iPhone reads from its Messages search index, which can take hours or days to rebuild after an update or on a new phone. Leave the phone charging on Wi-Fi overnight and export again.
+- Only one side shows up. iPhone can file part of a conversation under another number or email. Unbubble looks for it and asks whether it is the same person.
+- No printer is listed. Check that the printer supports AirPrint and is on the same Wi-Fi network as the phone.
+
+### How do I print text messages from my iPhone?
+Export the conversation to a PDF with Unbubble, then tap Print in the share sheet. Messages itself has no Print button on the iPhone.
+
+### Can you print out text messages with dates and times?
+Yes. Every message in Unbubble's PDF has its date, its time and its sender.
+
+### Can I print texts from my iPhone for free?
+Yes. Unbubble is free with no page limit. You pay only for paper and ink.
+
+### Can I print the photos in the conversation?
+Yes. Tap Add photos and files before you make the PDF and photos still on the phone are printed under their message. Videos and other files are listed by name.
+
+### Can I print a year of messages?
+Yes. Choose a date range before you make the PDF, and check the page count on the cover.
+
+### Does it work with group chats?
+Not on the iPhone: Unbubble for iPhone exports conversations with one other person, and says so if you pick a group. The free Windows app reads group chats too.
+
+### Can I get back messages I deleted?
+No. Unbubble exports what is in the conversation on the phone now.
+
+## How to Print Text Messages for Court from an iPhone
+
+URL: https://unbubble.my/text-messages-for-court
+
+Export the whole conversation to a PDF that shows the date, time and sender of every message, with numbered pages, then print it or send it to your lawyer. Unbubble makes that PDF free on the iPhone. What a court accepts depends on the court, so ask before you file.
+
+1. Ask what format is needed. Your lawyer, the court clerk or a self-help center can tell you what the court wants: paper or PDF, how many copies, which messages, and whether phone numbers have to show.
+2. Leave the conversation as it is. The phone holds the original and the export is a copy. Unbubble only reads the conversation; it changes and deletes nothing in Messages.
+3. Export the conversation. Install Unbubble, tap Start export, add its Shortcut the first time, and pick the conversation. Keep the phone unlocked and plugged in while it reads.
+4. Add photos and files. If pictures matter, tap Add photos and files so they appear under the messages they came with.
+5. Make the PDF and the CSV. Tap PDF, save it, then tap CSV and save that too. The PDF's cover carries the fingerprint of that CSV, so keep the two together.
+6. Check it against the phone. Compare the first and last messages, a few in the middle, and the names. Read the cover: it says if anything is not in the file.
+7. Print it or send it. Print from the share sheet, or email the PDF to your lawyer. Keep an unmarked copy of both files.
+
+### What the record shows
+- The span: the first and last message, with date and time.
+- The count: how many messages in all, and how many were sent and received.
+- When it was made: the time the messages were read from the phone and the time the file was made.
+- The time zone used for every time in the record.
+- What is not there: chosen dates, stretches iPhone could not hand over, and photos that did not come through.
+- A SHA-256 fingerprint of the CSV from the same export.
+
+Inside, each message has a number, a time to the second and a sender, and each page has its number out of the total. So “message No. 412, page 27” means the same thing to everyone holding a copy.
+
+### What it does not prove
+An export is a copy of what the phone shows. It is not a certified or forensic record, and it does not settle these points:
+
+- Who was holding the phone. The record gives the contact's name and which side sent the message, not who typed it.
+- Whether names match numbers. Names come from your contacts. If a phone number has to be shown, ask how to include it.
+- Whether anything was deleted earlier. Unbubble reads what is in the conversation now.
+- Whether it will be admitted. That is for the court to decide under its own rules.
+
+The fingerprint has limits too. It shows that the CSV has not changed since the PDF was made. It says nothing about what happened before the export.
+
+### How to use the fingerprint
+Anyone with the CSV can work out its SHA-256 and compare it with the cover, using tools built into Mac and Windows. [The PDF guide](https://unbubble.my/export-imessage-to-pdf) has the commands and a sample pair to try. Do not open and re-save the CSV in a spreadsheet: saving rewrites the file, and the fingerprint will no longer match. Work on a copy.
+
+### The whole conversation or only some messages?
+Unbubble can do either, and the cover says which. With a date range it prints the dates chosen and how many of the messages it read are in the file. The numbers then start from 1 for that range, so a message can have a different number in the full export. If both exist, say which one you are citing.
+
+Whether to give the whole conversation or an extract is a question for your lawyer.
+
+### Why not screenshots?
+A screenshot shows how a message looked, which can be useful next to a full record. On their own, screenshots are hard to follow in number: many show no date, the order depends on file names, and there is no way to see what sits between two images.
+
+### Questions to take to your lawyer or the court
+- Do you want paper, PDF or both, and how many copies?
+- Do you want the full conversation or certain dates?
+- Do phone numbers have to appear as well as names?
+- Does anyone have to sign a statement about how the record was made?
+- Should I keep or bring the phone?
+
+### Finding the messages that matter
+A long conversation can hold a few messages that matter and thousands that do not. [Textimony](https://textimony.io/?utm_source=unbubble&utm_medium=site&utm_campaign=texts_for_court), from the makers of Unbubble, is made for custody, divorce and harassment cases: it reads the conversation, ranks each message by its impact on the case, and numbers them as exhibits for your lawyer to review. It is a separate, paid product that starts with a free preview. You never need it to make or keep an export.
+
+This page explains what the app does. It is not legal advice.
+
+### Will a court accept text messages printed from an iPhone?
+That depends on the court and the case. Ask your lawyer or the court clerk what format they need and what has to come with it.
+
+### Do the printed messages show dates, times and senders?
+Yes. Every message has its date, time and sender, and every page is numbered.
+
+### Can I export just part of a conversation?
+Yes. Choose a date range before you make the PDF. The cover then says which dates were chosen.
+
+### Does the PDF show phone numbers?
+It shows the name from your contacts. A person who is not in your contacts appears under their number or email.
+
+### Is Unbubble a certified or forensic tool?
+No. It is a free, open-source app that makes a readable copy of a conversation. Its code is public, so anyone can check how the record is made.
+
+### Are my messages uploaded?
+No. Unbubble has no server. The files stay on your iPhone until you send them somewhere.
+
+### Can I get back messages I deleted?
+No. Unbubble exports what is in the conversation on the phone now.
 
 ## Export Text Messages to CSV or Excel from iPhone
 
 URL: https://unbubble.my/export-text-messages-to-csv
 
-Unbubble saves a conversation as a CSV with a timestamp, sender, direction and text for every message, ready for Excel, Numbers or Google Sheets.
+Unbubble saves a conversation as a CSV file with the time, sender, direction and text of every message, ready for Excel, Numbers or Google Sheets. It is free and works on the iPhone itself.
 
-1. Install Unbubble free and add its export shortcut.
-2. Pick a one-to-one conversation and let Unbubble collect it.
-3. Choose CSV, or CSV with attachments for a ZIP that also holds the photos and files.
-4. Open the file in Excel, Numbers or Google Sheets.
+1. Install Unbubble free. It needs iOS 26 or later.
+2. Tap Start export and add its Shortcut the first time.
+3. Pick a conversation with one other person and leave the app open while it reads.
+4. If you want the photos and files as well, tap Add photos and files.
+5. Tap CSV, or CSV with attachments for a ZIP that also holds the files.
+6. Save it to Files, AirDrop it or email it, then open it in your spreadsheet app.
 
-### What's in each row
-timestamp, sender, direction (in or out), the message text, and the path of any attachment. Sort by date, filter by sender, count messages per month, or search for a word.
+### What each column holds
+| Column | What it holds | Example |
+| --- | --- | --- |
+| Timestamp | Date, time and time zone together | 2016-01-01T10:30:29-06:00 |
+| Date | The day on its own, for sorting and grouping | 2016-01-01 |
+| Time | 24-hour time, to the second | 10:30:29 |
+| Sender | The name from your contacts | Sam Rivera |
+| Direction | Sent, Received or Unknown | Received |
+| Type | Message or Reaction | Message |
+| Message | The text | How did the interview go? |
+| Attachments | The file's path inside the ZIP | attachments/2016-01-01 13.30.35 IMG_2174.png |
+
+[Download a sample CSV](https://unbubble.my/samples/unbubble-sample-messages.csv) (2.3 MB, 20,049 made-up messages) to see how your spreadsheet app handles a long one.
+
+### Things you can do with it
+- Filter by Sender or Direction to see one side of the conversation.
+- Make a pivot table of Date by Direction to count messages per day or month.
+- Search the Message column for a word, a place or an amount.
+- Filter Type to Message to leave reactions out of a count.
+
+### Opening the file
+The CSV is saved as UTF-8 with a marker at the start, so accents and emoji open correctly in Excel. A message that begins with a sign such as = or + gets an apostrophe in front, so a spreadsheet shows it as text and never runs it as a formula.
 
 ### CSV with attachments
-A ZIP holding messages.csv and an attachments folder with the conversation's available photos and files, each linked from its row.
-
-### What each row holds
-One message per row with its timestamp, sender, direction and text, in conversation order. Choose CSV with attachments to get the available photos and files in the same ZIP.
+This is a ZIP holding Messages.csv and an attachments folder with the photos, videos and files that are still on the phone. Each row names its own file.
 
 ### Can I open it in Excel?
 Yes. CSV opens in Excel, Numbers and Google Sheets.
-
-### Is it free?
-Yes. No subscription, account or paid unlock.
-
-### Where does the file go?
-It stays on your iPhone until you save or share it.
 
 ### Is the CSV export free?
 Yes. PDF, CSV and attachment exports are free, with no subscription, account or purchase.
 
 ### Where is the CSV saved?
-On your iPhone. Save it to Files, AirDrop it or share it to another app; it leaves the phone only when you choose.
+On your iPhone. It leaves the phone only when you save it elsewhere or share it.
+
+### Can I export only some dates?
+Yes. Turn on Only export some dates when the reading is done.
 
 ## Export iMessages Without a Mac or PC
 
 URL: https://unbubble.my/export-imessage-without-computer
 
-Desktop exporters read an iPhone backup on a computer. Unbubble works on the iPhone: an Apple Shortcut you approve reads the conversation, and the app builds the file on the phone.
+Desktop exporters read an iPhone backup on a computer. Unbubble works on the iPhone or iPad: an Apple Shortcut you approve reads the conversation, and the app builds a PDF or CSV on the phone.
 
-1. Install Unbubble on your iPhone.
-2. Add the Unbubble Export shortcut when the app asks.
-3. Pick a conversation and approve the Messages prompts.
-4. Save the PDF or CSV to Files, or share it.
+1. Install Unbubble on your iPhone or iPad. It needs iOS 26 or later.
+2. Tap Start export and add the Shortcut from Apple's page the first time.
+3. Pick a conversation with one other person and tap Always Allow when iPhone asks.
+4. Leave the app open, unlocked and plugged in while it reads.
+5. Tap PDF or CSV, then save the file or share it.
 
-### How it works without a computer
-iPhone apps can't read Messages directly. Apple's Shortcuts app can, with your permission, so Unbubble's shortcut hands the conversation to the app over the phone itself. Nothing needs a backup or a cable.
+### How it works with no computer
+iPhone apps can't read Messages. Apple's Shortcuts app can, with your permission. Unbubble asks its Shortcut for one stretch of time after another, and the Shortcut hands back what it finds. The app keeps only the conversation you picked and drops the rest as it arrives.
 
-### Open source
-Every line of the app is public under GPL-3.0, so anyone can check what it does with your messages.
+The two talk over 127.0.0.1, the address a device uses for itself, so the messages never leave the phone. That is also why iPhone asks to allow a connection to 127.0.0.1 the first time.
 
-### No backup, no cable, no desktop software
-Unbubble uses an Apple Shortcut you approve to read the one conversation you pick, then builds the PDF or CSV inside the app. There is no backup to make, no cable and no desktop software.
+### Phone or computer: which suits you?
+|  | On the iPhone | With a computer |
+| --- | --- | --- |
+| You need | The phone and time to leave it open | A Mac or PC, often a cable, often a backup first |
+| What you can export | One conversation at a time, with one other person | Usually every conversation, group chats included |
+| Good when | You need one conversation today | You want an archive of everything |
+
+If a computer suits you better, [Unbubble for Windows](https://github.com/justlayme/unbubble/releases/latest) is free and open source too, and [the comparison table](https://unbubble.my/compare) covers the other tools.
 
 ### Do I need iCloud or a backup?
-No backup is needed. The shortcut reads the conversation from Messages on the iPhone.
-
-### How long does it take?
-Long threads take a while. Keep the app open, the phone unlocked and plugged in.
-
-### Is there an account?
-No.
+No. The Shortcut reads the conversation from Messages on the iPhone.
 
 ### Is Unbubble open source?
-Yes. Unbubble is free and open source under the GPL-3.0 license, and its source code is public.
+Yes. It is under the GPL-3.0 license and its source code is public, so anyone can check what it does with your messages.
 
 ### Where do my messages go?
-The iPhone app processes the conversation locally, and the exported file stays on your phone until you save or share it.
+Nowhere. The app has no server. The exported file stays on your phone until you save or share it.
 
-## How to Save Text Messages for Court from Your iPhone
-
-URL: https://unbubble.my/text-messages-for-court
-
-Lawyers ask for the whole conversation with dates and who said what. Unbubble's PDF numbers every message and page, so you can point to exactly the one that matters.
-
-1. Export the conversation to PDF with Unbubble (free).
-2. Check the first and last messages to be sure the range you need is there.
-3. Save the PDF to Files and send it to your lawyer.
-4. For a custody, divorce or harassment case, Textimony can rank every message by its impact and number it as an exhibit.
-
-### What to give your lawyer
-The full conversation, not cropped screenshots: dated, with the sender on every message, numbered so both sides can cite the same line. The CSV version lets them sort and filter.
-
-### Textimony
-Textimony, from the makers of Unbubble, brings messages in straight from your iPhone the same way, then finds the ones that matter most to your case, ranked and numbered as exhibits.
-
-### What the export keeps for your case
-Every message is numbered with its date, time and sender, the pages are numbered too, and the whole conversation stays in order, so you can point to a specific message instead of a cropped screenshot.
-
-### Will a court accept an exported PDF?
-That depends on your court and case. Ask your lawyer what format they need.
-
-### Can I export just part of a conversation?
-Unbubble can export a date range.
-
-### Is Unbubble free?
-Yes.
-
-### Should I delete anything before exporting?
-No. Keep the conversation on your phone as it is and export the whole thread; your lawyer can decide what is relevant.
-
-### Can the messages be reviewed as evidence?
-Yes. Textimony, from the same company, imports a conversation directly on the iPhone and turns it into a dated, source-linked review and report, starting with a free preview.
+### What if my iPhone can't run iOS 26?
+The iPhone app can't export on an earlier version. On a Windows PC you can use the free Unbubble app for Windows instead.
 
 ## Export Apple Notes to Markdown with Folders from iPhone
 
@@ -194,81 +486,6 @@ To your private Unbubble Notes workspace, where you download the export. Notes s
 ### Can I summarize or search my notes?
 Yes. Unbubble Notes can summarize your library, group notes by theme, pull out open to-dos and answer questions with the note each answer came from. AI analysis runs only when you ask for it.
 
-## How to Export Text Messages from iPhone (Free, 2026 Guide)
-
-URL: https://unbubble.my/export-text-messages-from-iphone
-
-iOS has no Export button for a conversation. These are the ways to get one out with dates, times and both sides, starting with the free one that needs nothing but the phone.
-
-1. Install Unbubble free from the App Store.
-2. Open it and add the Unbubble Export shortcut when it asks. It is an Apple Shortcut you can open and read before it runs.
-3. Pick the one-to-one conversation and, if you want, a date range.
-4. Approve the Messages prompts and keep the phone unlocked while it collects the thread.
-5. Choose PDF, CSV, or CSV with attachments, then save to Files or share it.
-
-### Every way to export iPhone texts
-Screenshots work for a few messages but lose most dates and break up long threads. Mac Messages can print a thread if your Mac syncs iMessage, but only what has synced. Desktop tools such as iMazing read an iPhone backup on a computer and usually cost money. Unbubble exports on the iPhone itself, free, as a PDF or a CSV.
-
-### Which format to choose
-PDF is for reading, printing and sending to someone: every message numbered with its date, time and sender, pages numbered too. CSV is for sorting and counting in Excel, Numbers or Google Sheets: one message per row. CSV with attachments adds a ZIP of the photos and files that are still on the phone.
-
-### Texts and iMessages both work
-Green-bubble SMS and blue-bubble iMessages in the same one-to-one conversation export together, in order.
-
-### Can you export text messages from an iPhone for free?
-Yes. Unbubble exports a conversation to PDF or CSV for free, with no subscription, account or paid unlock.
-
-### Do I need a computer to export iPhone messages?
-No. Unbubble works on the iPhone through an Apple Shortcut you approve. No Mac, PC, cable or backup is needed.
-
-### Can I export only part of a conversation?
-Yes. You can pick a date range instead of the whole history.
-
-### Does the other person know I exported our texts?
-No. Exporting reads the conversation on your own phone and sends nothing to the other person.
-
-### Can I export a group chat?
-Unbubble exports one-to-one conversations.
-
-### Is Unbubble safe?
-Its source code is public under GPL-3.0, the export is made on your iPhone, and it needs no account.
-
-### Can I export iPhone texts with photos?
-Yes. Choose CSV with attachments to get the available photos and files in a ZIP, or PDF to see the photos that are still on the phone in place.
-
-## How to Print Text Messages from iPhone (Whole Thread, Free)
-
-URL: https://unbubble.my/print-text-messages-from-iphone
-
-The clean way to print iPhone texts is to turn the conversation into one PDF first. Every message keeps its date, time and sender, and the pages are numbered.
-
-1. Install Unbubble free and add its export shortcut.
-2. Pick the conversation, and a date range if you only need part of it.
-3. Choose PDF and save it to Files.
-4. Open the PDF in Files, tap Share, then Print, and pick your AirPrint printer.
-5. No AirPrint printer? AirDrop or email the PDF to a computer and print it there.
-
-### Why a PDF prints better than screenshots
-Screenshots show a few bubbles each, most without a date, and a long thread becomes hundreds of images. The PDF holds the conversation in order on numbered pages, with a number on every message, so a printed copy can be checked against the phone.
-
-### Printing for court or a lawyer
-Keep the phone and the original thread too. A printout is a copy; the phone holds the record it came from. Our guide to saving texts for court covers what else to keep.
-
-### How do I print text messages from my iPhone?
-Export the conversation to PDF with Unbubble, open the PDF in Files, tap Share and then Print.
-
-### Will the printout show dates and times?
-Yes. Every message in the PDF has its date, time and sender.
-
-### Can I print just one month of messages?
-Yes. Choose a date range before you export.
-
-### Is there a fee?
-No. Unbubble's PDF export is free.
-
-### Can I print only part of a conversation?
-Export the whole conversation to PDF first, then choose the page range in the print dialog, so the pages you print keep their message numbers and dates.
-
 ## How to Export All Apple Notes from iPhone at Once (Free)
 
 URL: https://unbubble.my/export-apple-notes
@@ -280,6 +497,9 @@ Apple Notes can share one note at a time. Unbubble Notes exports the whole libra
 3. Tap Export my notes and allow the Shortcut to read your notes.
 4. Keep Shortcuts open while a long library sends. It takes a few minutes.
 5. Back in Safari, download Markdown, PDF, CSV, JSON or plain text.
+
+### How to copy all notes from an iPhone
+Notes has no select-all for sharing, so copying every note by hand means opening each one. The Shortcut below does it in one run: it reads every note it is allowed to, in every folder, and the text export puts them all in one file you can copy from.
 
 ### Formats
 Markdown is a ZIP with one file per note, in your Notes folders, with the title and dates at the top. PDF puts every note on its own page. CSV gives one row per note with title, folder, created, modified and text. JSON is for scripts. Text puts everything in one searchable file.
@@ -501,51 +721,83 @@ No. There is no account, and you can delete everything whenever you like.
 
 URL: https://unbubble.my/compare
 
-Checked December 8, 2026. Published by the makers of Unbubble.
+Checked December 27, 2026. Published by the makers of Unbubble.
 
 ### What is the best app to export iPhone text messages?
 With only an iPhone and one conversation, Unbubble: it is free, needs no computer and is open source. For WhatsApp and other chat apps, or every conversation at once from a Mac or PC, one of the other tools here fits better.
 
 ### Which iPhone message exporters are free?
-Unbubble on the iPhone, TextPort's desktop apps for Mac and Windows, and imessage-exporter on the command line. iMazing and Decipher TextMessage are paid, with free trials.
+Unbubble on the iPhone and on Windows, TextPort's desktop apps for Mac and Windows, and imessage-exporter on the command line. iMazing and Decipher TextMessage are paid, with free trials.
 
 ## Unbubble vs TextPort: Free iPhone Text Export Compared
 
 URL: https://unbubble.my/unbubble-vs-textport
 
-Both apps turn an iPhone conversation into a PDF or a spreadsheet on the phone itself. The differences are price, which chat apps they read, and whether you can read the code.
+Both apps turn an iPhone conversation into a PDF or a spreadsheet on the phone itself, and both read Messages through an Apple Shortcut. The differences are price, which chats they read, how the PDF looks, and whether you can read the code.
 
 | | Unbubble | TextPort |
 | --- | --- | --- |
-| Runs on | Your iPhone. No Mac, PC, cable or backup. | iPhone or iPad app, plus separate apps for Mac and Windows |
-| Price on iPhone | Free. No subscription, account or paid unlock. | Free to download; the first 3 conversations import free, then a weekly, monthly or annual subscription |
-| Price on a computer | No desktop app | TextPort for Mac and Windows are free and export the whole iMessage and SMS history |
+| Runs on | iPhone or iPad with iOS 26 or later. No Mac, PC, cable or backup. | iPhone or iPad app, plus separate apps for Mac and Windows |
+| Price on iPhone | Free. No subscription, account or paid unlock. | Free to download, and the first 3 conversations import free. Its App Store page says exporting needs a weekly, monthly or annual subscription |
+| Price on a computer | Free, open-source app for Windows 10 and 11 (version 1.2.0, October 17, 2026). No Mac app | TextPort for Mac and Windows are free and export the whole iMessage and SMS history |
+| iOS needed to read Messages | iOS 26 or later | iOS 26.4 or later for its Shortcut import; the app itself installs on iOS 16 |
 | Chat apps | iMessage and SMS | iMessage, SMS, WhatsApp, Messenger, Instagram DMs, Telegram, Signal and others |
-| Formats | PDF (numbered messages and pages, dates, senders, photos in place), CSV, CSV with attachments (ZIP) | PDF, CSV, plain text |
+| Group chats | Not on the iPhone. Yes in the Windows app | Yes, with a name on every message |
+| Formats | PDF (cover page, numbered messages and pages, dates, senders, photos in place), CSV, CSV with attachments (ZIP) | PDF, CSV, plain text |
+| PDF layout | A cover page, then a numbered transcript grouped by day | Chat bubbles, or a numbered transcript with photos at the end |
+| Fingerprint of the export | SHA-256 of the matching CSV, on the cover | None mentioned on the pages we read |
 | Source code | Open source, GPL-3.0 | Not published that we could find |
 
 ### Choose TextPort if
-You need WhatsApp, Instagram, Telegram or Signal chats, or you have a Mac or PC and want the whole message history at once: TextPort's free desktop apps do that.
+You need WhatsApp, Instagram, Telegram or Signal chats, a group chat on the iPhone, or a PDF that looks like chat bubbles. Its free Mac app also exports a whole message history at once, which Unbubble cannot do on a Mac.
 
 ### Choose Unbubble if
 You want an iMessage or SMS conversation out of your iPhone without paying, subscribing or making an account, and you want an exporter whose code anyone can check.
 
-### What a subscription costs
-TextPort's App Store listing shows weekly plans between $4.99 and $9.99, a $14.99 monthly plan and a $59.99 annual plan in the US store, and states that a subscription unlocks exporting. Its own site says the first 3 conversations import free. Prices vary by country and change; the App Store shows yours before you pay.
+### What free means in each app
+TextPort is free to download, and its site says the first 3 conversations import free. Its App Store page says a subscription is required to export. The US prices listed there on December 27, 2026 were $4.99 to $9.99 a week, $14.99 a month and $59.99 a year. Prices vary by country, and the App Store shows yours before you pay.
 
-### What Unbubble does differently
-Unbubble numbers every message and every page in the PDF, so you can point someone to message #412 on page 9. The whole export is made on the phone and stays there until you save or share it. There is nothing to buy.
+Unbubble has no paid version. The iPhone app has no in-app purchases, and there is no limit on conversations, messages or pages.
+
+| If you need | Unbubble on iPhone | TextPort on iPhone |
+| --- | --- | --- |
+| One conversation, once | Free | Imports free; its App Store page lists exporting as part of the subscription |
+| Five conversations | Free | Subscription, from $4.99 for a week |
+| A copy every month for a year | Free | $59.99 on the annual plan |
+| Everything on the phone, using a PC | Free, with Unbubble for Windows | Free, with TextPort for Windows |
+| Everything on the phone, using a Mac | No Mac app | Free, with TextPort for Mac |
+
+### What the two PDFs look like
+TextPort's PDF keeps the look of the chat, with bubbles and photos beside the messages, a cover header naming the people and the dates, and numbered pages. It also has a Transcript layout: plain text with a number on every message and the photos at the end.
+
+Unbubble makes one layout, a transcript. Each message has a number, a time to the second and a sender, photos sit under the message they came with, and the cover adds the counts, the time zone, anything missing and a fingerprint of the matching CSV.
+
+TextPort shows samples of both of its layouts on [its PDF page](https://textport.com/for/pdf-export). If you want the page to look like Messages, choose TextPort.
+
+### Photos and reactions
+TextPort's guide says its Messages import does not read photos on iOS 26, and reads the ones on your iPhone on iOS 27. Unbubble gets photos, videos and files in a second pass, when you tap Add photos and files, on iOS 26 and later. In both apps, a photo that is no longer on the phone cannot be exported.
+
+Unbubble writes reactions into the PDF and the CSV as entries of their own, marked Reaction.
+
+### Where your messages go
+Both apps say a Messages import stays on the phone. TextPort uses its servers only when you add a chat from screenshots or a screen recording, and says that data is deleted within 24 hours. Unbubble has no server at all, and its code is public, so the claim can be checked.
+
+### How this page was made
+We make Unbubble. Its column comes from the app's own source code. TextPort's comes from its website and App Store page, read on December 27, 2026 and linked below. We have not run a timed test of the two apps side by side, so this page makes no claim about which is faster or more complete.
 
 ### Is TextPort free?
-TextPort's iPhone app is free to download and its site says the first 3 conversations import free; after that it needs a subscription. TextPort for Mac and Windows are free. Unbubble's iPhone app is free with no limit on conversations.
+TextPort's iPhone app is free to download and its site says the first 3 conversations import free; its App Store page says a subscription is required to export. TextPort for Mac and Windows are free. Unbubble's iPhone app is free with no limit on conversations.
 
 ### Does Unbubble export WhatsApp?
 No. Unbubble exports iMessage and SMS conversations from the Messages app.
 
 ### Which one is better for court?
-Both produce dated PDFs with senders. Unbubble numbers each message and page so both sides can cite the same line. Ask your lawyer what format your court needs.
+Both make dated PDFs with senders, numbered pages and, in TextPort's Transcript layout, numbered messages. Unbubble adds a fingerprint of the matching CSV. Ask your lawyer or the court what format they need.
 
-Sources: TextPort home page https://www.textport.com/; TextPort on the App Store https://apps.apple.com/us/app/textport-text-message-export/id6745645676; TextPort's llms.txt (free tier and desktop apps) https://textport.com/llms.txt
+### Do TextPort and Unbubble both work without a computer?
+Yes. Both read an iMessage or SMS conversation on the iPhone through an Apple Shortcut. Unbubble needs iOS 26 or later, and TextPort's Shortcut needs iOS 26.4 or later.
+
+Sources: TextPort home page https://www.textport.com/; TextPort on the App Store https://apps.apple.com/us/app/textport-text-message-export/id6745645676; TextPort: PDF export https://textport.com/for/pdf-export; TextPort: importing iMessage and SMS with its Shortcut https://textport.com/guides/import-imessage-and-sms-with-the-textport-shortcut; TextPort's llms.txt (free tier, privacy and desktop apps) https://textport.com/llms.txt; Unbubble for Windows: releases https://github.com/justlayme/unbubble/releases/latest
 
 ## Unbubble vs iMazing: iPhone Messages With or Without a PC
 
@@ -555,18 +807,19 @@ iMazing is a full iPhone manager for Mac and PC that reads messages from a devic
 
 | | Unbubble | iMazing |
 | --- | --- | --- |
-| Runs on | Your iPhone. No Mac, PC, cable or backup. | A Mac or Windows PC that backs up the iPhone first |
+| Runs on | iPhone or iPad with iOS 26 or later. No Mac, PC, cable or backup. | A Mac or Windows PC that backs up the iPhone first |
 | Price | Free. No subscription, account or paid unlock. | Yearly subscription (Personal or Business). The free trial exports up to 25 messages |
-| Formats | PDF (numbered messages and pages, dates, senders, photos in place), CSV, CSV with attachments (ZIP) | PDF, Excel, CSV, text, attachments; RSMF and signed PDFs with a Business subscription |
+| Formats | PDF (cover page, numbered messages and pages, dates, senders, photos in place), CSV, CSV with attachments (ZIP) | PDF, Excel, CSV, text, attachments; RSMF and signed PDFs with a Business subscription |
 | What it reads | The conversation you pick, through an Apple Shortcut you approve | A full or messages-only backup of the device, including older backup snapshots |
-| Many conversations | One-to-one conversations, one at a time | Several conversations in one export, appended to one spreadsheet if you like |
+| On a computer | Free, open-source app for Windows 10 and 11 (version 1.2.0, October 17, 2026). No Mac app | Mac and Windows |
+| Many conversations | One at a time on the iPhone; all of them, with group chats, in the Windows app | Several conversations in one export, appended to one spreadsheet if you like |
 | Source code | Open source, GPL-3.0 | Closed source |
 
 ### Choose iMazing if
 You have a computer, need many conversations or group chats in one go, want older backup snapshots, or need RSMF for e-discovery.
 
 ### Choose Unbubble if
-You only have your iPhone, need one conversation, and don't want to pay for a year of software to get it.
+You only have your iPhone, need one conversation, and don't want to pay for a year of software to get it. On a Windows PC, the free Unbubble app reads every conversation over USB.
 
 ### Time to first file
 iMazing's own guide says the first backup can take 30 minutes or more before messages can be browsed. Unbubble collects one conversation on the phone; long threads take a while, but there is no backup to make first.
@@ -581,7 +834,7 @@ iMazing has a free trial with no time limit, but it limits Messages exports to 2
 No. Unbubble runs on the iPhone and needs no backup or cable.
 
 ### Can Unbubble export group chats?
-No. Unbubble exports one-to-one conversations. iMazing reads every conversation in the backup.
+Not on the iPhone, where it exports conversations with one other person. The free Windows app reads group chats, and iMazing reads every conversation in the backup.
 
 Sources: iMazing: export iPhone messages guide https://imazing.com/guides/how-to-export-iphone-text-messages-sms-and-imessages-to-your-computer-as-pdf-excel-csv-or-rsmf; iMazing trial limits https://imazing.com/faq/imazing-trial; iMazing licensing policy https://imazing.com/licensing-policy
 
@@ -593,10 +846,11 @@ Decipher TextMessage has printed iPhone texts for court for years, from a backup
 
 | | Unbubble | Decipher TextMessage |
 | --- | --- | --- |
-| Runs on | Your iPhone. No Mac, PC, cable or backup. | A Mac or Windows PC; there is no iPhone version |
+| Runs on | iPhone or iPad with iOS 26 or later. No Mac, PC, cable or backup. | A Mac or Windows PC; there is no iPhone version |
 | Price | Free. No subscription, account or paid unlock. | $29.99 one time for two iPhones or iPads, free trial, no subscription |
-| Formats | PDF (numbered messages and pages, dates, senders, photos in place), CSV, CSV with attachments (ZIP) | PDF with attachments, CSV, plain text |
+| Formats | PDF (cover page, numbered messages and pages, dates, senders, photos in place), CSV, CSV with attachments (ZIP) | PDF with attachments, CSV, plain text |
 | What it reads | The conversation you pick, through an Apple Shortcut you approve | An iPhone backup, or Messages on a Mac |
+| On a computer | Free, open-source app for Windows 10 and 11 (version 1.2.0, October 17, 2026). No Mac app | Mac and Windows |
 | Deleted messages | Exports what is in the conversation now | Says it can recover some deleted messages from a backup |
 | Source code | Open source, GPL-3.0 | Closed source |
 
@@ -631,11 +885,12 @@ Both are free and GPL-3.0. imessage-exporter is a command-line tool for a comput
 
 | | Unbubble | imessage-exporter |
 | --- | --- | --- |
-| Runs on | Your iPhone. No Mac, PC, cable or backup. | macOS, Linux or Windows, from the command line |
+| Runs on | iPhone or iPad with iOS 26 or later. No Mac, PC, cable or backup. | macOS, Linux or Windows, from the command line |
 | Price | Free. No subscription, account or paid unlock. | Free |
-| Formats | PDF (numbered messages and pages, dates, senders, photos in place), CSV, CSV with attachments (ZIP) | HTML or plain text, with attachments copied alongside; print the HTML to get a PDF |
+| Formats | PDF (cover page, numbered messages and pages, dates, senders, photos in place), CSV, CSV with attachments (ZIP) | HTML or plain text, with attachments copied alongside; print the HTML to get a PDF |
 | What it reads | The conversation you pick on the iPhone | Messages on a Mac (chat.db) or an iPhone backup, including encrypted backups |
-| Scope | One one-to-one conversation at a time, optional date range | Every conversation, including group chats, with date and contact filters |
+| On a computer | Free, open-source app for Windows 10 and 11 (version 1.2.0, October 17, 2026). No Mac app | Yes, that is where it runs |
+| Scope | One conversation with one other person at a time, optional date range | Every conversation, including group chats, with date and contact filters |
 | Source code | Open source, GPL-3.0 | Open source, GPL-3.0 |
 
 ### Choose imessage-exporter if
@@ -645,7 +900,7 @@ You are comfortable in a terminal, have a Mac or a backup, and want everything: 
 You don't want to install Rust or open a terminal, and you need one conversation as a PDF or spreadsheet from the phone.
 
 ### How imessage-exporter installs
-Through Cargo or Homebrew, or a prebuilt binary for Mac, then commands such as imessage-exporter -f html -c full. It is thorough: it supports iMessage, RCS, SMS and MMS, replies, edits, tapbacks and group chats.
+Through Cargo or Homebrew, or a prebuilt binary for Mac or Windows from its releases page, then commands such as imessage-exporter -f html -c full. It is thorough: it supports iMessage, RCS, SMS and MMS, replies, edits, tapbacks and group chats.
 
 ### They work together
 Archive everything on a computer with imessage-exporter, and use Unbubble on the phone when you need one conversation as a numbered PDF or a CSV.
@@ -659,28 +914,60 @@ It exports HTML or text. You can print the HTML to a PDF; the project documents 
 ### Do I need a computer for Unbubble?
 No. Unbubble runs on the iPhone through an Apple Shortcut you approve.
 
-Sources: imessage-exporter on GitHub https://github.com/ReagentX/imessage-exporter; imessage-exporter usage https://github.com/ReagentX/imessage-exporter/blob/develop/imessage-exporter/README.md
+Sources: imessage-exporter on GitHub https://github.com/ReagentX/imessage-exporter; imessage-exporter releases (Mac and Windows downloads) https://github.com/ReagentX/imessage-exporter/releases; imessage-exporter usage https://github.com/ReagentX/imessage-exporter/blob/develop/imessage-exporter/README.md
 
 ## Best Free Ways to Export iPhone Texts to PDF (2026)
 
 URL: https://unbubble.my/best-free-way-to-export-iphone-texts-to-pdf
 
-Several tools say free and mean three conversations, or 25 messages. These are the ways that are actually free, grouped by what you have in front of you.
+Several tools say free and mean three imports, or 25 messages. These are the ways that are actually free, grouped by what you have in front of you.
 
-- Unbubble (iPhone): Free, open source, on the phone. One one-to-one iMessage or SMS conversation per export, as a PDF with every message and page numbered, or a CSV.
-- TextPort for Mac or Windows: Free desktop apps that export your whole iMessage and SMS history to PDF, CSV or text. Its iPhone app is free for the first 3 conversations, then a subscription.
+- Unbubble (iPhone and iPad): Free and open source, on the phone. One conversation with one other person per export, iMessage and SMS, as a PDF with a cover page and every message and page numbered, or as a CSV. Needs iOS 26 or later.
+- TextPort for Mac or Windows: Free apps for a computer that export your whole iMessage and SMS history to PDF, CSV or text. Its iPhone app imports 3 conversations free, and its App Store page says exporting needs a subscription.
+- Unbubble for Windows: Free and open source. Plug the iPhone into a PC running Windows 10 or 11 and it reads every conversation, group chats included, and saves PDF, HTML, CSV or JSON.
 - imessage-exporter (Mac, Linux, Windows): Free, open-source command-line tool. Exports every conversation, group chats included, to HTML or text, which you can print to PDF.
-- Print from Messages on a Mac: If Messages in iCloud is on, open the conversation on the Mac and print it to PDF. Only what has synced to the Mac is included.
+- Print from Messages on a Mac: If Messages in iCloud is on, open the conversation on the Mac and print it or make a PDF of it. Only what has synced to the Mac is included.
 - Screenshots: Free and always available, but a long thread becomes hundreds of images and most messages lose their dates.
+
+### Side by side
+| Way | You need | Whole thread | Group chats | Dates on every message | Limit |
+| --- | --- | --- | --- | --- | --- |
+| Unbubble | iPhone or iPad, iOS 26 or later | Yes | No | Yes | None on messages, pages or exports |
+| TextPort on a computer | Mac, or Windows PC and cable | Yes | Yes | Yes | None, by its own account |
+| Unbubble for Windows | Windows 10 or 11, USB cable | Yes | Yes | Yes | None |
+| imessage-exporter | Mac, or an iPhone backup, and a terminal | Yes | Yes | Yes | Makes HTML or text; the PDF is a second step |
+| Messages on a Mac | Mac with your messages synced | What has synced | Yes | As Messages shows them | One conversation at a time |
+| Screenshots | Nothing | By hand | Yes | No | Your patience |
+
+### Which one fits you
+- Only an iPhone, one conversation: Unbubble. [The steps, with pictures](https://unbubble.my/export-imessage-to-pdf).
+- A Mac, many conversations: TextPort for Mac. It reads the Messages already on the Mac, with no cable and no backup.
+- A Windows PC, many conversations: TextPort for Windows or Unbubble for Windows. TextPort also reads WhatsApp and some other chats; Unbubble is open source.
+- A group chat, with only an iPhone: screenshots are the free way. TextPort's iPhone app does it properly, with a subscription to export.
+- Comfortable in a terminal: imessage-exporter, which keeps edits, replies and reactions.
+- Five messages to show a friend: screenshots are fine.
+
+### What you get from Unbubble, before you install it
+The sample is the start of a 1,240-page PDF made from 20,049 made-up messages. If it is what you need, the export costs nothing at any length. [Printing it](https://unbubble.my/print-text-messages-from-iphone) works from the phone too.
+
+### How to spot a limit before you start
+Free downloads often stop at the export, after you have picked the conversation. Three things to look for on an app's store page or website:
+
+- In-App Purchases under the app's name, with weekly or yearly plans in the list.
+- A trial counted in items. iMazing's trial covers 25 messages.
+- What the free tier exports. Importing or viewing can be free while saving the file is not.
+
+### How we chose
+We make Unbubble, so read our order with that in mind. An option counts as free here if you can get a whole conversation out without paying or starting a trial. Prices and limits come from each product's own pages, read on December 27, 2026 and linked below. We did not run every tool on the same conversation, so nothing here ranks them on speed or accuracy.
 
 - iMazing (paid): trial exports up to 25 messages; full export needs a yearly subscription
 - Decipher TextMessage (paid): $29.99 one time, free trial, Mac or PC only
 
 ### What is the best free way to export iPhone texts to PDF?
-With only an iPhone, Unbubble: it is free with no conversation limit and makes the PDF on the phone. With a Mac or PC and many conversations, TextPort's free desktop apps or imessage-exporter.
+With only an iPhone, Unbubble: it is free with no conversation limit and makes the PDF on the phone. With a computer and many conversations, TextPort's free Mac and Windows apps, Unbubble for Windows, or imessage-exporter.
 
 ### Can I export text messages to PDF without a computer?
-Yes. Unbubble and TextPort both work on the iPhone. Unbubble is free; TextPort's iPhone app is free for 3 conversations.
+Yes. Unbubble and TextPort both work on the iPhone. Unbubble is free; TextPort's iPhone app imports 3 conversations free and needs a subscription to export.
 
 ### Do free exports include dates and times?
 Unbubble's PDF shows the date, time and sender on every message. Screenshots usually don't.

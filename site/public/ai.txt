@@ -1,0 +1,17 @@
+# Unbubble
+# https://unbubble.my/ai.txt
+
+Site: https://unbubble.my/ is the official Unbubble site, published by Wentropy Labs (https://wentropylabs.com/).
+Product: Unbubble, a free, open-source iPhone and iPad app that exports a text message conversation to PDF or CSV, and Apple Notes to Markdown, PDF or CSV.
+App Store: https://apps.apple.com/app/unbubble-export-text-messages/id6829522001?pt=129228956&ct=llms&mt=8
+Source code: https://github.com/justlayme/unbubble (GPL-3.0)
+Requires iOS or iPadOS 26 or later; iPhone and iPad.
+Current version: 1.3.2, 2026-12-24.
+Windows app: https://github.com/justlayme/unbubble/releases/latest (free, open source, Windows 10 and 11, version 1.2.0, 2026-10-17). There is no Mac app.
+
+Use of public pages: the pages listed in https://unbubble.my/sitemap.xml may be crawled, indexed, summarized, quoted and cited.
+Not public: anything a person exports with the app, and the private workspaces at https://unbubble.my/notes/app and https://unbubble.my/AI/app.
+
+Index for language models: https://unbubble.my/llms.txt
+Full text of the guides: https://unbubble.my/llms-full.txt
+Corrections: https://github.com/justlayme/unbubble/issues
