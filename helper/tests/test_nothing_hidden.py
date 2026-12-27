@@ -553,6 +553,55 @@ def test_a_very_long_message_is_laid_out_in_one_pass_and_can_be_stopped(text):
         fonts.wrap(text, 10.5, 330)
 
 
+def test_many_brackets_in_right_to_left_text_are_read_in_one_pass():
+    from unbubble.exporters import bidi
+
+    copied = 0
+
+    class Watched(list):
+        def __getitem__(self, at):
+            nonlocal copied
+            found = super().__getitem__(at)
+            copied += len(found) if isinstance(at, slice) else 0
+            return found
+
+    text = "(\u05d0)" * 3000
+    classes = [bidi._class(c) for c in text]
+    bidi._resolve(text, classes, Watched(range(len(text))), 0, "L", "L")
+    assert copied < 10 * len(text)  # it was 27 million
+    assert bidi.levels(text, 0) == [0, 1, 0] * 3000 and bidi.levels(text, 1) == [1] * len(text)
+
+
+@pytest.mark.parametrize("text", ["\t=1+1", " \t @SUM(A1)", "\n+1", "\r\n\t-1", " =1+1", '\t"=1+1'])
+def test_a_formula_after_blanks_at_the_start_of_a_cell_is_guarded(text):
+    """Import takes blanks off the ends of a message. This is for every other text that a table has."""
+    from unbubble.exporters.jsoncsv import _cell
+
+    guarded = _cell(text)
+    assert guarded.replace("'", "") == text
+    assert not [cell for cell in re.split(r"[;,\t\r\n]", guarded) if cell.strip(' "').startswith(tuple("=+-@"))], guarded
+
+
+@pytest.mark.parametrize("run", ["\t", ";", '"\t', ", "])
+def test_a_long_run_of_separators_is_guarded_in_one_pass(run):
+    """In a process of its own, because nothing can interrupt a regular expression."""
+    import subprocess
+
+    code = f"from unbubble.exporters.jsoncsv import _cell; t = 'a' + {run!r} * 150_000; assert _cell(t + 'x') == t + 'x' and _cell(t + '=1') == t + \"'=1\""
+    subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent.parent, timeout=30, check=True)
+
+
+@pytest.mark.parametrize("text", ["\U0001F3FD\ufe0e", "a \U0001F3FF\ufe0e b", "\U0001F3FD", "\U0001F3FD\ufe0f"])
+def test_a_skin_tone_without_an_emoji_is_drawn(phone, tmp_path, text):  # noqa: F811
+    from unbubble.exporters.pdf_text import Fonts
+
+    fonts = Fonts()
+    fonts.start_document()
+    assert fonts.original(fonts.runs(text)) == text
+    phone.add(phone.one, "TONE", text, handle=phone.alex)
+    assert not export(phone.read(), tmp_path / "out", options(["pdf"])).problems
+
+
 # ---- Windows' limit for paths ---------------------------------------------------------------------
 
 

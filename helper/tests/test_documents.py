@@ -212,6 +212,82 @@ def test_one_conversation_that_fails_doesnt_stop_or_spoil_the_rest(phone, tmp_pa
         assert "Alex Kim" in " ".join(text).split("Export report")[0]
 
 
+def summary_of(w) -> dict:
+    return {r[0]: r[1] for r in w["Summary"].iter_rows(values_only=True) if r[0]}
+
+
+@pytest.mark.parametrize("sheets", ["one", "per_conversation"])
+@pytest.mark.parametrize("fault", ["picture", "row", "last row"])
+def test_excel_keeps_no_part_of_a_conversation_that_fails(phone, tmp_path, monkeypatch, sheets, fault):
+    """Also when it fails after its first rows are in the workbook. Its totals are those of what is there."""
+    phone.add(phone.one, "BAD", "half written", handle=phone.alex)
+    phone.attach(phone.add(phone.one, "BAD2", "never", handle=phone.alex), "bad.jpg")
+    phone.attach(phone.add(phone.group, "GOOD", "all is well", handle=phone.sam), "good.jpg")
+    if fault == "picture":
+        real = xlsx.browser_image
+
+        def broken(src, *args, **kw):
+            if "bad.jpg" in names[str(src)]:
+                raise RuntimeError("damaged")
+            return real(src, *args, **kw)
+
+        a = phone.read()
+        names = {str(a.attachment_path(r["id"])[0]): r["name"] for r in a.con.execute("SELECT id, name FROM attachments").fetchall()}
+        monkeypatch.setattr(xlsx, "browser_image", broken)
+    else:
+        a, put, wrong = phone.read(), xlsx.Book.put, "bad.jpg" if fault == "row" else "Alex Kim\n"
+
+        def failing(self, sheet, row, col, value, style=None):
+            if sheet.name == ("Attachments" if fault == "row" else "Conversations") and (value == wrong or fault != "row" and "Alex Kim" == getattr(value, "text", None)):
+                raise OSError(5, "Input/output error")
+            put(self, sheet, row, col, value, style)
+
+        monkeypatch.setattr(xlsx.Book, "put", failing)
+    w = book(save(a, tmp_path / "out", ["xlsx"], {"xlsx": {"sheets": sheets, "pictures": True}}, problems=["Alex Kim"]) / "Messages.xlsx")
+    cells = [str(c) for s in w if s.title not in ("Summary", "Numbers") for r in s.iter_rows(values_only=True) for c in r]
+    assert not [c for c in cells if c in ("half written", "never", "bad.jpg", "Alex Kim")] and "all is well" in cells
+    assert "Alex Kim" not in w.sheetnames and w["Conversations"].max_row == w["Attachments"].max_row == 2
+    says = summary_of(w)
+    assert (says["Messages"], says["Conversations"]) == (1, 1) and "Counted again" not in says
+    assert says["Not written"].startswith("Alex Kim") and says["Not complete"] == "Written here: 1 of 3 messages, 1 of 2 conversations"
+
+
+def test_a_table_that_lacks_a_conversation_says_so_in_its_own_files(phone, tmp_path, monkeypatch):
+    from unbubble.exporters import jsoncsv
+
+    phone.add(phone.one, "BAD", "bad", handle=phone.alex)
+    phone.add(phone.group, "GOOD", "good", handle=phone.sam)
+    real = jsoncsv._message_values
+
+    def failing(ctx, t, m):
+        if m["guid"] == "BAD":
+            raise RuntimeError("damaged")
+        return real(ctx, t, m)
+
+    monkeypatch.setattr(jsoncsv, "_message_values", failing)
+    root = save(phone.read(), tmp_path / "out", ["csv"], problems=["Alex Kim"])
+    assert "Written here: 1 of 2 messages, 1 of 2 conversations." in (root / "Data/about.csv").read_text(encoding="utf-8-sig")
+
+
+def test_excel_writes_the_text_of_a_link_that_is_refused(phone, tmp_path, monkeypatch):
+    """XlsxWriter says so only by the number it returns, and leaves the cell empty."""
+    from xlsxwriter.worksheet import Worksheet
+
+    long = [f"{i:02}{'x' * 90}.jpg" for i in range(30)]
+    row = phone.add(phone.one, "MANY", None, handle=phone.alex)
+    for name in long:
+        phone.attach(row, name)
+    a = phone.read()
+    w = book(save(a, tmp_path / "whole", ["xlsx"]) / "Messages.xlsx")
+    assert w["Messages"]["H2"].value == "\n".join(long) and w["Messages"]["H2"].hyperlink
+    real = Worksheet.write_url
+    monkeypatch.setattr(Worksheet, "write_url", lambda self, row, col, url, fmt=None, string=None, tip=None:
+                        -3 if len(string) > 2079 else real(self, row, col, url, fmt, string, tip))
+    w = book(save(a, tmp_path / "out", ["xlsx"]) / "Messages.xlsx")
+    assert w["Messages"]["H2"].value == "\n".join(long) and not w["Messages"]["H2"].hyperlink
+    assert any(str(r[1]).startswith("1 attachment cells") for r in w["Summary"].iter_rows(values_only=True))
+
+
 # ---- plain text ---------------------------------------------------------------------------------
 
 
@@ -393,6 +469,34 @@ def test_rsmf_headers_cant_be_forged_by_names_or_text(phone, tmp_path):
     for path in root.rglob("*.rsmf"):
         head = path.read_bytes().partition(b"\r\n\r\n")[0]
         assert b"\r\nBcc" not in head and b"\r\nX-Evil" not in head and (b"\r\n" + head).count(b"\r\nX-RSMF-Version:") == 1
+
+
+@pytest.mark.parametrize("split", ["day", "conversation"])
+def test_rsmf_has_messages_without_a_guid_or_with_the_same(phone, tmp_path, split):
+    for i, (guid, text) in enumerate([("ONE", "first"), ("TWO", "second"), ("NONE", "third"), ("EMPTY", "fourth"), ("message-3", "fifth")]):
+        phone.add(phone.one, guid, text, handle=phone.alex, at=utc(2024, 3, 9, 12, i))
+    phone.add(phone.one, "UNCLEAR", "to which?", at=utc(2024, 3, 9, 13), thread_originator_guid="ONE", thread_originator_part="0:0:5")
+    phone.add(phone.one, "FORGED", "to nobody", at=utc(2024, 3, 9, 14), thread_originator_guid="message-4", thread_originator_part="0:0:5")
+    phone.add(phone.one, "CLEAR", "to unclear", at=utc(2024, 3, 9, 15), thread_originator_guid="UNCLEAR", thread_originator_part="0:0:5")
+    a = phone.read()
+    a.con.execute("UPDATE messages SET guid = 'ONE' WHERE guid = 'TWO'")
+    a.con.execute("UPDATE messages SET guid = NULL WHERE guid = 'NONE'")
+    a.con.execute("UPDATE messages SET guid = '' WHERE guid = 'EMPTY'")
+    a.con.commit()
+    root = save(a, tmp_path / "out", ["rsmf"], {"rsmf": {"split": split}})
+    (found,) = read_rsmf(root).values()
+    events = {e["body"]: e for e in found["events"]}
+    custom = {text: {c["name"]: c["value"] for c in e["custom"]} for text, e in events.items()}
+    assert [e["id"] for e in events.values()] == [f"message-{i}" for i in range(1, 6)] + ["UNCLEAR", "FORGED", "CLEAR"]
+    assert [custom[x].get("Message GUID") for x in ("first", "second", "third", "fourth", "fifth", "to which?")] == ["ONE", "ONE", None, None, "message-3", None]
+    assert "Event id" in custom["first"] and "Event id" in custom["third"] and "Event id" not in custom["to which?"]
+    # Which of the two was answered isn't stored, so neither is named, here or in the text of the file.
+    assert "parent" not in events["to which?"] and custom["to which?"]["Reply to message"] == "ONE" and "not known" in custom["to which?"]["Reply to text"]
+    assert b"Replying to No. 2" not in next(root.rglob("*.rsmf")).read_bytes()
+    assert "parent" not in events["to nobody"] and events["to unclear"]["parent"] == "UNCLEAR"
+    # The same ids when only some of them are chosen.
+    some = save(a, tmp_path / "some", ["rsmf"], selection={"search": "second"})
+    assert [e["id"] for m in read_rsmf(some).values() for e in m["events"]] == ["message-2"]
 
 
 def test_the_check_finds_mistakes():

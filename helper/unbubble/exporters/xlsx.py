@@ -131,6 +131,8 @@ class Book:
                                                     "strings_to_numbers": False, "strings_to_urls": False})
         self.book.set_properties({"title": title, "author": f"Unbubble {__version__}", "created": exported})
         self.used: set[str] = set()
+        self.unlinked = 0  # links that were written as plain text
+        self.closed = False
         top = {"valign": "top"}
         self.text = self.book.add_format({**top, "text_wrap": True})
         # Shown with an apostrophe in Excel, so that it stays text even when somebody edits the cell.
@@ -152,15 +154,19 @@ class Book:
         for sheet in self.book.worksheets():
             sheet._opt_close()
 
+    def close(self) -> None:
+        self.book.close()
+        self.closed = True
+
     def put(self, sheet, row: int, col: int, value: Any, style: Any = None) -> None:
         if value is None or value == "":
             return
         if isinstance(value, When):
             sheet.write_datetime(row, col, value.moment, style or self.date)
         elif isinstance(value, Link):
-            if sheet.hlink_count < MAX_LINKS:
-                sheet.write_url(row, col, value.target, self.link, value.text)
-            else:
+            # The library writes nothing at all for a link that it refuses, such as a very long one.
+            if sheet.hlink_count >= MAX_LINKS or sheet.write_url(row, col, value.target, self.link, value.text) != 0:
+                self.unlinked += 1
                 self.put(sheet, row, col, value.text)
         elif isinstance(value, (bool, int, float)):
             sheet.write_number(row, col, value, style or self.number)
@@ -268,6 +274,8 @@ class _Writer:
         self.attachments = Table(self.book, "Attachments", _attachment_columns(ctx.clock.zone_name))
         self.numbers: Optional[Table] = None
         self.failed: list[str] = []
+        self.rows = 0  # messages written, those in two conversations counted twice
+        self.spoiled = False  # it has some rows of a conversation, and not all
         self.without_link = 0
         self.no_picture: Counter = Counter()  # conversation -> photos that couldn't be read for a small picture
 
@@ -302,25 +310,29 @@ class _Writer:
     # ---- writing --------------------------------------------------------------------------
 
     def add(self, t: dict) -> None:
-        """Everything is read and made ready first: a row can't be taken back once it is in the workbook."""
+        """Everything is read and made ready first, small pictures too: a row can't be taken back once it is in
+        the workbook. If writing the rows fails all the same, the workbook is `spoiled`."""
         with tempfile.TemporaryFile(dir=self.tmp) as spool:
             n = 0
             for m in self.ctx.archive.iter_thread(t["id"]):
-                pickle.dump(self._message(t, m), spool)
+                row, files = self._message(t, m)
+                pickle.dump((row, [(f, self._picture(f)) for f in files]), spool)
                 n += 1
             spool.seek(0)
+            self.spoiled = True
             table = self.messages or Table(self.book, t["title"], _message_columns(self.ctx.clock.zone_name))
             where = (table.sheet.name, table.next)
             for i in range(n):
                 row, files = pickle.load(spool)
-                rows = [self._file(f) for f in files]
+                rows = [self._file(f, picture) for f, picture in files]
                 if rows and row[7]:
                     label = pieces(row[7])
                     if len(label) == 1:
-                        only = files[0][5] if len(files) == 1 else None
+                        only = files[0][0][5] if len(files) == 1 else None
                         row[7] = only and Link(only.target, row[7]) or Link(_reference(*rows[0]), row[7])
-                        self.without_link += table.sheet.hlink_count >= MAX_LINKS
+                before = self.book.unlinked
                 at = table.add(row)
+                self.without_link += self.book.unlinked - before
                 if i == 0:
                     where = at
             if self.separate:
@@ -329,21 +341,26 @@ class _Writer:
             Link(_reference(*where), t["title"]), "Group" if t["is_group"] else "One person",
             "\n".join(describe.person(p) for p in t["participants"]), n, t["from_me_count"], t["attachment_count"],
             _when(self.ctx.clock, t["first_ts"]), _when(self.ctx.clock, t["last_ts"]), t["left_out"], t["id"]])
+        self.rows += n
+        self.spoiled = False
 
-    def _file(self, values: list) -> tuple[str, int]:
-        picture = self._picture(values[12]) if self.settings.pictures and values[7] in ("photo", "sticker") and values[5] else None
+    def _file(self, values: list, picture: Optional[str]) -> tuple[str, int]:
         at = self.attachments.add(values, height=66 if picture else None)
-        if self.settings.pictures and not picture and values[7] in ("photo", "sticker") and values[5]:
+        if not picture and self._wants_picture(values):
             self.no_picture[values[0]] += 1
         if picture:
-            self.attachments.sheet.insert_image(at[1], 13, str(picture), {
+            self.attachments.sheet.insert_image(at[1], 13, picture, {
                 "x_offset": 3, "y_offset": 3, "x_scale": 0.5, "y_scale": 0.5, "object_position": 1, "description": f"Small picture of {values[4]}"[:250]})
         return at
 
-    def _picture(self, attachment: int) -> Optional[Path]:
-        found = self.ctx.archive.attachment_path(attachment)
+    def _wants_picture(self, values: list) -> bool:
+        return bool(self.settings.pictures and values[7] in ("photo", "sticker") and values[5])
+
+    def _picture(self, values: list) -> Optional[str]:
+        """The small picture for a row of the attachments, made now; None when it has none or it can't be made."""
+        found = self.ctx.archive.attachment_path(values[12]) if self._wants_picture(values) else None
         made = found and browser_image(found[0], found[1], self.ctx.archive.dir / "cache" / "xlsx", max_edge=THUMB)
-        return made[0] if made else None
+        return str(made[0]) if made else None
 
     def add_numbers(self) -> None:
         self.numbers = Table(self.book, "Numbers", [
@@ -362,16 +379,19 @@ class _Writer:
                                       f"{'it' if n == 1 else 'they'} couldn't be read as {'a picture' if n == 1 else 'pictures'}. The link to "
                                       f"{'the' if n == 1 else 'each'} saved file is there.", "xlsx"))
         source = about["source"]
-        shown = thread["message_count"] if thread else sum(t["message_count"] for t in ctx.threads)
+        # What is in this workbook, not what was chosen: a conversation can have failed.
+        written = {"messages": ctx.archive.messages_in(ctx.written.get("xlsx", ())), "conversations": len(ctx.written.get("xlsx", ()))}
         # A message in two conversations has a row in each, so the rows are more than the messages.
-        again = 0 if thread else shown - about["messages"]
+        again = 0 if thread else self.rows - written["messages"]
         left_out = thread["left_out"] if thread else about["messages_left_out"]
         rows: list[tuple[str, Any]] = [
             ("Made by", about["made_by"]), (f"Exported ({ctx.clock.zone_name})", _when(ctx.clock, ctx.exported_at)),
             ("Source", source.get("device_name") or source.get("label") or "Messages"), ("Time zone", ctx.clock.zone_name),
-            *([] if thread else [("Conversations", about["conversations"])]), ("Messages", shown),
+            *([] if thread else [("Conversations", written["conversations"])]), ("Messages", self.rows),
             *([("Counted again", f"{again:,} of these messages, because they are in more than one conversation")] if again else []),
             ("Messages left out by the filter", left_out)]
+        if self.failed:
+            rows.append(("Not complete", describe.incomplete_line("Written here", written, about["messages"], about["conversations"])))
         if thread and ctx.excerpt(thread):
             rows.append(("Excerpt", ctx.excerpt(thread)))
         rows += [("About the source", line) for line in about["about_the_source"]]
@@ -385,7 +405,7 @@ class _Writer:
             ("", "Texts are stored as text, never as formulas. Export report.txt lists anything that couldn't be saved."),
             ("", "Links to files work while this workbook stays in the folder of the export.")]
         if self.without_link:
-            rows.append(("", f"{self.without_link:,} attachment cells on the sheets of messages have no link, because Excel allows 65,530 on a sheet."
+            rows.append(("", f"{self.without_link:,} attachment cells on the sheets of messages have no link, because Excel allows 65,530 on a sheet, and none that is very long."
                              " The sheet Attachments has every saved file."))
         self.summary.set_column(0, 0, 32)
         self.summary.set_column(1, 1, 90)
@@ -399,19 +419,41 @@ class _Writer:
         for table in tables:
             table.close()
         self.summary.activate()
-        self.book.book.close()
+        self.book.close()
 
 
 @contextmanager
 def _workbook(ctx, settings: Settings, path: Path, title: str, up: str) -> Iterator[_Writer]:
-    """A workbook that is saved at the end, unless something goes wrong. `up` leads from it to the export's folder."""
+    """A workbook that is saved at the end, unless something goes wrong or it is left unfinished. `up` leads
+    from it to the export's folder."""
     with tempfile.TemporaryDirectory(prefix="unbubble-xlsx-", ignore_cleanup_errors=True) as tmp:
         writer = _Writer(ctx, settings, path, title, up, tmp)
         try:
             yield writer
-        except BaseException:
-            writer.book.abandon()
-            raise
+        finally:
+            if not writer.book.closed:
+                writer.book.abandon()
+
+
+def _write_all(ctx, settings: Settings, path: Path, failed: set[int], say: Callable[[int, dict], None]) -> bool:
+    """One workbook with all conversations but the `failed` ones. False when another failed with some of its rows
+    already in the workbook. It is in `failed` then, and the workbook, which isn't saved, has to be made again."""
+    source = ctx.archive.manifest
+    title = f"Messages from {source.get('device_name') or source.get('label') or 'this archive'}"
+    ctx.written.pop("xlsx", None)
+    with _workbook(ctx, settings, path, title, "") as writer:
+        for i, t in enumerate(ctx.threads):
+            say(i, t)
+            if t["id"] not in failed:
+                with ctx.conversation(t, "xlsx", lambda t=t: failed.add(t["id"])):
+                    writer.add(t)
+                if writer.spoiled:
+                    return False
+            if t["id"] in failed:
+                writer.failed.append(t["title"])
+        writer.add_numbers()
+        writer.finish(title)
+    return True
 
 
 def write_xlsx(ctx, settings: Settings, progress: Callable[[float, str], None]) -> None:
@@ -421,15 +463,9 @@ def write_xlsx(ctx, settings: Settings, progress: Callable[[float, str], None]) 
     if settings.files == "one":
         final = ctx.root / "Messages.xlsx"
         partial = ctx.root / "Messages.xlsx.part"
-        source = ctx.archive.manifest
-        title = f"Messages from {source.get('device_name') or source.get('label') or 'this archive'}"
-        with _workbook(ctx, settings, partial, title, "") as writer:
-            for i, t in enumerate(ctx.threads):
-                say(i, t)
-                with ctx.conversation(t, "xlsx", lambda t=t: writer.failed.append(t["title"])):
-                    writer.add(t)
-            writer.add_numbers()
-            writer.finish(title)
+        failed: set[int] = set()
+        while not _write_all(ctx, settings, partial, failed, say):
+            pass
         ctx.place(partial, final)
         return
     out = ctx.root / "Excel"

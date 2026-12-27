@@ -408,7 +408,7 @@ def _rtf(paragraphs: list[tuple[str, str]]) -> str:
                 out.append("]}" if depth == 0 else "]")
             else:
                 out.append(plain(piece))
-        return "".join(out) + "}" * max(depth, 0)
+        return "".join(out) + "}" * (depth > 0)  # however many brackets stay open, they are in one group
 
     body, n = [], 0
     for style, text in ((style, visible(text)) for style, text in paragraphs):

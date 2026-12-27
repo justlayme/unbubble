@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Sequence
 
+from .. import describe
 from ..describe import ATTACHMENT_STATES, timed_notes, unsent_ts, version_text
 from ..settings import Block, OptionsError, option
 from ..windows_support import longpath, remove
@@ -23,8 +24,18 @@ _STARTS = "".join(_FORMULA_STARTS)
 # Where a formula could start: at the beginning, and after anything that a program set to another
 # separator takes for the end of a cell. Quotation marks don't stop such a program: it splits
 # "Hi;=1+1" in the middle, and the second half is a cell of its own.
-_FORMULA = re.compile(rf'(^\s*|[;,\t\r\n][\s"]*)(?=[{re.escape(_STARTS)}])')
+# Such a run of separators, spaces and quotation marks is looked at once, from its beginning: starting
+# again at each of its characters takes quadratic time.
+_FORMULA = re.compile(rf'(?<![;,\s"])[;,\s"]*(?=[{re.escape(_STARTS)}])')
+_SEPARATOR = re.compile(r"[;,\t\r\n]")
 _FIRST = re.compile(r"[\t\r]|\s*sep=", re.I)  # Excel takes "sep=;" at the start of a file as an order
+
+
+def _guard(m: re.Match) -> str:
+    run = m[0]
+    if _SEPARATOR.search(run):
+        return run + "'"  # at the start too: before the run, it would only be in the cell before the formula's
+    return "'" + run if m.start() == 0 and (not run or run.isspace()) else run
 
 
 def _cell(value: object) -> object:
@@ -33,7 +44,7 @@ def _cell(value: object) -> object:
     has the untouched text."""
     if not isinstance(value, str):
         return value
-    safe = _FORMULA.sub(lambda m: "'" + m[1] if m.start() == 0 and m[1].isspace() or not m[1] else m[1] + "'", value)
+    safe = _FORMULA.sub(_guard, value)
     return "'" + safe if _FIRST.match(safe) else safe
 
 
@@ -240,6 +251,9 @@ def write_csv(ctx, settings: CsvSettings, progress) -> None:
         table = Table(fh, settings, ["about", "value"])
         for name in ("made_by", "exported", "time_zone", "conversations", "messages", "messages_left_out"):
             table.row([name, about[name]])
+        if len(written) != len(ctx.threads):
+            table.row(["not_complete", describe.incomplete_line("Written here", ctx.written_counts()["csv"], about["messages"], about["conversations"])
+                       + ". Export report.txt has the reasons."])
         for line in about["filter"] or ["None: every message in the archive is included."]:
             table.row(["filter", line.strip()])
         for line in about["about_the_source"]:

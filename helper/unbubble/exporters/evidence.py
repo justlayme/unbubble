@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from dataclasses import asdict, dataclass
 from typing import Any, Optional
@@ -143,12 +144,24 @@ class _Sources:
     not_in_export: int  # attachments of messages that aren't in it: counted, never named
 
 
+# A path as Python writes it in the text of an error: 'C:\\Users\\jo\\a.db'. The apostrophe of "couldn't" begins none.
+_QUOTED = re.compile(r"""(?<!\w)(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""")
+
+
+def _without_folders(note: str) -> str:
+    """A remark on a source file, with only the names of the files in it. Archives keep what the system
+    said when a file couldn't be read, and older ones with the whole path."""
+    return _QUOTED.sub(lambda m: m[0][0] + re.split(r"[\\/]+", m[0][1:-1])[-1] + m[0][-1], note)
+
+
 def _sources(ctx, settings: Settings) -> _Sources:
     found = ctx.archive.sources()
     here = {row["id"] for t in ctx.threads if t["attachment_count"] for row in ctx.archive.thread_attachments(t["id"])}
     for f in found or []:
         if not settings.personal_details and provenance.is_private(f.name):
             f.name = f.name.rpartition("/")[2]
+        if not settings.personal_details and f.note:
+            f.note = _without_folders(f.note)
     attachments = [f for f in found or [] if f.role == "attachment"]
     return _Sources(found is not None, [f for f in found or [] if f.role != "attachment"],
                     [f for f in attachments if f.attachment_id in here], sum(f.attachment_id not in here for f in attachments))

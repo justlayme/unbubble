@@ -358,7 +358,8 @@ class Fonts:
         bare = [c for c in cluster if c not in (_TEXT_STYLE, _EMOJI_STYLE) and not "\U0001F3FB" <= c <= "\U0001F3FF"]
         if any(ord(c) not in font.coverage for c in bare):
             return None
-        if cluster[-1] == _TEXT_STYLE and ord(bare[0]) in self.coverage:
+        # A skin tone with nothing before it leaves `bare` empty. It is drawn as its square below.
+        if cluster[-1] == _TEXT_STYLE and bare and ord(bare[0]) in self.coverage:
             return [(self.regular_font, self.regular_font.alias(self.regular_font.face.charToGlyph[ord(bare[0])], cluster))] \
                 if self.regular_font else None
         tones = [i for i, c in enumerate(cluster) if "\U0001F3FB" <= c <= "\U0001F3FF"]

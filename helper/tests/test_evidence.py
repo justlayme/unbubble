@@ -238,6 +238,36 @@ def test_personal_details_can_be_left_out(phone, tmp_path):
         f["name"].startswith(folder + "/") for f in manifest(save(read(phone), tmp_path / "out2").root)["sources"]["files"])
 
 
+@pytest.mark.parametrize("path", [
+    "/Users/jo dee/Library/Application Support/x/AddressBook.sqlitedb", "/Users/jo's \"dee/AddressBook.sqlitedb", "C:\\Users\\jo dee\\AddressBook.sqlitedb",
+    "\\\\?\\C:\\Users\\jo's\\AddressBook.sqlitedb", "\\\\server\\jo dee\\AddressBook.sqlitedb"])
+def test_no_folder_stays_in_a_remark_when_personal_details_are_left_out(phone, tmp_path, path):
+    """An archive keeps what the system said when a file couldn't be read."""
+    a = read(phone)
+    said = PermissionError(13, "Permission denied", path)
+    a.con.execute("INSERT INTO sources (role, name, note) VALUES ('contacts_database', 'HomeDomain/Library/AddressBook/AddressBook.sqlitedb', ?)",
+                  (f"It couldn't be read, so its names are missing: {said}",))
+    a.con.commit()
+    root = save(a, tmp_path / "out", personal_details=False).root
+    everything = "".join(f.read_text(encoding="utf-8") for f in (root / "Evidence").iterdir())
+    assert "Permission denied" in everything and "couldn't be read, so its names are missing" in log(root) and "AddressBook.sqlitedb" in log(root)
+    for private in ("jo", "Users", "server", "Application Support"):
+        assert not re.search(rf"\b{private}\b", everything), private
+    assert "jo" in log(save(a, tmp_path / "all").root).partition("names are missing")[2].partition("\n")[0]
+
+
+@pytest.mark.parametrize("name", ["[[", "[[[ and ] more", "a ] b [ c", "[x [y] z]", "\\{[{"])
+def test_brackets_in_a_name_never_end_the_declaration_early(phone, tmp_path, name):
+    root = save(read(phone), tmp_path / "out", prepared_by=name).root
+    text = (root / evidence.DECLARATION).read_text(encoding="utf-8")
+    depth, ends = 0, []
+    for m in re.finditer(r"\\.|[{}]", text, re.S):
+        depth += {"{": 1, "}": -1}.get(m[0], 0)
+        if m[0] == "}" and depth == 0:
+            ends.append(m.end())
+    assert depth == 0 and ends == [len(text.rstrip())]
+
+
 def test_an_archive_from_before_says_what_is_not_known(tmp_path, data_dir):  # noqa: F811
     d = Archive.create("import", "old", {"device_name": "Old"})
     con = sqlite3.connect(d / "archive.db")

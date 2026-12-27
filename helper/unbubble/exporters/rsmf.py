@@ -42,6 +42,7 @@ MAX_BYTES = 140 * 1024 * 1024  # of attachments in one file: about 190 MB once e
 OWNER = "owner"
 UNKNOWN = "unknown"
 _EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
+_OWN_ID = re.compile(r"message-\d+")
 _UTC = Clock("UTC")
 
 
@@ -78,8 +79,9 @@ class _Part:
 
 
 class _Conversation:
-    def __init__(self, ctx, settings: Settings, t: dict, folder: Path) -> None:
+    def __init__(self, ctx, settings: Settings, t: dict, folder: Path, repeated: frozenset[str] = frozenset()) -> None:
         self.ctx, self.settings, self.t, self.folder = ctx, settings, t, folder
+        self.repeated = repeated  # the GUIDs that several messages have
         self.title = one_line(t["title"])
         self.name = ctx.thread_dirs[t["id"]]
         self.id = f"conversation-{t['id']}"
@@ -161,11 +163,12 @@ class _Conversation:
         return OWNER if from_me else f"person-{sender_id}" if sender_id in self.people else UNKNOWN
 
     def _named(self, m: dict) -> dict:
-        """The message with the owner's name for "You", which would mean the reader to a reviewer."""
+        """The message with the owner's name for "You", which would mean the reader to a reviewer. Of several
+        messages with the GUID that it answers, none is named as the one."""
         def name(x: dict) -> dict:
             return {**x, "sender_label": self.owner} if x.get("from_me", x["sender_label"] == "You") else x
 
-        return {**name(m), "reactions": [name(r) for r in m["reactions"]], "reply_to": m["reply_to"] and name(m["reply_to"])}
+        return {**name(m), "reactions": [name(r) for r in m["reactions"]], "reply_to": None if m["reply_to_guid"] in self.repeated else m["reply_to"] and name(m["reply_to"])}
 
     def _participant(self, pid: str, lines: set[str]) -> dict:
         if pid == UNKNOWN:
@@ -215,12 +218,18 @@ class _Conversation:
                 unknown.append((action.capitalize(), self.ctx.clock.stamp(ts)))
         return receipts, unknown
 
+    def _event_id(self, m: dict) -> str:
+        """The GUID, by which a message can be found in other tools and exports. A damaged or merged database
+        can have messages without one, or several with the same. Those go by their number, which is unique."""
+        guid = m["guid"]
+        return guid if guid and guid not in self.repeated and not _OWN_ID.fullmatch(guid) else f"message-{m['id']}"
+
     def _event(self, m: dict, here: set[str]) -> dict:
         ctx, clock, who = self.ctx, self.ctx.clock, self._who(m["from_me"], m["sender_id"])
         system = m["kind"] == "system"
         # Who joined isn't stored, only written in the line, so only leaving has a type of its own.
         kind = "message" if not system else "leave" if m["event"] == "member_left" and who != UNKNOWN else "unknown"
-        e = _timed({"id": m["guid"], "type": kind, "conversation": self.id, "participant": who}, m["ts"])
+        e = _timed({"id": self._event_id(m), "type": kind, "conversation": self.id, "participant": who}, m["ts"])
         text = "\n".join(x for x in (m["subject"], own_text(m)) if x)
         saved = self._files(m)
         absent = [a for a in m["attachments"] if a["id"] not in {x["id"] for x, _ in saved.values()}]
@@ -250,8 +259,12 @@ class _Conversation:
         if receipts:
             e["read_receipts"] = receipts
         elsewhere = m["reply_to_guid"] and m["reply_to_guid"] not in here
+        unclear = m["reply_to_guid"] in self.repeated
+        own_id = e["id"] != m["guid"]
         e["custom"] = _custom([
-            ("Message number", m["id"]),
+            ("Message number", m["id"]), ("Message GUID", m["guid"] if own_id else None),
+            ("Event id", f"made by Unbubble, because {'the GUID cannot tell this message from others' if m['guid'] else 'Messages stored no GUID for this message'}"
+             if own_id else None),
             ("Body", "written by Unbubble, because the message has no text" if ours else
              "written by Unbubble from what Messages stored about this update" if system else sending and "its first words, in brackets, are Unbubble's"),
             ("Subject", m["subject"]), ("Service", m["service"]), ("From address", m["handle"]), ("Sent to", m["sent_to"]),
@@ -259,7 +272,8 @@ class _Conversation:
             ("Update", m["event"]), ("Unsent", clock.stamp(describe.unsent_ts(m))),
             ("Reply to message", m["reply_to_guid"] if elsewhere else None),
             ("Reply to part", None if m["reply_to_part"] is None else m["reply_to_part"] + 1),
-            ("Reply to text", m["reply_to"]["text"] if elsewhere and m["reply_to"] else None), *marks,
+            ("Reply to text", "not known, because several messages have this GUID" if unclear else
+             m["reply_to"]["text"] if elsewhere and m["reply_to"] else None), *marks,
             *(("Reaction", r) for r in reactions(self._named(m), clock)),
             *(("Edit history", describe.version_text(v) + (f" ({clock.stamp(v['ts'])}" + (f", part {v['part'] + 1})" if v.get("part") is not None else ")") if v["ts"] else ""))
               for v in m["edits"] or []),
@@ -280,7 +294,8 @@ class _Conversation:
         events = []
         for m in part.messages:
             events.append(self._event(m, here))
-            here.add(m["guid"])
+            if events[-1]["id"] == m["guid"]:
+                here.add(m["guid"])
         members = dict.fromkeys([OWNER, *(f"person-{p}" for p in self.others)])
         for m, e in zip(part.messages, events):
             members.setdefault(e["participant"])
@@ -390,13 +405,15 @@ def write_rsmf(ctx, settings: Settings, progress) -> None:
     out = ctx.root / "RSMF"
     out.mkdir(parents=True, exist_ok=True)
     ctx.file_counts["rsmf"] = 0
+    # Of the whole archive, so that a message has the same id whatever is chosen and however it is split.
+    repeated = frozenset(r[0] for r in ctx.archive.con.execute("SELECT guid FROM messages WHERE guid <> '' GROUP BY guid HAVING COUNT(*) > 1"))
     for i, t in enumerate(ctx.threads):
         progress(i / max(len(ctx.threads), 1), f"Writing RSMF · {t['title']}")
         name = ctx.thread_dirs[t["id"]]
         partial = out / f"{name}.part"
         with ctx.conversation(t, "rsmf", lambda partial=partial: shutil.rmtree(longpath(partial), ignore_errors=True)):
             os.mkdir(longpath(partial))
-            files = _Conversation(ctx, settings, t, partial).write()
+            files = _Conversation(ctx, settings, t, partial, repeated).write()
             ctx.place(partial, out / name)
             ctx.file_counts["rsmf"] += len(files)
 

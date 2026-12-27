@@ -270,16 +270,16 @@ def _resolve(text: str, classes: list[str], seq: list[int], level: int, sos: str
         if embedding in inside:
             chosen = embedding
         elif inside:
-            context = next((d for i in reversed(seq[:start]) if (d := direction(classes[i]))), sos)
+            context = next((d for k in range(start - 1, -1, -1) if (d := direction(classes[seq[k]]))), sos)
             chosen = context if context != embedding else embedding
         else:
             continue
         for n in (start, end):
             classes[seq[n]] = chosen
-            for i in seq[n + 1:]:
-                if originally[i] != "NSM":
+            for k in range(n + 1, len(seq)):  # by index: a copy of the rest for every bracket is quadratic
+                if originally[seq[k]] != "NSM":
                     break
-                classes[i] = chosen
+                classes[seq[k]] = chosen
 
     n = 0
     while n < len(seq):  # N1 and N2
