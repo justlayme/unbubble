@@ -31,7 +31,7 @@
     if (!a) return
     var url
     try { url = new URL(a.href, location.href) } catch (err) { return }
-    if (url.hostname === 'apps.apple.com') gtag('event', 'app_store_click', { link_url: url.origin + url.pathname, page_path: location.pathname })
+    if (url.hostname === 'apps.apple.com') gtag('event', 'app_store_click', { link_url: url.origin + url.pathname, link_campaign: url.searchParams.get('ct') || '', page_path: location.pathname })
     else if (/(^|\.)(thegreymirror\.com|textimony\.io|lect\.app|wentropylabs\.com)$/.test(url.hostname)) gtag('event', 'cross_product_click', { link_domain: url.hostname, page_path: location.pathname })
     else if (url.hostname === 'github.com') gtag('event', 'source_code_click', { page_path: location.pathname })
   }, true)

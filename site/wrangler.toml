@@ -1,4 +1,5 @@
 name = "unbubble-site"
+main = "worker.js"
 compatibility_date = "2026-10-01"
 routes = [
   { pattern = "unbubble.my", custom_domain = true },
@@ -7,4 +8,6 @@ routes = [
 
 [assets]
 directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/media/*"]
 not_found_handling = "404-page"
