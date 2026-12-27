@@ -17,6 +17,8 @@ const done = (id) => x.outcome(saved(id), id);
 const shown = (jobs) => x.idOf(x.first(jobs)) ?? x.first(jobs).name;
 const running = { name: "running", fraction: 0, message: "Preparing", stopping: false };
 const none = new Set();
+const goOn = (jobs, next) => x.wentOn(jobs, x.first(jobs), next);
+const stopped = (id) => x.outcome({ event: "export.cancelled", data: {} }, id);
 
 test("an export of another page doesn't take away how the last one ended", () => {
   let jobs = x.finished([running], done("a"));
@@ -24,16 +26,16 @@ test("an export of another page doesn't take away how the last one ended", () =>
   assert.equal(shown(jobs), "a");
   jobs = x.finished(jobs, done("b"));
   assert.equal(shown(jobs), "a");
-  jobs = x.wentOn(jobs, { name: "idle" });
+  jobs = goOn(jobs, { name: "idle" });
   assert.equal(shown(jobs), "b");
-  assert.equal(shown(x.wentOn(jobs, { name: "idle" })), "idle");
+  assert.equal(shown(goOn(jobs, { name: "idle" })), "idle");
 });
 
 test("what ended while the page was away is shown one after the other, and never twice", () => {
   const hello = { job: null, last_export: saved("b"), ended_exports: [saved("a"), saved("b")] };
   let jobs = x.connected(x.finished([], done("a")), hello, none);
   assert.deepEqual(jobs.map(x.idOf), ["a", "b"]);
-  jobs = x.wentOn(jobs, { name: "idle" });
+  jobs = goOn(jobs, { name: "idle" });
   assert.deepEqual(x.connected(jobs, hello, new Set(["a"])).map(x.idOf), ["b"]); // asked before the helper knew
   assert.deepEqual(x.connected([], { job: null, last_export: saved("b") }, none).map(x.idOf), ["b"]); // an older helper
 });
@@ -49,13 +51,36 @@ test("a lost connection is replaced by what happened to the export", () => {
 });
 
 test("an export that was just started comes first and stays, also while it stops", () => {
-  let jobs = x.wentOn([done("a"), done("b")], running);
+  let jobs = goOn([done("a"), done("b")], running);
   assert.deepEqual(jobs.map((j) => j.name), ["running", "saved"]);
   jobs = x.connected(jobs, { job: null, ended_exports: [saved("b")] }, new Set(["a"]));
   assert.equal(shown(jobs), "running");
-  jobs = x.progressed(x.wentOn(jobs, { ...running, stopping: true }), { fraction: 0.7, message: "Writing" });
+  jobs = x.progressed(goOn(jobs, { ...running, stopping: true }), { fraction: 0.7, message: "Writing" });
   assert.equal(x.first(jobs).stopping, true);
   assert.deepEqual(x.finished(jobs, done("c")).map(x.idOf), ["c", "b"]);
+});
+
+test("a stopped export doesn't hide the one after it", () => {
+  const missed = x.connected([], { job: null, ended_exports: [{ id: "a", event: "export.cancelled", data: {} }, saved("b")] }, none);
+  for (const jobs of [missed, x.finished([stopped("a")], done("b")), x.finished([done("b")], stopped("a"))]) {
+    assert.equal(shown(jobs), "b");
+    assert.deepEqual(x.doneWith(jobs).sort(), ["a", "b"]);
+    assert.deepEqual(goOn(jobs, { name: "idle" }), []); // "stopped" would now seem to be about b
+  }
+  const goes = x.progressed([stopped("a")], { fraction: 0.5, message: "Writing" });
+  assert.equal(shown(goes), "running");
+  assert.deepEqual(goOn(goes, { ...running, stopping: true }).map((j) => j.name), ["running"]);
+  assert.equal(shown(x.finished(goes, done("b"))), "b");
+  assert.equal(shown([stopped("a"), done("b"), running]), "b"); // the others keep their order
+  assert.equal(shown([stopped("a")]), "a"); // alone, it is what there is to say
+  assert.deepEqual(goOn([stopped("a")], running).map((j) => j.name), ["running"]);
+});
+
+test("going on takes away only what was shown", () => {
+  const stops = { ...running, stopping: true };
+  assert.deepEqual(x.wentOn([stopped("a"), done("b")], stopped("a"), { name: "idle" }).map(x.idOf), ["b"]); // b ended meanwhile
+  assert.deepEqual(x.wentOn([done("a")], running, stops).map(x.idOf), ["a"]); // it was saved before it could be stopped
+  assert.deepEqual(x.wentOn([done("a"), done("b")], done("a"), { name: "idle" }).map(x.idOf), ["b"]);
 });
 
 test("an answer to an earlier question is never taken", async () => {

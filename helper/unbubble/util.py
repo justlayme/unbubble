@@ -133,10 +133,15 @@ def default_export_dir() -> Path:
 _RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 
 
+# Halves of characters, and the 66 code points that never are one. macOS refuses them in a name.
+_NO_CHARACTER = re.compile("[\ud800-\udfff\ufdd0-\ufdef" + "".join(chr(plane << 16 | n) for plane in range(17) for n in (0xFFFE, 0xFFFF)) + "]")
+
+
 def safe_filename(name: str, limit: int = 80) -> str:
-    """A file or folder name that's valid on Windows, macOS and Linux."""
+    """A file or folder name that's valid on Windows, macOS and Linux. A disk can still refuse a
+    character that is newer than the system: see `DiskNames`."""
     # Also what can't be seen, or turns the letters after it around: "gpj.exe" could look like "exe.jpg".
-    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]', "", name)
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]', "", _NO_CHARACTER.sub("", name))
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     cleaned = cleaned[:limit].rstrip(" .")  # Windows drops trailing dots and spaces
     if not cleaned:
@@ -144,6 +149,38 @@ def safe_filename(name: str, limit: int = 80) -> str:
     if cleaned.split(".")[0].upper() in _RESERVED:
         cleaned = f"_{cleaned}"
     return cleaned
+
+
+class DiskNames:
+    """Makes names that the disk of `folder` accepts: "_" is in the place of each character that it doesn't.
+
+    A Mac refuses names with characters that its macOS doesn't know, such as an emoji that is newer. Python
+    knows those of another year, and only a file that is made shows what the disk says, so one is made with
+    each character that wasn't asked about yet, and is gone at once.
+    """
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self._accepted: dict[str, bool] = {}
+
+    def __call__(self, name: str) -> str:
+        new = sorted({c for c in name if not c.isascii()} - self._accepted.keys())
+        if new:
+            together = self._refusal("".join(new)) is None
+            for c in new:
+                # Any other error isn't about the character. Whoever writes the file will meet and report it.
+                self._accepted[c] = together or self._refusal(c) not in (errno.EILSEQ, errno.EINVAL)
+        return "".join(c if self._accepted.get(c, True) else "_" for c in name)
+
+    def _refusal(self, characters: str) -> Optional[int]:
+        """The number of the error when a file with these in its name can't be made."""
+        from .windows_support import longpath
+
+        try:
+            with tempfile.NamedTemporaryFile(dir=longpath(self.folder), prefix=characters):
+                return None
+        except OSError as e:
+            return e.errno or errno.EIO
 
 
 class BadDestination(ValueError):

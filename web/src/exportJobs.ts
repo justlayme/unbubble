@@ -23,7 +23,8 @@ export type ExportJob =
 export type ExportJobs = readonly ExportJob[];
 
 const idle: ExportJob = { name: "idle" };
-export const first = (jobs: ExportJobs): ExportJob => jobs[0] ?? idle;
+/** A stopped export has no result to look at, so it doesn't keep anybody from the others. */
+export const first = (jobs: ExportJobs): ExportJob => jobs.find((j) => j.name !== "stopped") ?? jobs[0] ?? idle;
 export const idOf = (job: ExportJob): string | undefined => ("id" in job ? job.id : undefined);
 
 export function outcome(e: Omit<LastExport, "id">, id?: string): ExportJob {
@@ -76,9 +77,16 @@ export function connected(jobs: ExportJobs, hello: Pick<Hello, "job" | "last_exp
   return ended.length ? instead(jobs, ended) : jobs;
 }
 
-/** Somebody went on from the first one: to the next that waits, to an export they just started, or to why it didn't start. */
-export function wentOn(jobs: ExportJobs, next: ExportJob): ExportJobs {
-  const rest = jobs.slice(1);
+/** The ids of what nobody has to be shown again when somebody goes on from the first one: also of the stopped ones it came before. */
+export const doneWith = (jobs: ExportJobs): string[] =>
+  jobs.filter((j) => j === first(jobs) || j.name === "stopped").flatMap((j) => idOf(j) ?? []);
+
+/** Somebody went on from `shown`: to the next that waits, to an export they just started, or to why it didn't start.
+ *  More may have happened than they saw, so only what was shown goes, and the stopped ones. */
+export function wentOn(jobs: ExportJobs, shown: ExportJob, next: ExportJob): ExportJobs {
+  const at = jobs.findIndex((j) => j.name === shown.name && idOf(j) === idOf(shown));
+  if (shown.name === "running" && at < 0) return jobs; // it ended just before they stopped it
+  const rest = jobs.filter((j, i) => i !== at && j.name !== "stopped");
   if (next.name === "idle") return rest;
   return [next, ...(next.name === "running" ? rest.filter((j) => j.name !== "running") : rest)];
 }

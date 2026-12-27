@@ -37,7 +37,7 @@ from ..archive import Archive, SelectedArchive
 from ..clock import Clock
 from ..selection import NothingSelected, SelectionError, describe_filter
 from ..settings import OptionsError
-from ..util import iso_from_ms, safe_filename
+from ..util import DiskNames, iso_from_ms, safe_filename
 from ..windows_support import longpath, remove, remove_folder, stored_file
 from .registry import Exporter, exporters, register
 from .wording import without_folders
@@ -256,14 +256,15 @@ def _same_file(name: str) -> str:
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
 
 
-def _unique_names(threads: list[dict]) -> dict[int, str]:
-    """A name for the file or folder of each conversation. The first with a title gets it as it is; a
-    numbered name never takes one that is another conversation's own title. A PDF folder has the files of
-    some conversations and folders of others, so "A.pdf" can't be the folder of one and the file of "A"."""
+def _unique_names(threads: list[dict], on_disk: DiskNames) -> dict[int, str]:
+    """A name for the file or folder of each conversation, which the disk accepts. The first
+    with a title gets it as it is; a numbered name never takes one that is another conversation's own title.
+    A PDF folder has the files of some conversations and folders of others, so "A.pdf" can't be the folder
+    of one and the file of "A"."""
     def taken_by(name: str) -> set[str]:
         return {_same_file(name), _same_file(f"{name}.pdf")}
 
-    bases = {t["id"]: unicodedata.normalize("NFC", safe_filename(t["title"], 60)) for t in threads}
+    bases = {t["id"]: on_disk(unicodedata.normalize("NFC", safe_filename(t["title"], 60))) for t in threads}
     titles = set().union(*map(taken_by, bases.values()))
     used = {_same_file(PDF_INDEX)}
     names: dict[int, str] = {}
@@ -310,6 +311,7 @@ def copy_attachments(ctx: ExportContext, pretend: bool = False) -> None:
     """Copy the files of the selected messages. `pretend` only finds out where they would go, for a preview."""
     total = sum(t["attachment_count"] for t in ctx.threads) or 1
     done = 0
+    on_disk = DiskNames(ctx.root)
     prefixes = [(x.attachment_prefix, ctx.options.settings[name]) for name, x in exporters().items() if name in ctx.formats and x.attachment_prefix]
     for t in ctx.threads:
         if not t["attachment_count"]:
@@ -321,8 +323,8 @@ def copy_attachments(ctx: ExportContext, pretend: bool = False) -> None:
             if row["missing"] or row["id"] in ctx.copied or row["id"] in ctx.copy_failed:
                 continue  # not on the device, or handled with another conversation it is also in
             src = stored_file(row["src_path"])
-            name = _attachment_name(row["name"] or Path(row["src_path"]).name)
-            prefix = safe_filename(" ".join(words), 60) + " " if (words := [w for f, x in prefixes if (w := f(ctx, x, t, row))]) else ""
+            name = on_disk(_attachment_name(row["name"] or Path(row["src_path"]).name))
+            prefix = on_disk(safe_filename(" ".join(words), 60)) + " " if (words := [w for f, x in prefixes if (w := f(ctx, x, t, row))]) else ""
             dest = folder / f"{prefix}{row['id']}-{name}"
             try:
                 if src is None:
@@ -353,6 +355,7 @@ def copy_attachments(ctx: ExportContext, pretend: bool = False) -> None:
 def new_folder(parent: Path, name: str) -> Path:
     """Create a folder that did not exist before, numbering it if the name is taken."""
     parent.mkdir(parents=True, exist_ok=True)
+    name = DiskNames(parent)(name)
     n = 1
     while True:
         root = parent / (name if n == 1 else f"{name} ({n})")
@@ -458,9 +461,9 @@ def export(archive: Archive, dest_root: Path, options: "ExportOptions", progress
             progress(fraction, message)
 
         root = new_folder(dest_root, safe_filename(f"{_source_name(archive)} — {time.strftime('%Y-%m-%d %H.%M')}", 100))
-        ctx = ExportContext(chosen, root, threads, options, _clock(chosen, options), int(time.time() * 1000), say, _unique_names(threads),
-                            check_stop=check_stop)
+        ctx = ExportContext(chosen, root, threads, options, _clock(chosen, options), int(time.time() * 1000), say, check_stop=check_stop)
         try:
+            ctx.thread_dirs = _unique_names(threads, DiskNames(root))
             result = _write(ctx)
         except Exception as e:
             for path in ctx.beside:
@@ -508,10 +511,10 @@ def preview_pdf(archive: Archive, options: "ExportOptions", pages: int = 4, thre
     from .pdf import preview
 
     chosen, threads = _open(archive, options)
-    names = _unique_names(threads)  # of the whole export, so that a file is called what it will be called
-    if options.settings["pdf"].files != "combined":
-        threads = [next((t for t in threads if t["id"] == thread), threads[0])]
     with closing(chosen), tempfile.TemporaryDirectory(prefix="unbubble-preview-", ignore_cleanup_errors=True) as folder:
+        names = _unique_names(threads, DiskNames(Path(folder)))  # of the whole export, so that a file is called what it will be called
+        if options.settings["pdf"].files != "combined":
+            threads = [next((t for t in threads if t["id"] == thread), threads[0])]
         ctx = ExportContext(chosen, Path(folder), threads, options, _clock(chosen, options), int(time.time() * 1000), lambda f, s: None, names)
         if options.include_attachments:
             # Every conversation starts on a new page, so no more of them than pages can come into view.

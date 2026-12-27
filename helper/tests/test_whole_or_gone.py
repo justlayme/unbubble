@@ -6,6 +6,8 @@ Synthetic data only. Run:  cd helper && pytest -q tests/test_whole_or_gone.py
 from __future__ import annotations
 
 import asyncio
+import csv
+import errno
 import json
 import os
 import re
@@ -13,6 +15,8 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
+import unicodedata
 from datetime import datetime, timezone
 from html import unescape
 from pathlib import Path
@@ -33,6 +37,7 @@ from unbubble.clock import Clock  # noqa: E402
 from unbubble.exporters import bidi, evidence_text, export, pdf, rsmf  # noqa: E402
 from unbubble.exporters.pdf_text import Fonts  # noqa: E402
 from unbubble.options import ExportOptions, Selection  # noqa: E402
+from unbubble.util import DiskNames, safe_filename  # noqa: E402
 
 UTC = Clock("UTC")
 
@@ -98,6 +103,85 @@ def test_a_pdf_in_several_files_that_has_no_folder_yet_deletes_none(phone, tmp_p
     monkeypatch.setattr(pdf._Work, "put_in_place", taken)
     root = save(archive, tmp_path / "out", ["pdf"], settings={"pdf": {"by_month": True}}, problems=["A"])
     assert (root / "PDF/A/other.txt").read_text() == "not ours"
+
+
+# ---- names that a disk refuses ---------------------------------------------------------------------
+
+NEWER = "\U0001fbff"  # no character yet, so no macOS that knows it either
+EVERY = ["pdf", "txt", "rsmf", "json", "html", "csv", "xlsx", "attachments", "evidence"]
+
+
+def files_of(root, folder):
+    return sorted(p.name for p in (root / folder).iterdir())
+
+
+@pytest.fixture()
+def refuses(monkeypatch):
+    """A disk that refuses these characters, like that of a Mac whose macOS doesn't know them yet."""
+    make = tempfile.NamedTemporaryFile
+
+    def refuse(characters):
+        def file(*args, prefix=None, **kw):
+            if set(prefix or "") & set(characters):
+                raise OSError(errno.EILSEQ, "Illegal byte sequence")
+            return make(*args, prefix=prefix, **kw)
+        monkeypatch.setattr(tempfile, "NamedTemporaryFile", file)
+    return refuse
+
+
+@pytest.mark.parametrize("settings", [{}, {"pdf": {"by_month": True}}])
+def test_a_title_the_disk_refuses_is_saved_under_another_name(phone, tmp_path, refuses, settings):  # noqa: F811
+    refuses(NEWER)
+    titles = [f"Family {NEWER}", "Family _", "\ufdd0x", "x", "\U0010ffff", "Zoë 👩\u200d💻"]
+    root = save(titled(phone, *titles, messages=2), tmp_path / "out", EVERY, settings=settings)
+    names = ["Family _", "Family _ (2)", "Untitled", "Zoë 👩\u200d💻", "x", "x (2)"]
+    for folder, suffix in (("PDF", "" if settings else ".pdf"), ("Text", ".txt"), ("Data/json", ".json"), ("RSMF", "")):
+        found = [unicodedata.normalize("NFC", n) for n in files_of(root, folder) if n != ex.PDF_INDEX]
+        assert found == sorted(n + suffix for n in names), folder
+    kept = {json.loads(p.read_text(encoding="utf-8"))["thread"]["title"] for p in (root / "Data/json").iterdir()}
+    assert kept == set(titles)
+    assert files_of(tmp_path, "out") == sorted([root.name, f"{root.name}.zip", f"{root.name}.zip.sha256"])  # nothing of the asking is left
+
+
+def test_an_attachment_and_a_device_the_disk_refuses(phone, tmp_path, refuses):  # noqa: F811
+    refuses(NEWER)
+    a, b = phone.handle("+13145550001"), phone.handle("+13155550001")
+    phone.contacts.append(("ana", f"Ana {NEWER}", ["+13145550001"]))
+    row = phone.add(phone.chat([a, b], name="Work"), "M", "words", handle=a)
+    names = ["a\ufdd0.jpg", f"{NEWER}.jpg", f"b.{NEWER}"]
+    for name in names:
+        phone.attach(row, name)
+    archive = phone.read()
+    about = archive.dir / "manifest.json"
+    about.write_text(json.dumps({**archive.manifest, "device_name": f"My {NEWER} phone"}), encoding="utf-8")
+    result = export(archive, tmp_path / "out", options(EVERY))
+    assert not result.problems and not result.incomplete
+    assert result.root.name.startswith("My _ phone — ")
+    files = files_of(result.root, "Attachments/Work")
+    assert [re.sub(r".* Ana _ \d+-", "", f) for f in files] == ["a.jpg", "_.jpg", "b._"]
+    with open(result.root / "Attachments index.csv", encoding="utf-8-sig", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert [r["original_name"] for r in rows] == names and {r["state"] for r in rows} == {"copied"}
+    assert NEWER in (result.root / "Export report.txt").read_text(encoding="utf-8")
+    assert ex.preview_pdf(archive, options(["pdf"]))["pages"]
+
+
+def test_the_disk_is_asked_and_not_the_tables_of_python(tmp_path, refuses):
+    """An older macOS than Python: 🫨 is a character here, and there it isn't."""
+    refuses("🫨")
+    on_disk = DiskNames(tmp_path)
+    assert on_disk("Zoë 🫨 你好") == "Zoë _ 你好" and on_disk("🫨") == "_"
+    assert DiskNames(tmp_path / "isn't there")("Zoë 🫨") == "Zoë _"
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("name", [f"Family {NEWER}", "\u0378", "\ufdd0x\ufffe", "\U0010ffff.jpg", "half \ud83d", "👩\u200d💻 Zoë"])
+def test_this_disk_takes_the_names_that_are_made_for_it(tmp_path, name):
+    """The real answer of whatever disk the tests run on."""
+    made = DiskNames(tmp_path)(safe_filename(name))
+    (tmp_path / made).write_text("x")
+    assert len(list(tmp_path.iterdir())) == 1
+    assert made == name or "👩" not in name
 
 
 # ---- what a person is told to run ------------------------------------------------------------------

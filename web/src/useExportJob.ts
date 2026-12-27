@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ServerEvent } from "./connect/protocol";
-import { connected, disconnected, finished, first, idOf, outcome, progressed, wentOn, type ExportJob, type ExportJobs } from "./exportJobs";
+import { connected, disconnected, doneWith, finished, first, idOf, outcome, progressed, wentOn, type ExportJob, type ExportJobs } from "./exportJobs";
 import { getClient, useConnectStatus, useHelperEvents } from "./useHelper";
 
 export type { ExportJob } from "./exportJobs";
@@ -45,12 +45,13 @@ export function useExportJob(): [ExportJob, (job: ExportJob) => void] {
   );
 
   const change = useCallback((next: ExportJob) => {
-    const id = idOf(first(now.current));
-    if (id && id !== idOf(next)) {
+    const shown = first(now.current);
+    for (const id of doneWith(now.current)) {
+      if (id === idOf(next)) continue;
       seen.add(id);
       void getClient().call("export.acknowledge", { export_id: id }).catch(() => seen.delete(id));
     }
-    setJobs((j) => wentOn(j, next));
+    setJobs((j) => wentOn(j, shown, next));
   }, []);
   return [first(jobs), change];
 }

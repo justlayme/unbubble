@@ -163,7 +163,7 @@ def test_titles_that_macos_or_windows_treat_as_one_file(phone, tmp_path):
 def test_an_exported_file_is_never_replaced(phone, tmp_path, monkeypatch):
     from unbubble import exporters
 
-    monkeypatch.setattr(exporters, "_unique_names", lambda threads: {t["id"]: "Same" for t in threads})
+    monkeypatch.setattr(exporters, "_unique_names", lambda threads, on_disk: {t["id"]: "Same" for t in threads})
     for n in range(2):
         a, b = phone.handle(f"+1312555{n:04d}"), phone.handle(f"+1313555{n:04d}")
         phone.add(phone.chat([a, b], name=f"Group {n}"), f"M{n}", f"words {n}", handle=a)
