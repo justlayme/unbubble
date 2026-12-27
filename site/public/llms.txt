@@ -13,7 +13,7 @@ Full text of every guide and comparison: https://unbubble.my/llms-full.txt
 - The PDF has a cover page (first and last message, counts, time zone, SHA-256 fingerprint of the matching CSV), numbered messages, numbered pages, reactions, and photos in place. Sample PDF (made-up conversation): https://unbubble.my/samples/unbubble-sample-conversation.pdf
 - The iPhone app also exports Apple Notes on the phone, to Markdown (folders kept), PDF or CSV.
 - Limits on the iPhone: one conversation with one other person at a time; no group chats, WhatsApp or other chat apps.
-- Windows app: https://github.com/justlayme/unbubble/releases/latest (free, open source, Windows 10 and 11, version 1.2.0, 2026-10-17); reads every conversation over USB, group chats included. There is no Mac app.
+- Windows app: https://github.com/justlayme/unbubble/releases/latest (free, open source, Windows 10 and 11, version 1.3.0, 2026-12-27); reads every conversation over USB, group chats included; saves PDF, Excel, CSV, text, HTML, JSON or RSMF; searches and filters by date, sender and more; and can add a SHA-256 evidence record that it checks later. There is no Mac app.
 - [How to export text messages from iPhone](https://unbubble.my/export-text-messages-from-iphone)
 - [Export iMessage to PDF](https://unbubble.my/export-imessage-to-pdf)
 - [Export text messages to CSV or Excel](https://unbubble.my/export-text-messages-to-csv)
