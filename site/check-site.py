@@ -3,7 +3,10 @@
 Fails on: a sitemap URL with no page, a missing or mismatched canonical, a title over 60 or
 description over 160 characters, not exactly one h1, missing Open Graph tags, JSON-LD that does
 not parse or lacks its required fields, FAQ markup whose question is not on the page, and any
-internal link or #anchor that goes nowhere."""
+internal link or #anchor that goes nowhere. Also on: two pages sharing a title, description or h1;
+a page whose visible date, dateModified and sitemap date differ; an App Store link for Unbubble without
+its campaign token or with a country in it; no install banner; an image without alt text or size; and
+rating markup, which Google does not allow for ratings collected on another site."""
 import html, json, pathlib, re, sys
 
 OUT = pathlib.Path(__file__).resolve().parent / "public"
@@ -34,7 +37,8 @@ def one(pat, s):
     m = re.search(pat, s, re.S)
     return html.unescape(m[1]) if m else ""
 
-slugs = re.findall(rf"<loc>{re.escape(SITE)}/([^<]*)</loc>", (OUT / "sitemap.xml").read_text())
+lastmod = dict(re.findall(rf"<loc>{re.escape(SITE)}/([^<]*)</loc><lastmod>([^<]+)</lastmod>", (OUT / "sitemap.xml").read_text()))
+slugs = list(lastmod)
 pages = {}
 for slug in slugs:
     f = file_for(slug)
@@ -64,7 +68,20 @@ for slug, s in pages.items():
                 if not n.get(k): bad(f"{t} has no {k}")
             if t == "Question" and n["name"] not in text: bad(f"FAQ markup not on the page: {n['name']}")
     if slug and slug not in LECT and "BreadcrumbList" not in types: bad("no BreadcrumbList")
-    if slug in ("", "messages", "notes") and "VideoObject" not in types: bad("no VideoObject")
+    if (slug == "film") != ("VideoObject" in types): bad("VideoObject belongs on /film and only there")
+    if types & {"AggregateRating", "Review"}: bad("rating markup")
+    for i in re.findall(r"<img [^>]*>", s):
+        if not re.search(r'\balt="', i) or not re.search(r'\bwidth="\d+" height="\d+"', i): bad(f"image without alt or size: {i[:90]}")
+    if slug not in LECT:
+        if 'name="apple-itunes-app" content="app-id=6829522001"' not in s: bad("no install banner")
+        for u in re.findall(r'href="(https://apps\.apple\.com/[^"]*id6829522001[^"]*)"', s):
+            u = html.unescape(u)
+            if not re.fullmatch(r"https://apps\.apple\.com/app/unbubble-export-text-messages/id6829522001\?pt=\d+&ct=[A-Za-z0-9-]{1,40}&mt=8(&ppid=[0-9a-f-]{36})?", u): bad(f"App Store link without its token: {u}")
+        if slug:
+            shown = re.search(r'Updated (?:<!--date-->)?<time datetime="([^"]+)"', s)
+            if not shown or shown[1] != lastmod[slug]: bad(f"visible date {shown and shown[1]}, sitemap {lastmod[slug]}")
+        for m in set(re.findall(r'"dateModified": "([^"]+)"', s)):
+            if m != lastmod[slug]: bad(f"dateModified {m}, sitemap {lastmod[slug]}")
     if slug in ("", "messages") and "MobileApplication" not in types: bad("no MobileApplication")
     for href in re.findall(r'<a [^>]*?href="([^"]+)"', s):
         href = html.unescape(href)
@@ -77,6 +94,13 @@ for slug, s in pages.items():
         if target is None:
             if path.strip("/") not in LECT: bad(f"broken link {href}")
         elif frag and f'id="{frag}"' not in target: bad(f"no #{frag} for {href}")
+
+for what, pat in (("title", r"<title>(.*?)</title>"), ("description", r'<meta name="description" content="(.*?)"'), ("h1", r"<h1[^>]*>(.*?)</h1>")):
+    seen = {}
+    for slug, s in pages.items():
+        text = re.sub(r"<[^>]+>", "", one(pat, s)).strip().lower()
+        if text in seen: problems.append(f"/{slug}: same {what} as /{seen[text]}")
+        seen[text] = slug
 
 for p in problems: print("FAIL", p)
 print(f"{len(pages)} pages, {links} internal links, {len(problems)} problems")
