@@ -261,6 +261,19 @@ def test_an_edit_whose_record_lacks_the_newest_wording_of_a_part(alex, tmp_path)
     assert out.json["PARTS"]["parts"][0]["state"] == "edited"
 
 
+@pytest.mark.parametrize("info, whole", [
+    ({}, True), ({"ec": {}, "rp": [], "rdfp": []}, True), ({"rp": [1]}, True),
+    ({"ec": "damaged"}, False), ({"ec": []}, False), ({"ec": {"0": ["damaged"]}}, False), ({"ec": {"\u00b2": []}}, False),
+    ({"rp": "damaged"}, False), ({"rp": 1}, False), ({"rp": ["x"]}, False), ({"rp": ["\u00b2"]}, False), ({"rdfp": "damaged"}, False)])
+def test_a_history_that_cant_be_understood_is_said_to_be_unreadable(alex, info, whole):
+    alex.add(alex.c, "M", "words", handle=alex.h, info=info)
+    a = alex.read()
+    (m,) = a.iter_thread(1)
+    assert m["text"] == "words" and m["edit_record"] == (None if whole else "unreadable")
+    counted = a.summary()["stats"]["accounting"]["unreadable"]
+    assert counted.get("edit_history", 0) == (not whole)
+
+
 # ---- system lines ------------------------------------------------------------------------------
 
 
@@ -448,6 +461,22 @@ def test_addresses_are_matched_without_guessing():
 # ---- attachments -------------------------------------------------------------------------------
 
 
+def test_contacts_that_cant_be_opened_are_explained_without_the_folder(tmp_path, monkeypatch):
+    """The remark goes into the evidence record, which can be asked to leave folders out."""
+    from unbubble import provenance
+    from unbubble.contacts import ContactBook
+
+    path = tmp_path / "AddressBook.sqlitedb"
+    path.write_bytes(b"x")
+
+    def refuse(db, role):
+        raise PermissionError(13, "Permission denied", str(db))
+
+    monkeypatch.setattr(provenance, "database", refuse)
+    note = ContactBook.from_ios(path).sources[0].note
+    assert note == "It couldn't be read, so its names are missing: Permission denied"
+
+
 def _images(path: Path) -> int:
     return len(re.findall(rb"/Subtype\s*/Image", path.read_bytes()))
 
@@ -544,6 +573,12 @@ def test_one_damaged_body_never_stops_the_import(alex, tmp_path):
     m = {x["guid"]: x for x in alex.read().iter_thread(1)}
     assert len(m) == 2 * len(bodies) and all(m[g]["text"] == f"text of {g}" for g in bodies)
     assert m["DEEP-ONLY"]["notice"] == "undecodable" and m["CYCLE-ONLY"]["text"] == "cycle ok 20"
+
+
+def test_absurd_lengths_are_refused_at_the_first():
+    """In a process of its own, because a product of that many numbers can't be interrupted."""
+    code = "from unbubble.typedstream_text import _library_text; assert _library_text(b'[999999999999' * 400_000) is None"
+    subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent.parent, timeout=30, check=True)
 
 
 def test_random_damage_to_bodies_ends_quickly():

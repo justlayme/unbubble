@@ -13,17 +13,20 @@ export function useVerify(): { state: State; check: (path: string, expect?: stri
   const [state, setState] = useState<State>({ name: "idle" });
   const turn = useRef(0);
   const running = useRef(false);
+  /** The helper answers in order: once it has answered this, nothing about the check before can arrive any more. */
+  const stopped = useRef<Promise<unknown>>(Promise.resolve());
+  const listening = useRef(false);
   useHelperEvents(
     useCallback((e: ServerEvent) => {
-      if (e.event === "verify.progress") setState((s) => (s.name === "checking" ? { name: "checking", ...e.data } : s));
+      if (e.event === "verify.progress" && listening.current) setState((s) => (s.name === "checking" ? { name: "checking", ...e.data } : s));
     }, []),
   );
   const stop = useCallback(() => {
     turn.current++;
     if (!running.current) return;
-    running.current = false;
+    running.current = listening.current = false;
     const { status } = getClient();
-    if (status.state === "connected" && status.hello.features?.includes("verify-cancel")) void getClient().call("export.verify_cancel", {}).catch(() => {});
+    if (status.state === "connected" && status.hello.features?.includes("verify-cancel")) stopped.current = getClient().call("export.verify_cancel", {}).catch(() => {});
   }, []);
   const clear = useCallback(() => {
     stop();
@@ -34,6 +37,9 @@ export function useVerify(): { state: State; check: (path: string, expect?: stri
     const mine = ++turn.current;
     running.current = true;
     setState({ name: "checking", fraction: 0, message: "Reading the list of hashes" });
+    await stopped.current;
+    if (mine !== turn.current) return;
+    listening.current = true;
     let next: State;
     try {
       next = { name: "found", found: await getClient().call("export.verify", { path, ...(expect && { expect }) }, 24 * 3600_000) };
@@ -42,7 +48,7 @@ export function useVerify(): { state: State; check: (path: string, expect?: stri
       next = { name: "failed", explanation: err.code === "bad_options" ? { title: "That isn't a SHA-256", body: err.message } : explain(err.code, undefined, err.message) };
     }
     if (mine !== turn.current) return;
-    running.current = false;
+    running.current = listening.current = false;
     setState(next);
   }, []);
   return { state, check, clear };

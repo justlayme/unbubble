@@ -16,9 +16,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tests"))
@@ -46,8 +48,42 @@ def certificate(path: Path, password: str) -> None:
     path.write_bytes(pkcs12.serialize_key_and_certificates(b"check", key, cert, None, serialization.BestAvailableEncryption(password.encode())))
 
 
+def running() -> Optional[tuple[int, dict]]:
+    """(port, what it says about itself) of an Unbubble that answers on this computer."""
+    for port in PORTS:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/status", timeout=2) as r:
+                answer = json.load(r)
+        except (OSError, ValueError):  # nobody there, or another program
+            continue
+        if isinstance(answer, dict) and answer.get("app") == "Unbubble":
+            return port, answer
+    return None
+
+
+def check_window(port: int) -> None:
+    """The page, and every script and style that it names. The page itself in place of one of them is a missing file."""
+    def get(path: str) -> tuple[str, bytes]:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/{path}", timeout=10) as r:
+                return r.headers.get_content_type(), r.read()
+        except urllib.error.HTTPError as e:
+            raise AssertionError(f"/{path} answers with {e.code}") from None
+
+    page = get("")[1]
+    text = page.decode("utf-8")
+    assert 'id="unbubble"' in text, text[:500]
+    parts = [w.lstrip("./") for w in text.replace("'", '"').split('"') if w.lstrip("./").startswith("assets/")]
+    assert {p.rpartition(".")[2] for p in parts} >= {"js", "css"}, f"the page names only {parts}"
+    for part in parts:
+        kind, body = get(part)
+        assert body and body != page and kind != "text/html", f"/{part} is missing: {kind} with {len(body)} bytes came in its place"
+
+
 def main() -> None:
     app = Path(sys.argv[1]).resolve()
+    # A second Unbubble leaves the work to the one that runs, so that one's window would be checked instead.
+    assert (other := running()) is None, f"another Unbubble already answers on port {other[0]}. Quit it first"
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         work = Path(tmp)
         env = {**os.environ, "GM_DATA_DIR": str(work / "data")}
@@ -93,26 +129,17 @@ def main() -> None:
 
         helper = subprocess.Popen([str(app), "serve"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            port = answer = None
+            found = None
             for _ in range(120):
-                for candidate in PORTS:
-                    try:
-                        with urllib.request.urlopen(f"http://127.0.0.1:{candidate}/status", timeout=2) as r:
-                            port, answer = candidate, json.load(r)
-                            break
-                    except OSError:
-                        continue
-                if port:
-                    break
+                found = running()
                 assert helper.poll() is None, f"the app ended by itself with {helper.returncode}"
+                if found:
+                    break
                 time.sleep(0.5)
-            assert port and answer["app"] == "Unbubble" and answer["version"] == __version__, answer
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=10) as r:
-                page = r.read().decode("utf-8")
-            assert 'id="unbubble"' in page, page[:500]
-            for part in [w for w in page.replace("'", '"').split('"') if w.lstrip("./").startswith("assets/")]:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/{part.lstrip('./')}", timeout=10) as r:
-                    assert r.status == 200 and r.read(), part
+            assert found, "the app never answered"
+            port, answer = found
+            assert answer["version"] == __version__, answer
+            check_window(port)
             print("ok   the window, version", answer["version"])
         finally:
             helper.kill()

@@ -120,8 +120,8 @@ def _library_text(blob: bytes) -> Optional[str]:
     size = 1
     for count in _ARRAY_COUNT.findall(blob):
         size *= max(int(count[:12]), 1)
-    if size > 1_000_000:
-        return None
+        if size > 1_000_000:  # at once: the product of thousands of them is a number that takes seconds
+            return None
     try:
         import typedstream
 

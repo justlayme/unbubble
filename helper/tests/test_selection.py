@@ -157,6 +157,31 @@ def test_dates_include_both_ends_in_the_chosen_zone(start, end, first, last):
     assert (low, high) == (int(utc(*first) * 1000), int(utc(*last) * 1000) - 1)
 
 
+def test_the_last_day_that_there_is_can_be_an_end(phone):
+    phone.add(phone.one, "NOW", "x", handle=phone.alex)
+    a = phone.read()
+    assert Selection(start="2024-01-01", end="9999-12-31") and guids(a, start="2024-01-01", end="9999-12-31") == ["NOW"]
+    with pytest.raises(SelectionError) as e:  # there, that day ends after the last one that can be told
+        a.find(Selection(start="2024-01-01", end="9999-12-31"), CHICAGO)
+    assert e.value.where == "end"
+    with pytest.raises(SelectionError):
+        Selection(start="9999-12-31T10:00", end="2024-01-01")
+    assert Selection(start="2024-03-01T23:59", end="2024-03-01")
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "1e999"])
+@pytest.mark.parametrize("name", ["margin", "max_mb"])
+def test_a_number_that_is_none_is_refused(name, value):
+    from unbubble.exporters.registry import exporters
+
+    assert exporters()["pdf"].settings.read_text(name, value) == pytest.approx(float(value), nan_ok=True)  # as `--set` reads it
+    with pytest.raises(OptionsError) as e:
+        ExportOptions.from_dict({"formats": ["pdf"], "settings": {"pdf": {name: float(value)}}})
+    assert e.value.where == f"settings.pdf.{name}"
+    with pytest.raises(OptionsError):
+        ExportOptions.from_dict({"formats": ["pdf"], "settings": {"pdf": {name: 10 ** 400}}})
+
+
 def test_a_day_that_starts_at_one_in_the_morning():
     low, _ = Clock("America/Sao_Paulo").bounds("2018-11-04", None)
     assert low == int(utc(2018, 11, 4, 3) * 1000)
@@ -340,6 +365,25 @@ def test_results_say_where_the_words_were(words):
     assert hit('"dinner on"')["snippet"] == "\u0002Dinner on\u0003 Friday at eight?"
 
 
+def test_only_wordings_that_were_replaced_are_earlier_ones(phone):
+    ns, body = make_fixture.ns, make_fixture.attributed_body
+
+    def versions(*texts):
+        return [{"d": ns(phone.clock + n), "t": body(t)} for n, t in enumerate(texts)]
+
+    two = make_fixture.attributed_parts([(0, "meet at nine ", None), (1, "bring cake", None)])
+    phone.add(phone.one, "PARTS", None, handle=phone.alex, attributedBody=two, date_edited=ns(phone.clock + 99),
+              info={"ec": {"0": versions("meet at midnight", "meet at nine")}})
+    phone.add(phone.one, "BACK", "yes", handle=phone.alex, date_edited=ns(phone.clock + 99), info={"ec": {"0": versions("yes", "never", "yes")}})
+    a = phone.read()
+    assert guids(a, search="nine") == ["PARTS"] and guids(a, search="nine", search_in=["earlier"]) == []
+    assert guids(a, search="midnight", search_in=["earlier"]) == ["PARTS"]
+    assert a.find(Selection(search="nine"), UTC)["hits"][0]["found_in"] == ["text"]
+    # It said so before it said something else, and that is an earlier wording in every export.
+    assert guids(a, search="yes", search_in=["earlier"]) == ["BACK"]
+    assert a.find(Selection(search="yes"), UTC)["hits"][0]["found_in"] == ["text", "earlier"]
+
+
 def test_a_query_reads_back_as_itself():
     for text in ("a b", "a OR b c", "a NOT (b OR c)", 'NEAR(a "b c"*, 3) ^d*', '"smart “quotes"', "a NEAR b NEAR c", '"AND" x'):
         tree = query.parse(text, typing=True)
@@ -450,6 +494,26 @@ def test_sorting_and_filtering_conversations(archive):  # noqa: F811
         archive.threads(sort="size")
 
 
+def test_selected_conversations_are_sorted_by_the_figures_that_are_shown(phone):
+    for i in range(5):
+        phone.add(phone.one, f"MANY-{i}", "other", handle=phone.alex, at=utc(2024, 1, 1, 12, i))
+    phone.attach(phone.add(phone.one, "PHOTO", "other", handle=phone.alex, at=utc(2024, 1, 2)), "a.jpg")
+    phone.add(phone.one, "ONE", "word", handle=phone.alex, at=utc(2024, 3, 1))
+    phone.add(phone.one, "LAST", "other", handle=phone.alex, at=utc(2024, 9, 1))
+    phone.add(phone.group, "TWO-A", "word", handle=phone.sam, at=utc(2024, 2, 1))
+    phone.add(phone.group, "TWO-B", "word", handle=phone.sam, at=utc(2024, 4, 1))
+    view = phone.read().select(Selection(search="word"), UTC)
+    try:
+        def shown(**kw):
+            return [(t["title"], t["message_count"]) for t in view.threads(**kw)]
+
+        alex, trip = ("Alex Kim", 1), ("Trip", 2)
+        assert shown(sort="messages") == shown() == [trip, alex] and shown(sort="oldest") == [trip, alex] and shown(sort="name") == [alex, trip]
+        assert shown(with_attachments=True) == []  # its photo isn't selected
+    finally:
+        view.close()
+
+
 def test_counts_add_up(phone):
     _ = [phone.add(phone.group, f"S{i}", "x", handle=phone.sam) for i in range(3)]
     phone.add(phone.group, "A", "x", handle=phone.alex)
@@ -517,6 +581,34 @@ def test_command_line_exit_codes(phone, tmp_path, run, monkeypatch):
 
     monkeypatch.setattr(exporters.shutil, "copy2", fail)
     assert run("export", a.id, "--formats", "json", "--out", tmp_path / "out")[0] == 4
+
+
+@pytest.mark.parametrize("saved, more, where", [
+    ({"formats": [{}]}, [], "formats"), ({"formats": [["pdf"]]}, [], "formats"), ({"formats": None}, [], "formats"),
+    ({"formats": ["pdf"], "settings": {"pdf": None}}, ["--set", "pdf.margin=1"], "settings.pdf"),
+    ({"formats": ["pdf"], "settings": {"pdf": [1]}}, [], "settings.pdf"),
+    ({"formats": ["pdf"], "settings": None}, ["--set", "pdf.margin=1"], "settings"),
+    ({"formats": ["json", "evidence"], "settings": {"evidence": "x"}}, [], "settings.evidence")])
+def test_an_options_file_that_makes_no_sense_is_a_mistake_in_the_options(phone, tmp_path, run, monkeypatch, saved, more, where):
+    monkeypatch.setenv("UNBUBBLE_EVIDENCE_SIGN_PASSWORD", "open-sesame")  # it is put among the settings, if there are any
+    a = _mixed(phone)
+    (tmp_path / "o.json").write_text(json.dumps(saved), encoding="utf-8")
+    code, out, _ = run("export", a.id, "--options", tmp_path / "o.json", *more, "--dry-run", "--json")
+    error = json.loads(out)["error"]
+    assert code == 2 and error["code"] == "bad_options" and error["where"] == where
+
+
+@pytest.mark.parametrize("damage", ["overwritten", "empty", "a folder"])
+def test_an_archive_that_cant_be_opened_is_an_answer_and_no_traceback(phone, run, damage):
+    a = _mixed(phone)
+    a.close()
+    db = a.dir / "archive.db"
+    db.unlink()
+    db.mkdir() if damage == "a folder" else db.write_bytes(b"not a database " * 1000 if damage == "overwritten" else b"")
+    for command in (["search", a.id, "x"], ["conversations", a.id], ["export", a.id, "--dry-run"]):
+        code, out, err = run(*command, "--json")
+        assert code == 1 and json.loads(out)["error"]["code"] == ("failed" if damage == "a folder" else "archive_damaged"), command
+        assert "Traceback" not in err
 
 
 def test_command_line_lists(phone, run):

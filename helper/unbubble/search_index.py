@@ -19,9 +19,10 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Callable, Optional
 
+from .describe import earlier_versions
 from .query import TOKENS_VERSION, tokens
 
-INDEX_VERSION = 1  # raise it when the columns below change
+INDEX_VERSION = 2  # raise it when the columns below change, or what goes into them
 # Where words can be found, in the order in which a result quotes them.
 FIELDS = ("text", "subject", "event", "earlier", "files")
 _GAP = "\u00b6"  # stands between two wordings or file names. No query has it, so no phrase reaches across.
@@ -34,9 +35,11 @@ def lock(archive_dir: Path) -> threading.Lock:
 
 
 def searchable(text: Optional[str], subject: Optional[str], event: Optional[str], edits: Optional[str],
-               files: Optional[list[str]]) -> dict[str, list[str]]:
-    """What can be found in a message, by field. Earlier wordings are the ones it doesn't show now."""
-    earlier = [v["text"] for v in json.loads(edits) if v.get("text") and v["text"].strip() != (text or "").strip()] if edits else []
+               files: Optional[list[str]], parts: Optional[str] = None, kind: str = "message") -> dict[str, list[str]]:
+    """What can be found in a message, by field. Earlier wordings are the ones that an export calls so."""
+    # Version 1 called a message unsent even when some of its text survived.
+    m = {"kind": "message" if text else kind, "text": text, "parts": json.loads(parts) if parts else None, "edits": json.loads(edits) if edits else None}
+    earlier = [v["text"] for _, versions in earlier_versions(m) for v in versions if v["text"]]
     return {"text": [text] if text else [], "subject": [subject] if subject else [], "event": [event] if event else [],
             "earlier": list(dict.fromkeys(earlier)), "files": [f for f in files or [] if f]}
 
@@ -104,12 +107,15 @@ def _write(source: sqlite3.Connection, path: Path, progress: Callable[[float], N
         out.execute(f"CREATE VIRTUAL TABLE message_search USING fts5({', '.join(FIELDS)}, content='', columnsize=0,"
                     " tokenize='ascii', prefix='2 3')")
 
+        # Archives of version 1 didn't record the parts.
+        parts_column = "parts" if any(c[1] == "parts" for c in source.execute("PRAGMA table_info(messages)")) else "NULL"
+
         def rows():
-            for n, (mid, text, subject, event, edits) in enumerate(source.execute(
-                    "SELECT id, text, subject, system_text, edits FROM messages ORDER BY id")):
+            for n, (mid, text, subject, event, edits, parts, kind) in enumerate(source.execute(
+                    f"SELECT id, text, subject, system_text, edits, {parts_column}, kind FROM messages ORDER BY id")):
                 if n % 20_000 == 0:
                     progress(n / total)
-                found = searchable(text, subject, event, edits, files.get(mid))
+                found = searchable(text, subject, event, edits, files.get(mid), parts, kind)
                 if any(found.values()):
                     yield (mid, *(_cell(found[f]) for f in FIELDS))
 

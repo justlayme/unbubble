@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HelperError, type FindPage, type OptionsCatalog, type SearchHit, type Selection, type Summary, type Thread } from "../connect/protocol";
 import { explain, type Explanation } from "../copy";
-import { limits, NO_FILTER, toSelection, type Filter } from "../exportChoices";
+import { limits, NO_FILTER, searchToSave, toSelection, type Filter } from "../exportChoices";
 import { count, span, threadDate } from "../format";
 import { getClient, useConnectStatus } from "../useHelper";
 import { useExportJob } from "../useExportJob";
@@ -48,6 +48,8 @@ interface Results {
   /** What was searched for, as the helper read it: "Save these" saves exactly this. */
   selection: Selection | null;
   zone: string | null;
+  /** The question, to tell an answer to what is asked now from one to what was asked before. */
+  answers: string;
 }
 
 /** The messages that match, page by page. */
@@ -77,7 +79,7 @@ function useResults(archiveId: string, filter: Filter, threadId: number | null, 
         }
         if (mine !== asked.current) return;
         setResults((r) => ({
-          hits: after && r ? [...r.hits, ...page.hits] : page.hits, total: page.total, next: page.next, selection: page.selection ?? null, zone: page.time_zone ?? null,
+          hits: after && r ? [...r.hits, ...page.hits] : page.hits, total: page.total, next: page.next, selection: page.selection ?? null, zone: page.time_zone ?? null, answers: wanted,
         }));
         setError(null);
       } catch (e) {
@@ -102,7 +104,7 @@ function useResults(archiveId: string, filter: Filter, threadId: number | null, 
     return () => clearTimeout(id);
   }, [ask, wanted]);
 
-  return { results, error, busy, more: () => void ask(results?.next ?? null) };
+  return { results, error, busy, answered: results !== null && results.answers === wanted, more: () => void ask(results?.next ?? null) };
 }
 
 type Picking = "conversations" | "messages";
@@ -132,8 +134,9 @@ export function Library({ archiveId, onBack, showExport, onUpload, uploadLabel =
   const [job, setJob] = useExportJob();
 
   const threadId = onlyHere && selected ? selected.id : null;
-  const { results, error, busy, more } = useResults(archiveId, filter, threadId, sort, full);
+  const { results, error, busy, answered, more } = useResults(archiveId, filter, threadId, sort, full);
   const query = filter.search.trim();
+  const narrowed = limits({ ...filter, search: "" }) > 0;
   const inUse = limits({ ...filter, search: "" }) + (threadId !== null ? 1 : 0);
   // The filters could be hiding what somebody is looking for, so they are always in sight while in use.
   const searching = limits(filter) > 0;
@@ -174,19 +177,23 @@ export function Library({ archiveId, onBack, showExport, onUpload, uploadLabel =
   const all = threads ?? NONE;
   const matching = useMemo(() => {
     const q = query.toLowerCase();
-    if (!q) return inUse ? [] : all;
+    if (!q) return narrowed ? [] : all; // "Only in" is about messages, and finds none by itself
     return all.filter(
       (t) => t.title.toLowerCase().includes(q) || t.participants.some((p) => p.addresses.some((a) => a.toLowerCase().includes(q))),
     );
-  }, [all, query, inUse]);
+  }, [all, query, narrowed]);
 
   function save(scope: StartWith["scope"], from: Filter = NO_FILTER) {
     if (full) setExporting({ scope, filter: from });
     else setLegacyOpen(true);
   }
 
-  // What was looked for, as the helper read it. A name that only finds conversations isn't words to filter messages by.
-  const found = (): Filter => ({ ...filter, search: results?.total ? (results.selection?.search ?? "") : "" });
+  // What was looked for, as the helper read it. With other limits in use, what those leave out may have the words.
+  const found = (): Filter => ({
+    ...filter,
+    search: searchToSave(searchable(query) ? query : "", answered && results ? { total: results.total, search: results.selection?.search } : null,
+      inUse === 0 && !filter.search_in.length && matching.length > 0),
+  });
 
   /** The main button starts with what is ticked and filtered on this screen. It can be changed in the dialog. */
   function saveWhatIsHere() {

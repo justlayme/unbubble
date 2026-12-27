@@ -110,20 +110,21 @@ def list_files(root: Path) -> dict[str, bool]:
 
 def hash_files(root: Path, names: Iterable[str], progress: Callable[[int, int], None] = lambda n, of: None,
                check_stop: Callable[[], None] = lambda: None) -> dict[str, tuple[str, int]]:
-    """{path: (SHA-256, size)}"""
+    """{path: (SHA-256, size)}. `check_stop` is asked within each file too, because a video can take minutes."""
     from .provenance import hash_file
 
     names, out = list(names), {}
     with ThreadPoolExecutor(4) as pool:
-        for n, (name, found) in enumerate(zip(names, pool.map(lambda x: hash_file(longpath(root / x)), names)), start=1):
-            out[name] = found
-            try:
+        try:
+            for n, (name, found) in enumerate(zip(names, pool.map(
+                    lambda x: hash_file(longpath(root / x), check_stop=check_stop), names)), start=1):
+                out[name] = found
                 check_stop()
-            except BaseException:
-                pool.shutdown(cancel_futures=True)
-                raise
-            if n % 50 == 0:
-                progress(n, len(names))
+                if n % 50 == 0:
+                    progress(n, len(names))
+        except BaseException:
+            pool.shutdown(cancel_futures=True)
+            raise
     return out
 
 
@@ -438,10 +439,21 @@ def _compare_manifest(source: Any, name: str, listed: dict[str, str], out: Verif
     """The hashes are written down twice. If the two disagree, somebody changed one of them."""
     try:
         with source.open(name) as fh:
-            second = {f["path"]: f["sha256"] for f in json.loads(_read(fh, MANIFEST))["files"]}
-    except (*_UNREADABLE, KeyError, TypeError, AttributeError):
+            files = json.loads(_read(fh, MANIFEST))["files"]
+        if not isinstance(files, list):
+            raise ValueError("not a list")
+    except (*_UNREADABLE, KeyError, TypeError):
         out.record_problems.append(f"{MANIFEST} can't be read, so the two lists of hashes can't be compared")
         return
+    second: dict[str, str] = {}
+    bad = 0
+    for f in files:
+        if not isinstance(f, dict) or not isinstance(f.get("path"), str) or not isinstance(f.get("sha256"), str) or f["path"] in second:
+            bad += 1
+        else:
+            second[f["path"]] = f["sha256"]
+    if bad:
+        out.record_problems.append(f"{MANIFEST} has {counted(bad, 'item')} that can't be used: without a path or a hash, or naming a file again")
     differ = [p for p in sorted({*second, *listed} - {MANIFEST}) if second.get(p) != listed.get(p)]
     out.record_problems += [f"{SUMS} and {MANIFEST} don't agree about this file: {p}" for p in differ[:100]]
     if len(differ) > 100:

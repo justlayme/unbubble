@@ -191,7 +191,8 @@ export function UnbubbleApp({ onUpload, uploadLabel = "Upload", onBack, brand }:
       )}
       {view.name === "capture" && <Capture state={view.state} onCancel={() => void getClient().call("job.cancel", {})} />}
       {view.name === "library" && (
-        <Library archiveId={view.archiveId} showExport={view.showExport} onBack={() => go({ name: "connect" })} onUpload={onUpload} uploadLabel={uploadLabel} />
+        // The key: what is chosen and found there belongs to one archive, also when the next one takes its place on the screen.
+        <Library key={view.archiveId} archiveId={view.archiveId} showExport={view.showExport} onBack={() => go({ name: "connect" })} onUpload={onUpload} uploadLabel={uploadLabel} />
       )}
     </div>
   );

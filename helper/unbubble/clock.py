@@ -150,7 +150,7 @@ class Clock:
             last = None
             if end:
                 wall, lasts = parse_when(end)
-                last = self._instant(wall + lasts - MS, last=True)
+                last = self._instant(wall + (lasts - MS), last=True)
         except OverflowError:
             raise OptionsError("this date can't be used") from None
         return first, last

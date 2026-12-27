@@ -17,7 +17,7 @@ from __future__ import annotations
 import collections.abc
 import dataclasses
 import functools
-import math
+import sys
 import types
 import typing
 from typing import Any, Optional
@@ -82,8 +82,9 @@ def _fit(value: Any, hint: Any, meta: typing.Mapping) -> Any:
                 return value
             if isinstance(value, dict):
                 return kind.from_dict(value)
-        elif kind is float and type(value) in (int, float) and math.isfinite(value):
-            return _in_range(float(value), meta)
+        elif kind is float:
+            if type(value) in (int, float) and abs(value) <= sys.float_info.max:  # not infinite, not "not a number"
+                return _in_range(float(value), meta)
         elif type(value) is kind:
             if kind is str and any("\ud800" <= c <= "\udfff" for c in value):  # it couldn't be written to any file
                 raise OptionsError("has half of a character in it. Type the text again")

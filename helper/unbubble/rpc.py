@@ -21,8 +21,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Coroutine, Optional
 
-from . import PROTOCOL_VERSION, __version__, device_store
-from .archive import Archive, ArchiveTooNew
+from . import PROTOCOL_VERSION, __version__, device_store, search_index
+from .archive import Archive, ArchiveTooNew, is_damaged
 from .capture import CaptureError, capture_device, list_devices
 from .clock import Clock, computer_zone, zone_name
 from .query import QueryError
@@ -156,8 +156,7 @@ class Rpc:
             self.push({"id": mid, "error": {"code": "bad_params", "message": str(e)}})
         except sqlite3.DatabaseError as e:
             traceback.print_exc()
-            damaged = e.sqlite_errorcode & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB) if hasattr(e, "sqlite_errorcode") else False
-            if damaged or "no such table" in str(e):
+            if is_damaged(e):
                 self.push({"id": mid, "error": {"code": "archive_damaged", "message": f"The copy of these messages on this computer is damaged ({e})"}})
             else:
                 self.push({"id": mid, "error": {"code": "internal", "message": str(e)}})
@@ -412,9 +411,15 @@ class Rpc:
         if HUB.running:
             raise RpcError("busy", f"Wait for the current {HUB.job_kind} to finish")
         a = HUB.archives.pop(archive_id, None) or Archive(archive_id)
-        a.close()
+
+        def correct() -> None:
+            # An index being made keeps the archive open, and Windows doesn't replace a file that is.
+            with search_index.lock(a.dir):
+                a.close()
+                update_archive(a.dir, recorded_at=recorded_at, names=names, title=title, edits=edits)
+
         try:
-            await asyncio.to_thread(update_archive, a.dir, recorded_at=recorded_at, names=names, title=title, edits=edits)
+            await asyncio.to_thread(correct)
         except RecordingError as e:
             raise RpcError("recording", str(e)) from e
         return {"summary": HUB.archive(archive_id).summary()}
@@ -674,8 +679,12 @@ class Rpc:
             if stop.is_set():
                 raise RpcError("cancelled", "The check was stopped")
 
+        def show(fraction: float, message: str) -> None:
+            if not stop.is_set():  # once it is stopped, the page takes what comes for the progress of its next check
+                self.push({"event": "verify.progress", "data": {"fraction": round(fraction, 4), "message": message}})
+
         def progress(fraction: float, message: str) -> None:
-            loop.call_soon_threadsafe(self.push, {"event": "verify.progress", "data": {"fraction": round(fraction, 4), "message": message}})
+            loop.call_soon_threadsafe(show, fraction, message)
 
         try:
             found = (await asyncio.to_thread(verify, Path(path).expanduser(), expect, progress, check_stop)).to_dict()

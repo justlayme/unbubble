@@ -7,6 +7,7 @@ through `_in_thread` or `_picked`, so whoever reads the reduced one can't see pa
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
 import threading
@@ -42,7 +43,19 @@ def archives_root() -> Path:
     return root
 
 
-SORTS = ("recent", "oldest", "name", "messages")
+# Conversations without a date come last, whichever way the dates go; ties are always in the same order.
+_ORDER: dict[str, Callable[[dict], tuple]] = {
+    "recent": lambda t: (t["last_ts"] is None, -(t["last_ts"] or 0), t["id"]),
+    "oldest": lambda t: (t["first_ts"] is None, t["first_ts"] or 0, t["id"]),
+    "name": lambda t: (not (k := [w for w, _, _ in query.tokens(t["title"])]), k, t["title"], t["id"]),
+    "messages": lambda t: (-t["message_count"], t["id"]),
+}
+SORTS = tuple(_ORDER)
+
+
+def is_damaged(e: sqlite3.DatabaseError) -> bool:
+    """Whether the archive itself is broken, and not only busy, locked or on a disk that is full."""
+    return getattr(e, "sqlite_errorcode", 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB) or "no such table" in str(e)
 
 
 class Archive:
@@ -88,7 +101,20 @@ class Archive:
             # The first one is that of the reading, and stays when a correction writes the database again.
             manifest.setdefault("first_archive_sha256", manifest.get("archive_sha256") or sha)
             manifest["archive_sha256"] = sha
-        path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        # Written beside it first: an archive whose manifest is cut off, by a full disk, counts as one never finished.
+        partial = path.with_name(path.name + ".new")
+        try:
+            partial.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            for attempt in range(5):
+                try:
+                    os.replace(partial, path)
+                    break
+                except PermissionError:  # on Windows, while a virus scanner or this app's own list reads either one
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.1 * (attempt + 1))
+        finally:
+            partial.unlink(missing_ok=True)
 
     @staticmethod
     def list_all() -> list[dict]:
@@ -131,12 +157,15 @@ class Archive:
             mine = self._connection()
             if mine.con is None:
                 con = sqlite3.connect(self.dir / "archive.db", check_same_thread=False)
-                con.row_factory = sqlite3.Row
-                version = con.execute("PRAGMA user_version").fetchone()[0] or 1  # version 1 wrote none
-                if version > ARCHIVE_FORMAT:
-                    con.close()
-                    raise ArchiveTooNew("This archive was made by a newer version of Unbubble. Update Unbubble to open it.")
-                con.create_function("attachment_type", 4, attachment_type, deterministic=True)
+                try:
+                    con.row_factory = sqlite3.Row
+                    version = con.execute("PRAGMA user_version").fetchone()[0] or 1  # version 1 wrote none
+                    if version > ARCHIVE_FORMAT:
+                        raise ArchiveTooNew("This archive was made by a newer version of Unbubble. Update Unbubble to open it.")
+                    con.create_function("attachment_type", 4, attachment_type, deterministic=True)
+                except BaseException:
+                    con.close()  # Windows can't delete or replace a file that stays open
+                    raise
                 self._version, mine.con = version, con
             return mine.con
 
@@ -257,14 +286,7 @@ class Archive:
                 "from_me_count": r["from_me_count"], "first_ts": r["first_ts"], "last_ts": r["last_ts"],
                 "last_preview": r["last_preview"],
             })
-        # Conversations without a date come last, whichever way the dates go; ties are always in the same order.
-        out.sort(key={
-            "recent": lambda t: (t["last_ts"] is None, -(t["last_ts"] or 0), t["id"]),
-            "oldest": lambda t: (t["first_ts"] is None, t["first_ts"] or 0, t["id"]),
-            "messages": lambda t: (-t["message_count"], t["id"]),
-            "name": lambda t: (not (k := [w for w, _, _ in query.tokens(t["title"])]), k, t["title"], t["id"]),
-        }[sort])
-        return out
+        return sorted(out, key=_ORDER[sort])
 
     def _thread_senders(self) -> dict[int, set[int]]:
         """Who ever wrote in each conversation."""
@@ -514,7 +536,7 @@ class Archive:
                 text = "Attachment" if files else f"[{p['app']}]" if p["app"] else ""
             parts = {x["part"]: x for x in (loads(p["parts"]) if v2 else None) or []}
             answered = parts.get(part)
-            if p["kind"] == "unsent":
+            if p["kind"] == "unsent" if v2 else p["is_unsent"] and not p["text"]:  # version 1: see below
                 state = "message_unsent"
             elif part is not None and (parts or part != 0 or "\ufffc" in (p["raw_text"] or "").strip("\ufffc")):
                 # Only a part was answered. Quoting the rest of the message would put words in the
@@ -653,7 +675,8 @@ class Archive:
             here = homes.get(m["id"]) or [m["thread_id"]]
             thread = next((t for t in here if t in (r.selection.threads or here)), here[0])
             marked = []
-            for name, values in search_index.searchable(m["text"], m["subject"], m["system_text"], m["edits"], files.get(m["id"])).items():
+            for name, values in search_index.searchable(m["text"], m["subject"], m["system_text"], m["edits"], files.get(m["id"]),
+                                                        m["parts"] if v2 else None, m["kind"]).items():
                 for value in values:
                     marks = query.spans(value, r.tree) if r.tree and name in r.selection.search_in else []
                     if marks or not r.tree:
@@ -751,8 +774,8 @@ class SelectedArchive(Archive):
         here = {r[0] for r in self.con.execute("SELECT id FROM temp.selected WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))}
         return set(ids) - here
 
-    def threads(self, *args: Any, **kwargs: Any) -> list[dict]:
-        found = super().threads(*args, **kwargs)
+    def threads(self, text: str = "", *, sort: str = "recent", with_attachments: bool = False, **kwargs: Any) -> list[dict]:
+        found = super().threads(text, sort=sort, with_attachments=with_attachments, **kwargs)
         if not self._picked:
             return [{**t, "left_out": 0} for t in found]
         only = set(self.selection.threads) if self.selection.threads is not None else None
@@ -760,9 +783,9 @@ class SelectedArchive(Archive):
         for t in found:
             if only is None or t["id"] in only:
                 now = self._selected_counts(t["id"])
-                if now["message_count"]:
+                if now["message_count"] and (now["attachment_count"] or not with_attachments):
                     out.append({**t, **now, "left_out": t["message_count"] - now["message_count"]})
-        return out
+        return sorted(out, key=_ORDER[sort])  # by the figures of what is selected, which are the ones shown
 
     def _selected_counts(self, thread_id: int) -> dict:
         """The same figures that importing stores for a whole conversation."""

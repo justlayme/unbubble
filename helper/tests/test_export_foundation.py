@@ -240,6 +240,30 @@ def test_archive_has_a_format_version(archive):
         Archive(name).threads()
 
 
+def test_the_manifest_is_always_whole_and_waits_for_whoever_reads_it(data_dir, monkeypatch):
+    """An archive without a readable manifest counts as unfinished, and is removed at the next start."""
+    from unbubble import archive as module
+
+    d = module.Archive.create("import", "x")
+    before, replace, refused = (d / "manifest.json").read_bytes(), os.replace, []
+
+    def busy(src, dst):
+        if len(refused) < times:
+            refused.append(dst)
+            raise PermissionError(13, "in use")  # what Windows says while a scanner reads it
+        replace(src, dst)
+
+    monkeypatch.setattr(module.os, "replace", busy)
+    monkeypatch.setattr(module.time, "sleep", lambda s: None)
+    times = 99
+    with pytest.raises(PermissionError):
+        module.Archive.finalize(d, messages=1)
+    assert {p.name: p.read_bytes() for p in d.iterdir()} == {"manifest.json": before}
+    times = len(refused) + 2
+    module.Archive.finalize(d, messages=1)
+    assert json.loads((d / "manifest.json").read_text(encoding="utf-8"))["messages"] == 1 and [p.name for p in d.iterdir()] == ["manifest.json"]
+
+
 V1_SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE people (id INTEGER PRIMARY KEY, key TEXT UNIQUE, name TEXT, addresses TEXT, is_contact INTEGER);
@@ -290,6 +314,29 @@ def test_older_archives_still_open_and_export(data_dir, tmp_path):
     assert a.messages(1, limit=2)["next_before"] and a.search("still") and a.locate(1, 2)["messages"]
     result = _export(a, tmp_path / "out", ["html", "pdf", "json", "csv"])
     assert not result.problems and (result.root / "PDF/Ana.pdf").exists()
+
+
+def test_a_reply_in_an_older_archive_quotes_what_the_message_still_shows(data_dir):
+    """Version 1 called a message unsent even when some of its text survived."""
+    from unbubble.archive import Archive
+
+    d = data_dir / "archives" / "20260101-000000-abcdef"
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text(json.dumps({"id": d.name, "source": "iphone", "label": "Old", "created": 1, "status": "ready"}))
+    con = sqlite3.connect(d / "archive.db")
+    con.executescript(V1_SCHEMA)
+    con.execute("INSERT INTO threads VALUES (1, 'p:k', 'Ana', 0, '[\"SMS\"]', '[]', 4, 0, 1000, 4000, 'x', 4)")
+    con.executemany("INSERT INTO messages VALUES (?,1,?,?,1,NULL,?,NULL,'SMS',?,NULL,NULL,NULL,?,NULL,?,0,NULL,NULL,0)", [
+        (1, "REST", 1000, "still here", "unsent", None, 1), (2, "GONE", 2000, None, "unsent", None, 1),
+        (3, "TO-REST", 3000, "a", "message", "REST", 0), (4, "TO-GONE", 4000, "b", "message", "GONE", 0)])
+    con.commit()
+    con.close()
+    a = Archive(d.name)
+    m = {x["guid"]: x for x in a.iter_thread(1)}
+    assert m["REST"]["kind"] == "message" and m["GONE"]["kind"] == "unsent"
+    assert (m["TO-REST"]["reply_to"]["text"], m["TO-REST"]["reply_to"]["part_state"]) == ("still here", None)
+    assert m["TO-GONE"]["reply_to"]["part_state"] == "message_unsent"
+    a.close()
 
 
 def test_screen_recordings_use_the_same_format(data_dir, tmp_path):

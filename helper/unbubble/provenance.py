@@ -96,11 +96,13 @@ class SourceFile:
     attachment_id: Optional[int] = None
 
 
-def hash_file(path: Path | str, copy_to: Optional[Path] = None) -> tuple[str, int]:
-    """(SHA-256, size) of what was read. With `copy_to`, those same bytes are also written there."""
+def hash_file(path: Path | str, copy_to: Optional[Path] = None, check_stop: Callable[[], None] = lambda: None) -> tuple[str, int]:
+    """(SHA-256, size) of what was read. With `copy_to`, those same bytes are also written there.
+    `check_stop` raises something when it isn't wanted any more."""
     digest, size = hashlib.sha256(), 0
     with open(path, "rb") as src, open(copy_to or os.devnull, "wb") as out:
         while chunk := src.read(1 << 20):
+            check_stop()
             digest.update(chunk)
             size += len(chunk)
             if copy_to:

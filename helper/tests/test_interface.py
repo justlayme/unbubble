@@ -566,3 +566,97 @@ def test_a_check_of_an_export_can_be_stopped(phone, tmp_path, monkeypatch):  # n
         assert (await call("export.verify", path=str(root)))["result"]["ok"]
 
     rpc_calls(scenario)
+
+
+def test_a_stopped_check_says_nothing_more_about_how_far_it_is(phone, tmp_path, monkeypatch):  # noqa: F811
+    """The page shows one check at a time, and would take that for the progress of the next one."""
+    import threading
+
+    from unbubble import record
+
+    root = export(talk(phone), tmp_path / "out", ExportOptions.from_dict({"formats": ["json", "evidence"]})).root
+    reading, go_on = threading.Event(), threading.Event()
+    real = record.verify
+
+    def stubborn(path, expect, progress, check_stop):
+        progress(0.1, "before")
+        reading.set()
+        go_on.wait(5)
+        progress(0.9, "after")
+        return real(path, expect, lambda f, m: None, check_stop)
+
+    monkeypatch.setattr(record, "verify", stubborn)
+
+    async def scenario(call, hub, replies):
+        check = asyncio.create_task(call("export.verify", path=str(root)))
+        await asyncio.to_thread(reading.wait, 5)
+        await call("export.verify_cancel")
+        go_on.set()
+        assert (await check)["error"]["code"] == "cancelled"
+        assert [r["data"]["message"] for r in replies if r.get("event") == "verify.progress"] == ["before"]
+
+    rpc_calls(scenario)
+
+
+@pytest.mark.parametrize("files, says", [
+    ([{"path": None, "sha256": "0" * 64}], "1 item that can't be used"), ([{"path": "a", "sha256": 1}, "x"], "2 items that can't be used"),
+    ({"a": 1}, "can't be read"), (None, "can't be read")])
+def test_a_second_list_that_makes_no_sense_is_a_finding_and_no_failure(phone, tmp_path, files, says):  # noqa: F811
+    from unbubble import record
+
+    root = export(talk(phone), tmp_path / "out", ExportOptions.from_dict({"formats": ["json", "evidence"]})).root
+    path = root / record.MANIFEST
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "files": files}), encoding="utf-8")
+    found = record.verify(root)
+    assert not found.ok and [c["path"] for c in found.changed] == [record.MANIFEST]
+    assert any(says in p for p in found.record_problems)
+
+
+def test_stopping_doesnt_wait_until_large_files_are_read(tmp_path):
+    """Each worker asks as well: otherwise whoever stops waits for the videos that four of them are reading."""
+    from unbubble import record
+
+    class Enough(Exception):
+        pass
+
+    size, asked = 8, 0
+    for n in range(4):
+        (tmp_path / f"{n}.mov").write_bytes(bytes(size << 20))
+
+    def stop() -> None:
+        nonlocal asked
+        asked += 1
+        if asked > 4:
+            raise Enough
+
+    with pytest.raises(Enough):
+        record.hash_files(tmp_path, [f"{n}.mov" for n in range(4)], check_stop=stop)
+    assert asked < 4 * size
+
+
+def test_a_correction_waits_for_the_index_that_is_being_made(data_dir, monkeypatch):  # noqa: F811
+    """The index keeps the archive open, and Windows doesn't replace a file that is open."""
+    from unbubble import recording, search_index
+    from unbubble.archive import Archive
+
+    d = Archive.create("screen_recording", "Sam (screen recording)")
+    data = {"title": "Sam", "is_group": False, "recorded_at": "2026-01-02T03:04", "messages": [{"text": "helo", "from_me": False, "sender": "Sam", "header": None}]}
+    (d / recording.SIDECAR).write_text(json.dumps(data), encoding="utf-8")
+    Archive.finalize(d, **recording._write_db(d, data))
+    real, indexing = recording.update_archive, []
+
+    def update(directory, **kw):
+        indexing.append(search_index.lock(directory).locked())
+        return real(directory, **kw)
+
+    monkeypatch.setattr(recording, "update_archive", update)
+
+    async def scenario(call, hub, replies):
+        with search_index.lock(d):  # as `search_index.ensure` holds it
+            correct = asyncio.create_task(call("recording.update", archive_id=d.name, edits={"0": "hello"}))
+            await asyncio.sleep(0.3)
+            assert indexing == []
+        assert "result" in await correct and indexing == [True]
+        assert [h["id"] for h in (await call("archive.search", archive_id=d.name, query="hello"))["result"]] == [1]
+
+    rpc_calls(scenario)

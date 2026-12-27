@@ -81,8 +81,10 @@ class ContactBook:
                     read[0].note = " ".join(x for x in (read[0].note, f"It couldn't be read completely, so names may be missing: {e}") if x)
                 self.sources += read
         except (OSError, sqlite3.DatabaseError) as e:
+            # Python adds the path to what the system says, and the record can be asked to leave folders out.
+            why = e.strerror or type(e).__name__ if isinstance(e, OSError) else e
             self.sources.append(provenance.SourceFile("contacts_database", provenance.source_name(db), note=(
-                f"It couldn't be read, so its names are missing: {e}")))
+                f"It couldn't be read, so its names are missing: {why}")))
 
     # ---- loaders ---------------------------------------------------------------------------
 

@@ -17,6 +17,7 @@ import argparse
 import getpass
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any, NoReturn, Optional
@@ -137,28 +138,32 @@ def _settings_help() -> str:
 
 
 def run(args: argparse.Namespace) -> int:
-    from .archive import Archive, ArchiveTooNew
+    from .archive import Archive, ArchiveTooNew, is_damaged
 
     as_json = args.json
     if args.cmd == "verify":  # needs no archive, so the other side can use it too
         return _verify(args)
+    archive = None
     try:
-        archive = Archive(args.archive)
-        archive.con  # noqa: B018 - opening checks the version
-    except ArchiveTooNew as e:
-        _fail(as_json, "archive_too_new", str(e), NO_ARCHIVE)
-    except (FileNotFoundError, ValueError) as e:
-        _fail(as_json, "not_found", str(e), NO_ARCHIVE)
-    try:
+        try:
+            archive = Archive(args.archive)
+            archive.con  # noqa: B018 - opening checks the version
+        except ArchiveTooNew as e:
+            _fail(as_json, "archive_too_new", str(e), NO_ARCHIVE)
+        except (FileNotFoundError, ValueError) as e:
+            _fail(as_json, "not_found", str(e), NO_ARCHIVE)
         return {"export": _export, "search": _search, "conversations": _conversations, "numbers": _numbers}[args.cmd](archive, args)
     except NothingSelected as e:
         _fail(as_json, "nothing_selected", e.message, NOTHING)
     except OptionsError as e:
         _fail(as_json, "bad_query" if isinstance(e, QueryError) else "bad_selection" if isinstance(e, SelectionError) else "bad_options", e.message, BAD_OPTIONS, e.where)
     except Exception as e:
+        if isinstance(e, sqlite3.DatabaseError) and is_damaged(e):
+            _fail(as_json, "archive_damaged", f"The copy of these messages on this computer is damaged ({e})", FAILED)
         _fail(as_json, "failed", f"{type(e).__name__}: {e}", FAILED)
     finally:
-        archive.close()
+        if archive:
+            archive.close()
 
 
 # ---- from words to options ----------------------------------------------------------------------
@@ -248,15 +253,21 @@ def _export_options(archive: Any, args: argparse.Namespace) -> Any:
                 raise OptionsError(f"{exporter!r} isn't a format", "--set")
             if any(s["secret"] and s["name"] == setting for s in exporters()[exporter].settings.describe()):
                 raise OptionsError(f"other programs can see what is typed on a command line. {_how_secret(exporter, setting)}", f"settings.{exporter}.{setting}")
+            if not isinstance(blocks.setdefault(exporter, {}), dict):
+                raise OptionsError(f"must be a group of settings, not {blocks[exporter]!r}", f"settings.{exporter}")
             try:
-                blocks.setdefault(exporter, {})[setting] = exporters()[exporter].settings.read_text(setting, value)
+                blocks[exporter][setting] = exporters()[exporter].settings.read_text(setting, value)
             except OptionsError as e:
                 raise e.inside(f"settings.{exporter}") from None
         data["settings"] = blocks
-    if isinstance(data["formats"], list) and isinstance(data.get("settings", {}), dict):
+    blocks = data.get("settings", {})
+    if isinstance(data["formats"], list) and isinstance(blocks, dict):
         for name in data["formats"]:
-            if name in exporters() and (found := _secrets(exporters()[name], data.get("settings", {}).get(name), args.json)):
-                data["settings"] = {**data.get("settings", {}), name: {**(data.get("settings", {}).get(name) or {}), **found}}
+            if not isinstance(name, str) or name not in exporters() or not isinstance(blocks.get(name, {}), dict):
+                continue  # `from_dict` says what is wrong with it
+            if found := _secrets(exporters()[name], blocks.get(name), args.json):
+                blocks = {**blocks, name: {**blocks.get(name, {}), **found}}
+        data["settings"] = blocks
     return ExportOptions.from_dict(data)
 
 

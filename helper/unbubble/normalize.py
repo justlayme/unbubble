@@ -211,10 +211,14 @@ class _SummaryInfo:
     readable: bool = True
 
 
-def _part_numbers(value: object) -> list[int]:
+def _part_numbers(value: object) -> tuple[list[int], bool]:
+    """(the parts it names, whether all of it could be read). None is a list that isn't there."""
+    if value is None:
+        return [], True
     if not isinstance(value, (list, tuple, dict)):
-        return []
-    return sorted({int(v) for v in value if isinstance(v, int) or (isinstance(v, str) and v.isdigit())})
+        return [], False
+    numbers = [v for v in value if isinstance(v, int) or (isinstance(v, str) and v.isdecimal())]
+    return sorted({int(v) for v in numbers}), len(numbers) == len(value)
 
 
 def _read_summary_info(blob: Optional[bytes]) -> _SummaryInfo:
@@ -228,14 +232,17 @@ def _read_summary_info(blob: Optional[bytes]) -> _SummaryInfo:
     if not isinstance(info, dict):
         out.readable = False
         return out
-    history = info.get("ec")
-    for key, versions in history.items() if isinstance(history, dict) else ():
-        if not str(key).isdigit() or not isinstance(versions, list):
+    history = info.get("ec", {})
+    if not isinstance(history, dict):
+        out.readable, history = False, {}
+    for key, versions in history.items():
+        if not str(key).isdecimal() or not isinstance(versions, list):
             out.readable = False
             continue
         found = []
         for version in versions:
-            version = version if isinstance(version, dict) else {}
+            if not isinstance(version, dict):
+                out.readable, version = False, {}
             text, damaged = decode_raw(version.get("t") if isinstance(version.get("t"), bytes) else None)
             when = version.get("d")
             entry = {"part": int(key), "text": without_placeholders(text) if text is not None else None,
@@ -248,8 +255,9 @@ def _read_summary_info(blob: Optional[bytes]) -> _SummaryInfo:
         if all(v["ts"] is not None for v in found):
             found.sort(key=lambda v: v["ts"])
         out.edits[int(key)] = found
-    out.retracted = _part_numbers(info.get("rp"))
-    out.failed_retractions = _part_numbers(info.get("rdfp"))
+    out.retracted, whole = _part_numbers(info.get("rp"))
+    out.failed_retractions, also_whole = _part_numbers(info.get("rdfp"))
+    out.readable = out.readable and whole and also_whole
     return out
 
 

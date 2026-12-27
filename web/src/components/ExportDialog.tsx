@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { HelperError, type ExportFormat, type ExportPlan, type OptionsCatalog, type Selection, type Thread } from "../connect/protocol";
 import { explain, type Explanation } from "../copy";
 import {
-  applies, formatInfo, isCase, isUsual, limits, NO_FILTER, purposeOf, PurposeMemory, recall, remember, rememberedFolder, settingValue, toOptions,
+  applies, asksForCase, formatInfo, isUsual, limits, NO_FILTER, purposeOf, PurposeMemory, recall, recallFor, remember, rememberedFolder, settingValue, toOptions,
   toSelection, usualAgain, withSetting, type Choices, type Filter,
 } from "../exportChoices";
 import { CASE_SETTINGS, nameOf, SETTING_GROUPS } from "../exportCopy";
@@ -43,6 +43,7 @@ interface Draft {
   choices: Choices;
   scope: Scope;
   filter: Filter;
+  folder: string;
 }
 
 interface Wrong {
@@ -147,8 +148,8 @@ function Choose({ startWith, archiveId, catalog, facets, current, threads, picke
   const status = useConnectStatus();
   const wide = useMedia(WIDE);
   const [earlier] = useState(() => (job.name === "failed" || job.name === "stopped" ? draft.current : null));
-  const [choices, setChoices] = useState<Choices>(() => earlier?.choices ?? recall(catalog));
-  const [purposes] = useState(() => new PurposeMemory());
+  const [choices, setChoices] = useState<Choices>(() => earlier?.choices ?? recallFor(catalog, startWith.filter));
+  const [purposes] = useState(() => new PurposeMemory(startWith.filter));
   const [scope, setScope] = useState<Scope>(earlier?.scope ?? startWith.scope);
   const [filter, setFilter] = useState<Filter>(earlier?.filter ?? startWith.filter);
   const [moreFilters, setMoreFilters] = useState(() => limits({ ...filter, start: "", end: "" }) > 0);
@@ -162,7 +163,12 @@ function Choose({ startWith, archiveId, catalog, facets, current, threads, picke
   }, [scope, filter, current, pickedThreads, pickedMessages]);
   const options = useMemo(() => toOptions(catalog, choices, selection), [catalog, choices, selection]);
   const { plan, wrong, busy } = usePlan(archiveId, options);
-  const dest = useDestination(status.state === "connected" ? status.hello.export_dir : "");
+  const dest = useDestination(status.state === "connected" ? status.hello.export_dir : "", earlier?.folder);
+  // The dates came from the library, so the time zone of last time was put aside: see `recallFor`.
+  const usualZone = useMemo(
+    () => ((startWith.filter.start || startWith.filter.end) ? recall(catalog, choices.purpose).time_zone : null),
+    [catalog, choices.purpose, startWith.filter],
+  );
 
   const has = (f: ExportFormat) => choices.formats.includes(f);
   const changed = !isUsual(catalog, choices);
@@ -182,20 +188,24 @@ function Choose({ startWith, archiveId, catalog, facets, current, threads, picke
     );
   };
 
+  const nothing = plan?.messages === 0;
+  // What is counted has to be what is saved, so there is no saving before the count for these very options is there.
+  const ready = Boolean(plan) && !busy && !wrong && !nothing;
+
   async function start() {
+    if (!ready) return;
     setRefused(null);
     try {
       await getClient().call("export.start", { archive_id: archiveId, options, ...(dest.path && { destination: dest.path }) });
-      remember(choices, dest.path);
-      draft.current = { choices, scope, filter };
+      remember(choices, dest.path, startWith.filter);
+      draft.current = { choices, scope, filter, folder: dest.path };
       onJob({ name: "running", fraction: 0, message: "Preparing", stopping: false });
     } catch (e) {
       if (e instanceof HelperError) setRefused(explain(e.code, e.data.hint, e.message));
     }
   }
 
-  const nothing = plan?.messages === 0;
-  const caseFields = has("evidence") || isCase(choices.purpose)
+  const caseFields = asksForCase(choices)
     ? CASE_SETTINGS.map((s) => s.split(".") as [ExportFormat, string]).filter(([f]) => has(f)).map(([f, name]) => field(f, name)).filter(Boolean)
     : [];
   const preview = has("pdf") && plan && !nothing && !wrong && (
@@ -267,6 +277,9 @@ function Choose({ startWith, archiveId, catalog, facets, current, threads, picke
             {scope !== "messages" && (
               <>
                 <DateFields filter={filter} onChange={setFilter} error={wrong && { where: wrong.where.replace("selection.", ""), message: wrong.message }} />
+                {usualZone && !choices.time_zone && (filter.start || filter.end) && (
+                  <p className="hint">These are days and times of this computer's time zone, as in your search. Last time you saved in {usualZone}. You can choose that under Advanced.</p>
+                )}
                 <details className="more" open={moreFilters} onToggle={(e) => setMoreFilters(e.currentTarget.open)}>
                   <summary>
                     People, words and attachments <Badge n={limits({ ...filter, start: "", end: "" })} />
@@ -417,8 +430,8 @@ function Choose({ startWith, archiveId, catalog, facets, current, threads, picke
           <button type="button" className="btn btn-quiet" onClick={close}>
             Cancel
           </button>
-          <button className="btn btn-primary" disabled={Boolean(wrong) || nothing || choices.formats.length === 0}>
-            {plan && !nothing && !wrong ? `Save ${count(plan.messages, "message")}` : "Save"}
+          <button className="btn btn-primary" disabled={!ready || choices.formats.length === 0}>
+            {busy ? "Counting…" : ready && plan ? `Save ${count(plan.messages, "message")}` : "Save"}
           </button>
         </div>
       </footer>
@@ -443,25 +456,26 @@ function zones(chosen: string | null): string[] {
   return chosen && !allZones.includes(chosen) ? [chosen, ...allZones] : allZones;
 }
 
-/** Counts what an export with these options would save, and finds out whether they fit together. */
+/** Counts what an export with these options would save, and finds out whether they fit together. While `busy`, the
+ *  answer is still that to the options before. */
 function usePlan(archiveId: string, options: object): { plan: ExportPlan | null; wrong: Wrong | null; busy: boolean } {
-  const [state, setState] = useState<{ plan: ExportPlan | null; wrong: Wrong | null; busy: boolean }>({ plan: null, wrong: null, busy: true });
+  const [state, setState] = useState<{ plan: ExportPlan | null; wrong: Wrong | null; answers: string | null }>({ plan: null, wrong: null, answers: null });
   const wanted = JSON.stringify(options);
+  const question = `${archiveId} ${wanted}`;
   useEffect(() => {
     let alive = true; // an answer to an earlier question must not replace a later one
-    setState((s) => ({ ...s, busy: true }));
     const id = setTimeout(() => {
       getClient()
         .call("export.preview", { archive_id: archiveId, options: JSON.parse(wanted) })
         .then(
-          (plan) => alive && setState({ plan, wrong: null, busy: false }),
+          (plan) => alive && setState({ plan, wrong: null, answers: question }),
           (e) => {
             if (!alive) return;
             const err = e instanceof HelperError ? e : new HelperError({ code: "internal", message: String(e) });
             const where = String(err.data.where ?? "");
             const name = nameOf(where);
             const explanation = explain(err.code, undefined, name ? `${name}: ${err.message}` : err.message);
-            setState({ plan: null, wrong: { where, message: err.message, explanation }, busy: false });
+            setState({ plan: null, wrong: { where, message: err.message, explanation }, answers: question });
           },
         );
     }, 250);
@@ -469,8 +483,8 @@ function usePlan(archiveId: string, options: object): { plan: ExportPlan | null;
       alive = false;
       clearTimeout(id);
     };
-  }, [archiveId, wanted]);
-  return state;
+  }, [archiveId, wanted, question]);
+  return { plan: state.plan, wrong: state.wrong, busy: state.answers !== question };
 }
 
 function Summary({ plan, wrong, busy, choices, catalog }: { plan: ExportPlan | null; wrong: Wrong | null; busy: boolean; choices: Choices; catalog: OptionsCatalog }) {
@@ -516,8 +530,9 @@ interface Dest {
   choose: () => void;
 }
 
-function useDestination(defaultDir: string): Dest {
-  const [found, setFound] = useState({ path: rememberedFolder() ?? defaultDir, cloud: false, free: null as number | null, exists: true });
+/** `chosen`: the folder of an export that didn't finish, to go on from. */
+function useDestination(defaultDir: string, chosen?: string): Dest {
+  const [found, setFound] = useState({ path: chosen ?? rememberedFolder() ?? defaultDir, cloud: false, free: null as number | null, exists: true });
   const path = found.path || defaultDir;
   useEffect(() => {
     if (!path) return;

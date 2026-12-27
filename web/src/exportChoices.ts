@@ -123,21 +123,53 @@ function merged(...all: Settings[]): Settings {
   return out;
 }
 
-/** Purposes that are about a case, and so ask for its details. */
-export const isCase = (purpose: string) => purpose === "court" || purpose === "ediscovery";
+/** What a search in the library limits an export to. `typed` is what is in the search box and `answer` what the
+ *  helper said to exactly that, if it has. The box finds conversations by name too: words that no message has, but the
+ *  name of a conversation does (`names`), aren't there to choose messages by. Everything else stays, also when it finds
+ *  nothing: without it, the export would hold every message. */
+export function searchToSave(typed: string, answer: { total: number; search?: string | null } | null, names: boolean): string {
+  if (!typed) return "";
+  if (!answer) return typed;
+  return answer.total === 0 && names ? "" : (answer.search ?? typed);
+}
+
+/** The usual start of an export of what was found in the library. A day there is a day of this computer's time zone, so
+ *  another one that is remembered would save other messages than were found. */
+export function recallFor(catalog: OptionsCatalog, filter: Pick<Filter, "start" | "end">, name?: string): Choices {
+  const c = recall(catalog, name);
+  return filter.start || filter.end ? { ...c, time_zone: null } : c;
+}
+
+/** Whether these choices ask for the details of a case: a purpose that is about one, or any other with an evidence record. */
+export const asksForCase = (c: Pick<Choices, "purpose" | "formats">) => c.purpose === "court" || c.purpose === "ediscovery" || c.formats.includes("evidence");
+
+/** `settings` without those that `others` has. */
+function without(settings: Settings, others: Settings): Settings {
+  const out: Settings = {};
+  for (const [f, values] of Object.entries(settings) as [ExportFormat, Values][]) {
+    out[f] = Object.fromEntries(Object.entries(values).filter(([name]) => !(name in (others[f] ?? {}))));
+  }
+  return out;
+}
 
 /** What was chosen and typed for each purpose while the dialog is open, so that looking at another one loses
  *  nothing. It lives in memory only: see `remember` for what is kept. */
 export class PurposeMemory {
   private readonly chosen = new Map<string, Choices>();
   private typed: Settings = {};
+  /** Those that came along to the purpose shown now: one of them that isn't there any more was cleared. */
+  private brought: Settings = {};
+
+  /** `found`: what the dialog was opened with, see `recallFor`. */
+  constructor(private readonly found: Pick<Filter, "start" | "end"> = NO_FILTER) {}
 
   /** Go from one purpose to another. The details of a case come along to every purpose that asks for them. */
   switch(catalog: OptionsCatalog, from: Choices, to: string): Choices {
     this.chosen.set(from.purpose, from);
-    if (isCase(from.purpose)) this.typed = caseDetails(from.settings, true);
-    const next = this.chosen.get(to) ?? recall(catalog, to);
-    return isCase(to) ? { ...next, settings: merged(caseDetails(next.settings, false), this.typed) } : next;
+    if (asksForCase(from)) this.typed = merged(without(this.typed, this.brought), caseDetails(from.settings, true));
+    const next = this.chosen.get(to) ?? recallFor(catalog, this.found, to);
+    this.brought = asksForCase(next) ? this.typed : {};
+    return asksForCase(next) ? { ...next, settings: merged(caseDetails(next.settings, false), this.typed) } : next;
   }
 }
 
@@ -226,14 +258,16 @@ export function recall(catalog: OptionsCatalog, name?: string): Choices {
   };
 }
 
-/** Never the messages, dates or people chosen, nor what belongs to one case (NOT_REMEMBERED). */
-export function remember(c: Choices, folder?: string): void {
+/** Never the messages, dates or people chosen, nor what belongs to one case (NOT_REMEMBERED). With the dates of a search
+ *  (`found`), the usual time zone was only put aside, so that stays remembered too. */
+export function remember(c: Choices, folder?: string, found: Pick<Filter, "start" | "end"> = NO_FILTER): void {
   const settings = caseDetails(c.settings, false);
   const saved = read();
+  const aside = found.start || found.end ? saved.choices?.[c.purpose]?.time_zone : null;
   try {
     localStorage.setItem(KEY, JSON.stringify({
       purpose: c.purpose,
-      choices: { ...saved.choices, [c.purpose]: { ...c, settings } },
+      choices: { ...saved.choices, [c.purpose]: { ...c, settings, time_zone: c.time_zone ?? aside ?? null } },
       ...(HOST === "app" && (folder ?? saved.folder) && { folder: folder ?? saved.folder }),
     } satisfies Remembered));
   } catch {

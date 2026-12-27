@@ -92,7 +92,7 @@ class Selection(Block):
                     raise SelectionError(e.message, name) from None
         if self.start and self.end:
             (first, _), (last, lasts) = parse_when(self.start), parse_when(self.end)
-            if first >= last + lasts:
+            if first - last >= lasts:  # a sum could be after the last day that there is, 9999-12-31
                 raise SelectionError("The first date is after the last one")
         for person in self.people or ():
             if isinstance(person, str) and person != "me":
@@ -182,10 +182,13 @@ def resolve(archive: "Archive", s: Selection, clock: Clock, tree: Any = None) ->
     if s.messages is not None:
         known(s.messages, "messages", "messages", "messages", "messages")
         out.add("messages", "m.id IN (SELECT value FROM json_each(?))", json.dumps(s.messages))
+    where = "start"
     try:
-        out.first, out.last = clock.bounds(s.start, s.end)
+        out.first = clock.bounds(s.start, None)[0]
+        where = "end"
+        out.last = clock.bounds(None, s.end)[1]
     except OptionsError as e:
-        raise SelectionError(e.message, "start" if s.start else "end") from None
+        raise SelectionError(e.message, where) from None
     if ends := [(sql, ts) for sql, ts in (("m.ts >= ?", out.first), ("m.ts <= ?", out.last)) if ts is not None]:
         out.add("dates", f"({' AND '.join(sql for sql, _ in ends)})", *(ts for _, ts in ends), unknown="m.ts IS NULL")
     if s.people is not None:
