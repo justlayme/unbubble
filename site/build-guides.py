@@ -7,7 +7,7 @@ tutorials.py       the four long message guides
 compare_pages.py   the comparison pages
 appstore.py        App Store links with campaign tokens, version facts, the rating line
 content_dates.py   the date each page's own words last changed"""
-import html, json, datetime, pathlib, re
+import html, json, datetime, pathlib, re, sys
 import appstore, compare_pages as cmp, content_dates, tutorials
 from appstore import APP_URL, SOURCE, WINDOWS, day, store
 from tutorials import fig, img, pair, SHOTS
@@ -410,7 +410,8 @@ for _page in PAGES:
     _page["body"] = list(_page.get("body", [])) + list(_more.get("body", []))
     _page["faq"] = list(_page["faq"]) + list(_more.get("faq", []))
 
-# Lect lives in a private repository; its guides join only when linked here.
+# Lect lives in a private repository; its guides join only when linked here. A build without them
+# would take three live pages out of the sitemap and llms-full.txt, so it has to be asked for.
 try:
     import lect_guides
     for _page in lect_guides.PAGES:
@@ -420,7 +421,8 @@ try:
     PAGES = PAGES + lect_guides.PAGES
     LECT_SLUGS.update(page['slug'] for page in lect_guides.PAGES)
 except ImportError:
-    pass
+    if "--without-lect" not in sys.argv:
+        sys.exit("lect_guides.py is not linked here (see .gitignore). Link it, or pass --without-lect for a build that is not published.")
 by_slug = {p["slug"]: p for p in PAGES}
 CMP_ALL = [cmp.BEST_PDF] + cmp.COMPARE
 _names = {**{p["slug"]: p["title"].split(" | ")[0] for p in PAGES}, **{c["slug"]: c["title"].split(": ")[0] for c in CMP_ALL}, "compare": "All exporters in one table"}
@@ -544,7 +546,7 @@ def glance_html(slug):
     rows = "".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in GLANCE)
     rows += f'<dt>App Store</dt><dd><a href="{esc(store(slug))}">Unbubble: Export Text Messages</a></dd>'
     rows += f'<dt>Source code</dt><dd><a href="{SOURCE}">github.com/justlayme/unbubble</a>, GPL-3.0</dd>'
-    rows += f'<dt>Windows</dt><dd><a href="{WINDOWS}">Free app for Windows 10 and 11</a>, version {appstore.WINDOWS_VERSION}. It reads every conversation over USB, group chats included. There is no Mac app.</dd>'
+    rows += f'<dt>Windows</dt><dd><a href="{WINDOWS}">Free app for Windows 10 and 11</a>, version {appstore.WINDOWS_VERSION}. It reads every conversation over USB, group chats included, and saves PDF, Excel, CSV, text or RSMF. There is no Mac app.</dd>'
     return f'<section class="glance"><h2>Unbubble at a glance</h2><dl>{rows}</dl></section>'
 
 HUB_FAQ = [("Which guide should I start with?", "If your messages are on an iPhone, start with how to export text messages from iPhone. For Apple Notes, start with how to export all Apple Notes at once."),
@@ -733,7 +735,7 @@ def md_steps(steps):
     return "\n".join(f"{i + 1}. " + (f"{n}. " if n else "") + t for i, (n, t, _) in enumerate(map(step_parts, steps)))
 FACTS = [f"App Store: {store('llms')}", f"Source code: {SOURCE} (GPL-3.0)", f"Requires iOS or iPadOS {appstore.MIN_IOS} or later; iPhone and iPad.",
          f"Current version: {appstore.VERSION}, {appstore.VERSION_DATE}.",
-         f"Windows app: {WINDOWS} (free, open source, Windows 10 and 11, version {appstore.WINDOWS_VERSION}, {appstore.WINDOWS_DATE}). There is no Mac app."]
+         f"Windows app: {WINDOWS} (free, open source, Windows 10 and 11, version {appstore.WINDOWS_VERSION}, {appstore.WINDOWS_DATE}). It reads every conversation over USB, group chats included; saves PDF, Excel, CSV, text, HTML, JSON or RSMF; filters by date, sender and more; and can add a SHA-256 evidence record that it checks later. There is no Mac app."]
 full = ["# Unbubble: full text", "> Every guide and comparison on unbubble.my in one file. The short index is https://unbubble.my/llms.txt.",
         "\n".join("- " + f for f in FACTS),
         "## What Unbubble is", md_faq(HOME_FAQ), "Get Unbubble for iPhone (free): " + store("llms")]

@@ -15,7 +15,7 @@ WINDOWS = "https://github.com/justlayme/unbubble/releases/latest"
 # What the App Store serves today. Change these with a release.
 VERSION, VERSION_DATE, MIN_IOS = "1.3.2", "2026-12-24", "26"
 # What GitHub Releases serves today: Windows only, no Mac build.
-WINDOWS_VERSION, WINDOWS_DATE = "1.2.0", "2026-10-17"
+WINDOWS_VERSION, WINDOWS_DATE = "1.3.0", "2026-12-27"
 
 # Custom product pages whose screenshots match the guide the visitor came from.
 PRODUCT_PAGES = {

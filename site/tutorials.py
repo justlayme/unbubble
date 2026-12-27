@@ -198,7 +198,7 @@ TUTORIALS = [
       ("Every way to export iPhone texts, compared",
        table(["Method", "Runs on", "Conversations", "Files you get", "Cost"], [
            ["Unbubble", "iPhone or iPad, iOS 26 or later", "One at a time, with one other person", "PDF, CSV, ZIP with attachments", "Free, open source"],
-           [f'<a href="{WINDOWS}">Unbubble for Windows</a>', "Windows 10 or 11, USB cable", "All, group chats included", "PDF, HTML, CSV, JSON", "Free, open source"],
+           [f'<a href="{WINDOWS}">Unbubble for Windows</a>', "Windows 10 or 11, USB cable", "All, group chats included", "PDF, Excel, CSV, text, HTML, JSON, RSMF", "Free, open source"],
            ['<a href="/unbubble-vs-textport">TextPort</a>', "iPhone, Mac or Windows", "One or more on iPhone; all on a computer", "PDF, CSV, text", "Computer apps free; iPhone app needs a subscription to export"],
            ['<a href="/unbubble-vs-imessage-exporter">imessage-exporter</a>', "Mac, Linux or Windows command line", "All, group chats included", "HTML or text", "Free, open source"],
            ['<a href="/unbubble-vs-imazing">iMazing</a>', "Mac or Windows", "All", "PDF, Excel, CSV, text", "Yearly subscription; the trial exports 25 messages"],

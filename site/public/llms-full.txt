@@ -6,7 +6,7 @@
 - Source code: https://github.com/justlayme/unbubble (GPL-3.0)
 - Requires iOS or iPadOS 26 or later; iPhone and iPad.
 - Current version: 1.3.2, 2026-12-24.
-- Windows app: https://github.com/justlayme/unbubble/releases/latest (free, open source, Windows 10 and 11, version 1.2.0, 2026-10-17). There is no Mac app.
+- Windows app: https://github.com/justlayme/unbubble/releases/latest (free, open source, Windows 10 and 11, version 1.3.0, 2026-12-27). It reads every conversation over USB, group chats included; saves PDF, Excel, CSV, text, HTML, JSON or RSMF; filters by date, sender and more; and can add a SHA-256 evidence record that it checks later. There is no Mac app.
 
 ## What Unbubble is
 
@@ -53,7 +53,7 @@ Messages on the iPhone has no Export button. With only the phone, use Unbubble: 
 | Method | Runs on | Conversations | Files you get | Cost |
 | --- | --- | --- | --- | --- |
 | Unbubble | iPhone or iPad, iOS 26 or later | One at a time, with one other person | PDF, CSV, ZIP with attachments | Free, open source |
-| Unbubble for Windows | Windows 10 or 11, USB cable | All, group chats included | PDF, HTML, CSV, JSON | Free, open source |
+| Unbubble for Windows | Windows 10 or 11, USB cable | All, group chats included | PDF, Excel, CSV, text, HTML, JSON, RSMF | Free, open source |
 | TextPort | iPhone, Mac or Windows | One or more on iPhone; all on a computer | PDF, CSV, text | Computer apps free; iPhone app needs a subscription to export |
 | imessage-exporter | Mac, Linux or Windows command line | All, group chats included | HTML or text | Free, open source |
 | iMazing | Mac or Windows | All | PDF, Excel, CSV, text | Yearly subscription; the trial exports 25 messages |
@@ -89,7 +89,7 @@ The Files app is the simplest place to keep it. Save the PDF or CSV to On My iPh
 ### How to get text messages from an iPhone to a computer
 For one conversation, export it on the phone and send the file across. AirDrop works for a Mac; for a PC, use iCloud Drive or email.
 
-For everything on the phone, a computer is quicker. The free [Unbubble app for Windows](https://github.com/justlayme/unbubble/releases/latest) (version 1.2.0, October 17, 2026) reads the messages over a USB cable, group chats included, and keeps only messages and contacts from what the phone sends. The first run takes about as long as an iPhone backup. There is no Unbubble app for Mac; on a Mac, TextPort for Mac and imessage-exporter are both free.
+For everything on the phone, a computer is quicker. The free [Unbubble app for Windows](https://github.com/justlayme/unbubble/releases/latest) (version 1.3.0, December 27, 2026) reads the messages over a USB cable, group chats included, and keeps only messages and contacts from what the phone sends. The first run takes about as long as an iPhone backup. There is no Unbubble app for Mac; on a Mac, TextPort for Mac and imessage-exporter are both free.
 
 ### What an export does not include
 - Messages that have been deleted from the phone.
@@ -739,13 +739,13 @@ Both apps turn an iPhone conversation into a PDF or a spreadsheet on the phone i
 | --- | --- | --- |
 | Runs on | iPhone or iPad with iOS 26 or later. No Mac, PC, cable or backup. | iPhone or iPad app, plus separate apps for Mac and Windows |
 | Price on iPhone | Free. No subscription, account or paid unlock. | Free to download, and the first 3 conversations import free. Its App Store page says exporting needs a weekly, monthly or annual subscription |
-| Price on a computer | Free, open-source app for Windows 10 and 11 (version 1.2.0, October 17, 2026). No Mac app | TextPort for Mac and Windows are free and export the whole iMessage and SMS history |
+| Price on a computer | Free, open-source app for Windows 10 and 11 (version 1.3.0, December 27, 2026): PDF, Excel, CSV, text and RSMF. No Mac app | TextPort for Mac and Windows are free and export the whole iMessage and SMS history |
 | iOS needed to read Messages | iOS 26 or later | iOS 26.4 or later for its Shortcut import; the app itself installs on iOS 16 |
 | Chat apps | iMessage and SMS | iMessage, SMS, WhatsApp, Messenger, Instagram DMs, Telegram, Signal and others |
 | Group chats | Not on the iPhone. Yes in the Windows app | Yes, with a name on every message |
 | Formats | PDF (cover page, numbered messages and pages, dates, senders, photos in place), CSV, CSV with attachments (ZIP) | PDF, CSV, plain text |
 | PDF layout | A cover page, then a numbered transcript grouped by day | Chat bubbles, or a numbered transcript with photos at the end |
-| Fingerprint of the export | SHA-256 of the matching CSV, on the cover | None mentioned on the pages we read |
+| Fingerprint of the export | SHA-256 of the matching CSV, on the cover. The Windows app can add one for every file, and check them later | None mentioned on the pages we read |
 | Source code | Open source, GPL-3.0 | Not published that we could find |
 
 ### Choose TextPort if
@@ -811,15 +811,15 @@ iMazing is a full iPhone manager for Mac and PC that reads messages from a devic
 | Price | Free. No subscription, account or paid unlock. | Yearly subscription (Personal or Business). The free trial exports up to 25 messages |
 | Formats | PDF (cover page, numbered messages and pages, dates, senders, photos in place), CSV, CSV with attachments (ZIP) | PDF, Excel, CSV, text, attachments; RSMF and signed PDFs with a Business subscription |
 | What it reads | The conversation you pick, through an Apple Shortcut you approve | A full or messages-only backup of the device, including older backup snapshots |
-| On a computer | Free, open-source app for Windows 10 and 11 (version 1.2.0, October 17, 2026). No Mac app | Mac and Windows |
+| On a computer | Free, open-source app for Windows 10 and 11 (version 1.3.0, December 27, 2026): PDF, Excel, CSV, text and RSMF. No Mac app | Mac and Windows |
 | Many conversations | One at a time on the iPhone; all of them, with group chats, in the Windows app | Several conversations in one export, appended to one spreadsheet if you like |
 | Source code | Open source, GPL-3.0 | Closed source |
 
 ### Choose iMazing if
-You have a computer, need many conversations or group chats in one go, want older backup snapshots, or need RSMF for e-discovery.
+You have a Mac and need many conversations or group chats in one go, want older backup snapshots, or want one program that manages the whole iPhone.
 
 ### Choose Unbubble if
-You only have your iPhone, need one conversation, and don't want to pay for a year of software to get it. On a Windows PC, the free Unbubble app reads every conversation over USB.
+You only have your iPhone, need one conversation, and don't want to pay for a year of software to get it. On a Windows PC, the free Unbubble app reads every conversation over USB and saves PDF, Excel, CSV or RSMF.
 
 ### Time to first file
 iMazing's own guide says the first backup can take 30 minutes or more before messages can be browsed. Unbubble collects one conversation on the phone; long threads take a while, but there is no backup to make first.
@@ -850,7 +850,7 @@ Decipher TextMessage has printed iPhone texts for court for years, from a backup
 | Price | Free. No subscription, account or paid unlock. | $29.99 one time for two iPhones or iPads, free trial, no subscription |
 | Formats | PDF (cover page, numbered messages and pages, dates, senders, photos in place), CSV, CSV with attachments (ZIP) | PDF with attachments, CSV, plain text |
 | What it reads | The conversation you pick, through an Apple Shortcut you approve | An iPhone backup, or Messages on a Mac |
-| On a computer | Free, open-source app for Windows 10 and 11 (version 1.2.0, October 17, 2026). No Mac app | Mac and Windows |
+| On a computer | Free, open-source app for Windows 10 and 11 (version 1.3.0, December 27, 2026): PDF, Excel, CSV, text and RSMF. No Mac app | Mac and Windows |
 | Deleted messages | Exports what is in the conversation now | Says it can recover some deleted messages from a backup |
 | Source code | Open source, GPL-3.0 | Closed source |
 
@@ -889,7 +889,7 @@ Both are free and GPL-3.0. imessage-exporter is a command-line tool for a comput
 | Price | Free. No subscription, account or paid unlock. | Free |
 | Formats | PDF (cover page, numbered messages and pages, dates, senders, photos in place), CSV, CSV with attachments (ZIP) | HTML or plain text, with attachments copied alongside; print the HTML to get a PDF |
 | What it reads | The conversation you pick on the iPhone | Messages on a Mac (chat.db) or an iPhone backup, including encrypted backups |
-| On a computer | Free, open-source app for Windows 10 and 11 (version 1.2.0, October 17, 2026). No Mac app | Yes, that is where it runs |
+| On a computer | Free, open-source app for Windows 10 and 11 (version 1.3.0, December 27, 2026): PDF, Excel, CSV, text and RSMF. No Mac app | Yes, that is where it runs |
 | Scope | One conversation with one other person at a time, optional date range | Every conversation, including group chats, with date and contact filters |
 | Source code | Open source, GPL-3.0 | Open source, GPL-3.0 |
 
@@ -924,7 +924,7 @@ Several tools say free and mean three imports, or 25 messages. These are the way
 
 - Unbubble (iPhone and iPad): Free and open source, on the phone. One conversation with one other person per export, iMessage and SMS, as a PDF with a cover page and every message and page numbered, or as a CSV. Needs iOS 26 or later.
 - TextPort for Mac or Windows: Free apps for a computer that export your whole iMessage and SMS history to PDF, CSV or text. Its iPhone app imports 3 conversations free, and its App Store page says exporting needs a subscription.
-- Unbubble for Windows: Free and open source. Plug the iPhone into a PC running Windows 10 or 11 and it reads every conversation, group chats included, and saves PDF, HTML, CSV or JSON.
+- Unbubble for Windows: Free and open source. Plug the iPhone into a PC running Windows 10 or 11 and it reads every conversation, group chats included, and saves PDF, Excel, CSV, text, HTML, JSON or RSMF. You can search, and export only some dates or people.
 - imessage-exporter (Mac, Linux, Windows): Free, open-source command-line tool. Exports every conversation, group chats included, to HTML or text, which you can print to PDF.
 - Print from Messages on a Mac: If Messages in iCloud is on, open the conversation on the Mac and print it or make a PDF of it. Only what has synced to the Mac is included.
 - Screenshots: Free and always available, but a long thread becomes hundreds of images and most messages lose their dates.
