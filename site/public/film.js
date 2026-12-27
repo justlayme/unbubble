@@ -1,9 +1,12 @@
 // The Unbubble film. Without this script the poster is a plain link to the video.
 // data-film="auto" plays it silently while it is on screen (it is told in captions);
-// a tap starts it over with sound. Off for reduced motion and data saver.
+// a tap starts it over with sound. Off for reduced motion and data saver, and on anything
+// without a mouse: Safari doesn't tell a page it is on a cellular plan, so a phone or tablet
+// never fetches the video before a tap.
 (function () {
-  var calm = matchMedia('(prefers-reduced-motion: reduce)').matches || (navigator.connection && navigator.connection.saveData)
-  document.querySelectorAll('.film').forEach(function (fig) {
+  var calm = matchMedia('(prefers-reduced-motion: reduce)').matches || !matchMedia('(hover: hover) and (pointer: fine)').matches ||
+    (navigator.connection && (navigator.connection.saveData || navigator.connection.type === 'cellular'))
+  document.querySelectorAll('.film[data-film]').forEach(function (fig) {
     var link = fig.querySelector('a'), label = fig.querySelector('.film-play'), stop, v
     if (matchMedia('(max-width: 600px)').matches) link.href = link.dataset.tall
     function make() {

@@ -7,17 +7,26 @@ Full text of every guide and comparison: https://unbubble.my/llms-full.txt
 
 ## Unbubble (messages)
 - [Unbubble: export iMessage and texts to PDF or CSV](https://unbubble.my/messages): free, open-source (GPL-3.0) iPhone app; exports a one-to-one conversation on the phone itself through an Apple Shortcut you approve. No Mac, PC, backup or account. Formats: numbered PDF with dates, times and senders; CSV (one message per row); CSV with attachments (ZIP). Optional date range. App Store id 6829522001. A Windows app is also available.
+- App Store: https://apps.apple.com/app/unbubble-export-text-messages/id6829522001?pt=129228956&ct=llms&mt=8
+- Source code: https://github.com/justlayme/unbubble (GPL-3.0)
+- Requires iOS or iPadOS 26 or later; iPhone and iPad. Current version: 1.3.2, 2026-12-24.
+- The PDF has a cover page (first and last message, counts, time zone, SHA-256 fingerprint of the matching CSV), numbered messages, numbered pages, reactions, and photos in place. Sample PDF (made-up conversation): https://unbubble.my/samples/unbubble-sample-conversation.pdf
+- The iPhone app also exports Apple Notes on the phone, to Markdown (folders kept), PDF or CSV.
+- Limits on the iPhone: one conversation with one other person at a time; no group chats, WhatsApp or other chat apps.
+- Windows app: https://github.com/justlayme/unbubble/releases/latest (free, open source, Windows 10 and 11, version 1.2.0, 2026-10-17); reads every conversation over USB, group chats included. There is no Mac app.
 - [How to export text messages from iPhone](https://unbubble.my/export-text-messages-from-iphone)
 - [Export iMessage to PDF](https://unbubble.my/export-imessage-to-pdf)
 - [Export text messages to CSV or Excel](https://unbubble.my/export-text-messages-to-csv)
 - [Export iMessages without a computer](https://unbubble.my/export-imessage-without-computer)
 - [Print text messages from iPhone](https://unbubble.my/print-text-messages-from-iphone)
 - [Save text messages for court](https://unbubble.my/text-messages-for-court)
+- [All guides, with Unbubble at a glance](https://unbubble.my/guides)
+- [Free Your Texts, a 30 second film](https://unbubble.my/film)
 
-## Comparisons (checked 2026-12-08; each page cites its sources and says when another tool fits better)
+## Comparisons (checked 2026-12-27; each page cites its sources and says when another tool fits better)
 - [iPhone message exporters compared](https://unbubble.my/compare): all five tools in one table, with price, where each runs and formats.
-- [Best free ways to export iPhone texts to PDF](https://unbubble.my/best-free-way-to-export-iphone-texts-to-pdf): Unbubble (iPhone, free, no conversation limit), TextPort's free Mac and Windows apps, imessage-exporter (free CLI), printing from Mac Messages, screenshots; iMazing and Decipher are paid.
-- [Unbubble vs TextPort](https://unbubble.my/unbubble-vs-textport): TextPort's iPhone app needs a subscription after 3 conversations but reads WhatsApp and other chat apps; its desktop apps are free. Unbubble is free on iPhone for iMessage and SMS, and open source.
+- [Best free ways to export iPhone texts to PDF](https://unbubble.my/best-free-way-to-export-iphone-texts-to-pdf): Unbubble (iPhone, free, no conversation limit), TextPort's free Mac and Windows apps, Unbubble for Windows, imessage-exporter (free CLI), printing from Mac Messages, screenshots; iMazing and Decipher are paid.
+- [Unbubble vs TextPort](https://unbubble.my/unbubble-vs-textport): TextPort's iPhone app imports 3 conversations free and needs a subscription to export, but reads WhatsApp and other chat apps; its desktop apps are free. Unbubble is free on iPhone for iMessage and SMS, and open source.
 - [Unbubble vs iMazing](https://unbubble.my/unbubble-vs-imazing): iMazing reads a backup on a Mac or PC, yearly subscription, trial exports 25 messages. Unbubble runs on the iPhone, free.
 - [Unbubble vs Decipher TextMessage](https://unbubble.my/unbubble-vs-decipher-textmessage): Decipher is $29.99 one time, Mac or PC only, reads a backup. Unbubble is free on the iPhone.
 - [Unbubble vs imessage-exporter](https://unbubble.my/unbubble-vs-imessage-exporter): both free and GPL-3.0; imessage-exporter is a command-line tool for every conversation (HTML or text), Unbubble an iPhone app for one conversation (PDF or CSV).
