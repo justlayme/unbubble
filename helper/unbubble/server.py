@@ -157,12 +157,13 @@ async def control_url(request: web.Request) -> web.StreamResponse:
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     "font-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; "
+    "frame-src blob:; "  # the preview of a PDF, made by this helper and shown by the browser
     "connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 )
 
 
 async def ui(request: web.Request) -> web.StreamResponse:
-    """Serve the bundled app UI with a strict CSP; unknown paths fall back to index.html."""
+    """Serve the bundled app UI with a strict CSP; unknown paths fall back to index.html, except files of the build."""
     if request.host.split(":")[0] not in ("127.0.0.1", "localhost"):
         return web.Response(status=421)  # DNS-rebinding guard
     if not UI_DIR.exists():
@@ -170,6 +171,8 @@ async def ui(request: web.Request) -> web.StreamResponse:
     rel = request.match_info.get("path", "") or "index.html"
     target = (UI_DIR / rel).resolve()
     if UI_DIR.resolve() not in target.parents or not target.is_file():
+        if rel.startswith("assets/"):
+            return web.Response(status=404)  # the page in place of a script would only fail later, and hide which one is missing
         target = UI_DIR / "index.html"
     resp = web.FileResponse(target)
     resp.headers["Content-Security-Policy"] = CSP

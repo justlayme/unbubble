@@ -5,8 +5,14 @@
     unbubble unbubble://pair?... hand a link to the running helper (or start and use it)
     unbubble import-db <sms.db|chat.db> [--contacts AddressBook.sqlitedb] [--media DIR]
     unbubble import-recording <screen-recording.mp4|.mov> [--recorded-at 2026-10-16T21:30]
-    unbubble export <archive-id> [--formats html,pdf,json,csv] [--out DIR]
     unbubble list
+    unbubble export <archive-id> [--formats html,pdf,json,csv] [--out DIR] [filters] [--dry-run] [--json]
+    unbubble search <archive-id> "dinner NEAR/5 friday" [filters] [--json]
+    unbubble conversations <archive-id> [text] [--sort name] [--counts] [--json]
+    unbubble numbers <archive-id> [--json]
+    unbubble verify <export folder | evidence ZIP> [--expect SHA256] [--json]
+
+The last five are in cli.py, with their exit codes; `unbubble export --help` lists every filter.
 """
 
 from __future__ import annotations
@@ -96,26 +102,12 @@ def _cli_import(args: argparse.Namespace) -> None:
     def progress(f: float, msg: str) -> None:
         print(f"\r{int(f * 100):3d}%  {msg:<60}", end="", file=sys.stderr)
 
-    result = normalize(src, directory / "archive.db", contacts, resolve, source_label="import", progress=progress)
+    result = normalize(src, directory / "archive.db", contacts, resolve, source_label="import", progress=progress,
+                       acquisition={"method": "database_file", "device": {"device_name": args.label} if args.label else {}})
     Archive.finalize(directory, threads=result.threads, messages=result.messages, attachments=result.attachments,
                      missing_attachments=result.missing_attachments, first_ts=result.first_ts, last_ts=result.last_ts)
     print(f"\nArchive {directory.name}: {result.threads} conversations, {result.messages} messages, "
           f"{result.attachments} attachments ({result.missing_attachments} not on device), {result.reactions} reactions")
-
-
-def _cli_export(args: argparse.Namespace) -> None:
-    from .archive import Archive
-    from .exporters import run_export
-    from .util import default_export_dir
-
-    archive = Archive(args.archive)
-
-    def progress(f: float, msg: str) -> None:
-        print(f"\r{int(f * 100):3d}%  {msg[:70]:<70}", end="", file=sys.stderr)
-
-    out = run_export(archive, Path(args.out).expanduser() if args.out else default_export_dir(),
-                     args.formats.split(","), progress=progress)
-    print(f"\nSaved to {out}")
 
 
 def _cli_import_recording(args) -> None:
@@ -132,7 +124,7 @@ def _cli_import_recording(args) -> None:
     except RecordingError as e:
         print(f"\n{e}")
         raise SystemExit(1) from e
-    archive_id = write_archive(result, Path(args.video).name)
+    archive_id = write_archive(result, Path(args.video).name, Path(args.video))
     print(f"\n{archive_id}  {result.title}: {len(result.messages)} messages"
           f"{' (group)' if result.is_group else ''}, recorded {result.recorded_at:%Y-%m-%d %H:%M}")
     for w in result.warnings:
@@ -151,7 +143,13 @@ def main(argv: list[str] | None = None) -> None:
         _run_helper(None)
         return
 
-    parser = argparse.ArgumentParser(prog="unbubble")
+    from . import cli
+
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")  # a console that can't show an emoji shows a question mark
+    cli._Parser.as_json = "--json" in argv
+    parser = cli._Parser(prog="unbubble")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("import-db")
     p.add_argument("db")
@@ -161,10 +159,9 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("import-recording")
     p.add_argument("video")
     p.add_argument("--recorded-at", help="when it was recorded, e.g. 2026-10-16T21:30 (default: from the video)")
-    p = sub.add_parser("export")
-    p.add_argument("archive")
-    p.add_argument("--formats", default="html,pdf,json,csv")
-    p.add_argument("--out")
+    # Its help lists every format's settings, which means loading them all; other commands needn't wait.
+    if argv[0] in cli.COMMANDS or argv[0] in ("-h", "--help"):
+        cli.add_commands(sub)
     sub.add_parser("list")
     sub.add_parser("serve")
     args = parser.parse_args(argv)
@@ -173,8 +170,8 @@ def main(argv: list[str] | None = None) -> None:
         _cli_import(args)
     elif args.cmd == "import-recording":
         _cli_import_recording(args)
-    elif args.cmd == "export":
-        _cli_export(args)
+    elif args.cmd in cli.COMMANDS:
+        raise SystemExit(cli.run(args))
     elif args.cmd == "list":
         from .archive import Archive
 

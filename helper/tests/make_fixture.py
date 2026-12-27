@@ -3,6 +3,9 @@
     <out>/HomeDomain/Library/SMS/sms.db
     <out>/HomeDomain/Library/AddressBook/AddressBook.sqlitedb
     <out>/MediaDomain/Library/SMS/Attachments/...
+
+`build(..., edge_cases=True)` (or `--edge-cases` on the command line) adds one more conversation,
+Priya Nair, holding the unusual rows: see `_edge_cases`.
 """
 
 from __future__ import annotations
@@ -16,24 +19,85 @@ from pathlib import Path
 APPLE = 978_307_200
 
 
+def options(formats, thread_ids=None, include_attachments=True, **kw):
+    """ExportOptions from the few things most tests choose; `kw` goes into the selection."""
+    from unbubble.options import ExportOptions
+    from unbubble.selection import Selection
+
+    return ExportOptions(formats=formats, selection=Selection(threads=thread_ids, **kw), include_attachments=include_attachments)
+
+
 def ns(unix_seconds: float) -> int:
     return int((unix_seconds - APPLE) * 1e9)
 
 
 def attributed_body(text: str) -> bytes:
     """A typedstream NSAttributedString blob in the layout Messages writes."""
-    raw = text.encode("utf-8")
-    if len(raw) < 0x80:
-        length = bytes([len(raw)])
-    else:
-        length = b"\x81" + len(raw).to_bytes(2, "little")
-    return (
-        b"\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x12NSAttributedString\x00\x84\x84\x08NSObject\x00"
-        b"\x85\x92\x84\x84\x84\x08NSString\x01\x94\x84\x01+" + length + raw +
-        b"\x86\x84\x02iI\x01" + bytes([min(len(text), 127)]) + b"\x92\x84\x84\x84\x0cNSDictionary\x00\x94\x84\x01i\x01"
-        b"\x92\x84\x96\x96\x1d__kIMMessagePartAttributeName\x86\x92\x84\x84\x84\x08NSNumber\x00\x84\x84\x07NSValue"
-        b"\x00\x94\x84\x01*\x84\x99\x99\x00\x86\x86\x86"
-    )
+    return attributed_parts([(0, text, None)])
+
+
+def attributed_parts(parts: list[tuple[int, str, str | None]]) -> bytes:
+    """An NSAttributedString made of message parts: (part number, text, attachment guid or None).
+
+    Byte for byte what Apple's NSArchiver writes for the same string (checked in
+    test_typedstream_reader_matches_apple_encoder).
+    """
+    strings: list[str] = []  # the two reference tables of the format
+    objects: list[str] = []
+
+    def number(n: int) -> bytes:
+        if n < 0x80:
+            return bytes([n])
+        return b"\x81" + n.to_bytes(2, "little") if n < 0x8000 else b"\x82" + n.to_bytes(4, "little")
+
+    def ref(index: int) -> bytes:
+        return bytes([0x92 + index])
+
+    def shared(value: str) -> bytes:
+        if value in strings:
+            return ref(strings.index(value))
+        strings.append(value)
+        return b"\x84" + number(len(value)) + value.encode()
+
+    def cls(*chain: tuple[str, int]) -> bytes:
+        out = b""
+        for name, version in chain:
+            if "class " + name in objects:
+                return out + ref(objects.index("class " + name))
+            out += b"\x84" + shared(name) + bytes([version])
+            objects.append("class " + name)
+        return out + b"\x85"
+
+    def string(value: str) -> bytes:
+        objects.append("string " + value)
+        raw = value.encode("utf-8")
+        return b"\x84" + cls(("NSString", 1), ("NSObject", 0)) + shared("+") + number(len(raw)) + raw + b"\x86"
+
+    def integer(value: int) -> bytes:
+        if f"number {value}" in objects:
+            return ref(objects.index(f"number {value}"))
+        objects.append(f"number {value}")
+        head = b"\x84" + cls(("NSNumber", 0), ("NSValue", 0), ("NSObject", 0)) + shared("*")
+        if "cstring i" in objects:
+            head += ref(objects.index("cstring i"))
+        else:
+            head += b"\x84" + shared("i")
+            objects.append("cstring i")
+        return head + shared("i") + number(value) + b"\x86"
+
+    out = b"\x04\x0bstreamtyped\x81\xe8\x03" + shared("@") + b"\x84"
+    objects.append("root")
+    out += cls(("NSAttributedString", 0), ("NSObject", 0))
+    out += shared("@") + string("".join(text for _, text, _ in parts))
+    for index, (part, text, guid) in enumerate(parts, start=1):
+        out += shared("iI") + number(index) + number(len(text.encode("utf-16-le")) // 2)
+        out += shared("@") + b"\x84"
+        objects.append(f"dictionary {index}")
+        out += cls(("NSDictionary", 0), ("NSObject", 0)) + shared("i") + number(2 if guid else 1)
+        if guid:
+            out += shared("@") + string("__kIMFileTransferGUIDAttributeName") + shared("@") + string(guid)
+        out += shared("@") + string("__kIMMessagePartAttributeName") + shared("@") + integer(part) + b"\x86"
+    return out + b"\x86"
 
 
 SCHEMA = """
@@ -81,10 +145,12 @@ CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY AUTOINCREMENT, guid TEXT UNIQ
   is_commsafety_sensitive INTEGER DEFAULT 0, emoji_image_content_identifier TEXT,
   emoji_image_short_description TEXT, preview_generation_state INTEGER DEFAULT 0);
 CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER, UNIQUE(message_id, attachment_id));
+CREATE TABLE chat_recoverable_message_join (chat_id INTEGER, message_id INTEGER, delete_date INTEGER,
+  ck_sync_state INTEGER DEFAULT 0, PRIMARY KEY (chat_id, message_id));
 """
 
 
-def build(out: Path, bulk: int = 0) -> None:
+def build(out: Path, bulk: int = 0, edge_cases: bool = False) -> None:
     sms_dir = out / "HomeDomain" / "Library" / "SMS"
     ab_dir = out / "HomeDomain" / "Library" / "AddressBook"
     att_root = out / "MediaDomain" / "Library" / "SMS" / "Attachments"
@@ -100,6 +166,8 @@ def build(out: Path, bulk: int = 0) -> None:
         ("maya_im", "+14155550142", "iMessage"), ("maya_sms", "+14155550142", "SMS"),
         ("jordan", "jordan.ellis@icloud.com", "iMessage"), ("sam", "+12125550199", "iMessage"),
         ("unknown", "+447700900123", "iMessage"),
+        *([("priya_phone", "+16175550123", "iMessage"), ("priya_mail", "priya.nair@example.com", "iMessage")]
+          if edge_cases else []),
     ]:
         cur = con.execute("INSERT INTO handle (id, service, country) VALUES (?, ?, 'us')", (addr, svc))
         h[key] = cur.lastrowid
@@ -192,6 +260,9 @@ def build(out: Path, bulk: int = 0) -> None:
     # --- Unknown number (not in contacts) -----------------------------------------------------
     msg(c_unknown, t0 + 86400 * 5, "Your parcel is waiting for pickup", handle="unknown", service="iMessage")
 
+    if edge_cases:
+        _edge_cases(con, h, chat, msg, attach, c_group, t0 + 86400 * 6)
+
     # --- optional bulk history for performance testing -----------------------------------------
     rnd = random.Random(7)
     words = "ok yes no maybe tonight tomorrow lol love that sounds good call me later can't wait omw see you".split()
@@ -213,6 +284,7 @@ def build(out: Path, bulk: int = 0) -> None:
         ("Maya", "Okafor", ["(415) 555-0142"], []),
         ("Jordan", "Ellis", [], ["Jordan.Ellis@icloud.com"]),
         ("Sam", "Reyes", ["+1 212-555-0199"], []),
+        ("Priya", "Nair", ["+1 (617) 555-0123"], ["Priya.Nair@example.com"]),
     ]:
         rid = c.execute("INSERT INTO ABPerson (First, Last) VALUES (?, ?)", (first, last)).lastrowid
         for p in phones:
@@ -221,6 +293,96 @@ def build(out: Path, bulk: int = 0) -> None:
             c.execute("INSERT INTO ABMultiValue (record_id, property, value) VALUES (?, 4, ?)", (rid, e))
     c.commit()
     c.close()
+
+
+LONG_MESSAGE = " ".join(f"word{i:04d}" for i in range(1, 901))  # 900 words, more than a page
+MY_NUMBER, MY_WORK_NUMBER, MY_EMAIL = "+14155550100", "+14155550101", "me@example.com"
+
+
+def _edge_cases(con, h, chat, msg, attach, group: int, t: float) -> None:
+    """Rows that are easy to lose. Every message has a readable guid (EDGE-...) for the tests."""
+    phone = chat("iMessage;-;+16175550123", "+16175550123", 45, "iMessage", ["priya_phone"])
+    mail = chat("iMessage;-;priya.nair@example.com", "priya.nair@example.com", 45, "iMessage", ["priya_mail"])
+    clock = [t]
+
+    def add(guid, text=None, me=0, handle="priya_phone", chat_id=phone, info=None, **kw):
+        clock[0] += 60
+        if info is not None:
+            kw["message_summary_info"] = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
+        return msg(chat_id, clock[0], text, me=me, handle=None if me else handle, guid="EDGE-" + guid, **kw)[0]
+
+    def version(text, seconds):
+        return {"d": ns(clock[0] + 60 + seconds), "t": attributed_body(text)}
+
+    # One contact, two addresses; two lines and an email of the phone's owner.
+    add("FROM-PHONE", "from my phone", account=f"P:{MY_NUMBER}", destination_caller_id=MY_NUMBER)
+    add("FROM-MAIL", "from my laptop", handle="priya_mail", chat_id=mail, account=f"E:{MY_EMAIL}",
+        destination_caller_id=MY_EMAIL)
+    add("SENT-WORK", "sent from the work line", me=1, account=f"P:{MY_WORK_NUMBER}", destination_caller_id=MY_WORK_NUMBER,
+        date_delivered=ns(clock[0] + 65), date_read=ns(clock[0] + 90))
+
+    add("LONG", LONG_MESSAGE)
+    add("SPACES", "  two leading, two  inside, trailing  \n")
+    add("EMOJI", "👨\u200d👩\u200d👧 👩🏽\u200d💻 👍🏽 👍🏿 🇺🇸 ❤\ufe0f\u200d🔥 done", me=1)
+
+    # Edits and unsends in messages with several parts.
+    three = attributed_parts([(0, "first now", None), (1, "\ufffc", "ATT-PART"), (2, "last now", None)])
+    mid = add("EDIT-PARTS", None, attributedBody=three, date_edited=ns(clock[0] + 100),
+              info={"ec": {"0": [version("first before", 0), version("first now", 30)],
+                           "2": [version("last before", 5), version("last middle", 10), version("last now", 40)]}})
+    attach(mid, "d4/04/DDD-4/IMG_0500.jpeg", "image/jpeg", "public.jpeg", "IMG_0500.jpeg", _jpeg_bytes((120, 80, 60)))
+    add("UNSENT-PART", None, attributedBody=attributed_parts([(0, "this part stays", None)]), me=1,
+        date_retracted=ns(clock[0] + 100), info={"rp": [1]})
+    add("UNSENT-ALL", None, me=1, date_retracted=ns(clock[0] + 100), info={"rp": [0]})
+    add("UNSEND-FAILED", "the unsend of this failed", me=1, info={"rdfp": [0]})
+    add("BAD-SUMMARY", "its edit history is damaged", message_summary_info=b"not a plist")
+    add("BAD-VERSION", "readable now", date_edited=ns(clock[0] + 100),
+        info={"ec": {"0": [{"d": ns(clock[0] + 60), "t": b"\x04\x0bgarbage"}, version("readable now", 30)]}})
+
+    # Replies: one to a part of a message that is here, one to a message that is gone.
+    add("REPLY-PART", "about the last part", thread_originator_guid="EDGE-EDIT-PARTS", thread_originator_part="2:0:8")
+    add("REPLY-GONE", "answering something deleted", thread_originator_guid="GONE-0001", thread_originator_part="0:0:5")
+
+    # A poll, a vote, a sticker and an emoji reaction from the same person on the same message.
+    poll = "com.apple.messages.MSMessageExtensionBalloonPlugin:0000000000:com.apple.messages.Polls"
+    add("POLL", "\ufffd", balloon_bundle_id=poll)
+    add("VOTE", None, associated_message_guid="p:0/EDGE-POLL", associated_message_type=4000, balloon_bundle_id=poll)
+    add("LOVE", "Loved …", associated_message_guid="p:0/EDGE-SENT-WORK", associated_message_type=2000)
+    add("STICKER", "\ufffc", associated_message_guid="p:0/EDGE-SENT-WORK", associated_message_type=1000)
+    add("STICKER-TAPBACK", "\ufffc", associated_message_guid="p:0/EDGE-SENT-WORK", associated_message_type=2007)
+    add("REACT-GONE", "Liked …", associated_message_guid="p:0/GONE-0002", associated_message_type=2001)
+
+    # Nothing to read, for different reasons.
+    add("FINDMY", None, balloon_bundle_id="com.apple.messages.MSMessageExtensionBalloonPlugin:0000000000:"
+                                          "com.apple.findmy.FindMyMessagesApp")
+    add("UNDECODABLE", None, attributedBody=b"\x04\x0bstreamtyped nothing readable")
+    add("EMPTY")
+    mid = add("BAD-BYTES", "x")
+    con.execute("UPDATE message SET text = CAST(x'636166E9' AS TEXT) WHERE ROWID = ?", (mid,))
+
+    # Text a spreadsheet would run as a formula.
+    for i, text in enumerate(['=HYPERLINK("http://example.com","open")', "+1 yes", "-2 for me", "@SUM(1)", "\t=1+1"]):
+        add(f"FORMULA-{i}", text)
+
+    # One message in two conversations.
+    mid = add("TWO-CHATS", "for you and the group", me=1)
+    con.execute("INSERT INTO chat_message_join VALUES (?, ?, ?)", (group, mid, ns(clock[0])))
+
+    # Attachments: no path recorded, and a join row with no attachment behind it.
+    mid = add("ATT-NO-PATH", "no path")
+    aid = con.execute("INSERT INTO attachment (guid, filename, transfer_name) VALUES ('ATT-NP', NULL, 'lost.pdf')").lastrowid
+    con.execute("INSERT INTO message_attachment_join VALUES (?, ?)", (mid, aid))
+    con.execute("INSERT INTO message_attachment_join VALUES (?, 999999)", (mid,))
+    mid = add("ATT-GONE", "never arrived")
+    attach(mid, "e5/05/EEE-5/clip.MOV", "video/quicktime", "com.apple.quicktime-movie", "clip.MOV", None)
+
+    # Rows that belong to no conversation: one recently deleted, one simply orphaned.
+    for guid in ("RECENTLY-DELETED", "ORPHAN"):
+        mid = add(guid, "not in any conversation")
+        con.execute("DELETE FROM chat_message_join WHERE message_id = ?", (mid,))
+        if guid == "RECENTLY-DELETED":
+            con.execute("INSERT INTO chat_recoverable_message_join (chat_id, message_id, delete_date) VALUES (?, ?, ?)",
+                        (phone, mid, ns(clock[0])))
 
 
 def _jpeg_bytes(color) -> bytes:
@@ -251,5 +413,6 @@ def _heic_bytes() -> bytes:
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[1]), bulk=int(sys.argv[2]) if len(sys.argv) > 2 else 0)
-    print("fixture written to", sys.argv[1])
+    args = [a for a in sys.argv[1:] if a != "--edge-cases"]
+    build(Path(args[0]), bulk=int(args[1]) if len(args) > 1 else 0, edge_cases="--edge-cases" in sys.argv)
+    print("fixture written to", args[0])

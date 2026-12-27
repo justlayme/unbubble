@@ -1,7 +1,9 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { Attachment, Message, MessagePage, Thread } from "../connect/protocol";
-import { bytes, count, fmtDay, fmtTime, span } from "../format";
+import { HelperError, type Attachment, type Message, type MessagePage, type Thread } from "../connect/protocol";
+import { explain, type Explanation } from "../copy";
+import { bytes, count, fmtDay, fmtShort, fmtTime, span } from "../format";
 import { getClient } from "../useHelper";
+import { Notice } from "./Notice";
 
 interface Props {
   archiveId: string;
@@ -10,7 +12,24 @@ interface Props {
   onBack: () => void;
   onJumpToLatest: () => void;
   actions?: ReactNode;
+  /** The messages ticked to be saved; null while nobody is choosing any. */
+  picked: ReadonlySet<number> | null;
+  onPick: (ids: number[], on: boolean) => void;
 }
+
+/** One of `notes`, which gets the time it happened. The same words as in describe.py. */
+const PART_UNSENT = "Part of this message was unsent";
+
+const MISSING: Record<string, string> = {
+  no_path: "Messages has no file for this attachment",
+  not_received: "The file wasn't in the data read from the device",
+};
+
+/** For what happened later than the message, so on any day. */
+const when = (ts: number | null | undefined) => (ts ? ` on ${fmtShort(ts)} at ${fmtTime(ts)}` : "");
+
+/** When a message, or a part of it, was unsent. The same rule as `unsent_ts` in describe.py. */
+const unsentAt = (m: Message) => (m.unsend?.state === "failed" || !m.unsend ? null : (m.unsend.ts ?? (m.edited ? null : m.edited_ts)));
 
 const URL_RE = /\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g;
 
@@ -56,7 +75,7 @@ function Thumb({ archiveId, a, onOpen }: { archiveId: string; a: Attachment; onO
   if (failed) return <FileChip a={a} />;
   return (
     <button ref={ref} onClick={() => onOpen(a)} aria-label={`Open ${a.name ?? "photo"}`}>
-      {src ? <img className="thumb" src={src} alt={a.name ?? "Photo"} /> : <span className="thumb" />}
+      {src ? <img className="thumb" src={src} alt={a.name ?? "Photo"} onError={() => setFailed(true)} /> : <span className="thumb" />}
     </button>
   );
 }
@@ -64,8 +83,8 @@ function Thumb({ archiveId, a, onOpen }: { archiveId: string; a: Attachment; onO
 function FileChip({ a }: { a: Attachment }) {
   if (a.missing)
     return (
-      <span className="file-chip" data-missing="true" title="The iPhone only kept this in iCloud">
-        {a.name ?? "Attachment"} isn't stored on the device
+      <span className="file-chip" data-missing="true" title={a.missing_reason ? MISSING[a.missing_reason] : undefined}>
+        {a.name ?? "Attachment"} isn't on this device
       </span>
     );
   const kind = (a.mime ?? "").startsWith("video/") ? "Video" : (a.mime ?? "").startsWith("audio/") ? "Audio" : "File";
@@ -76,7 +95,7 @@ function FileChip({ a }: { a: Attachment }) {
   );
 }
 
-export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLatest, actions }: Props) {
+export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLatest, actions, picked, onPick }: Props) {
   const client = getClient();
   const stream = useRef<HTMLDivElement>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -89,8 +108,13 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
   const initialScroll = useRef(true);
   const lightboxRef = useRef<HTMLDialogElement>(null);
 
+  const [error, setError] = useState<Explanation | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const failed = (e: unknown) => setError(e instanceof HelperError ? explain(e.code, undefined, e.message) : explain("internal", undefined, String(e)));
+
   useEffect(() => {
     let alive = true;
+    setError(null);
     const req: Promise<MessagePage> = anchorId
       ? client.call("archive.locate", { archive_id: archiveId, thread_id: thread.id, message_id: anchorId })
       : client.call("archive.messages", { archive_id: archiveId, thread_id: thread.id, limit: 200 });
@@ -99,11 +123,11 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
       setMessages(page.messages);
       setCursor(page.next_before);
       setHasNewer(Boolean(page.has_newer));
-    }, () => {});
+    }, (e) => alive && failed(e));
     return () => {
       alive = false;
     };
-  }, [client, archiveId, thread.id, anchorId]);
+  }, [client, archiveId, thread.id, anchorId, attempt]);
 
   const loadOlder = useCallback(async () => {
     if (!cursor || loading || !stream.current) return;
@@ -113,6 +137,10 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
       const page = await client.call("archive.messages", { archive_id: archiveId, thread_id: thread.id, before: cursor, limit: 200 });
       setMessages((m) => [...page.messages, ...m]);
       setCursor(page.next_before);
+      setError(null);
+    } catch (e) {
+      restore.current = null;
+      failed(e);
     } finally {
       setLoading(false);
     }
@@ -142,6 +170,25 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
     }
   }
 
+  // With Shift, everything from the last one that was ticked, as in a list of files.
+  const lastTicked = useRef<number | null>(null);
+  const tick = (m: Message) =>
+    picked && (
+      <input
+        type="checkbox"
+        className="tick"
+        checked={picked.has(m.id)}
+        aria-label={`Select the message from ${m.from_me ? "you" : (m.sender_label ?? m.sender)}, ${fmtTime(m.ts)}: ${(m.text ?? m.system_text ?? "attachment").slice(0, 60)}`}
+        onChange={(e) => {
+          const at = messages.findIndex((x) => x.id === m.id);
+          const from = (e.nativeEvent as MouseEvent).shiftKey ? messages.findIndex((x) => x.id === lastTicked.current) : -1;
+          const range = from < 0 ? [m] : messages.slice(Math.min(from, at), Math.max(from, at) + 1);
+          onPick(range.map((x) => x.id), e.target.checked);
+          lastTicked.current = m.id;
+        }}
+      />
+    );
+
   let lastDay = "";
   return (
     <section className="convo" aria-label={`Conversation with ${thread.title}`}>
@@ -163,81 +210,103 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
       </div>
       <div
         className="stream"
+        data-picking={picked !== null}
         ref={stream}
         tabIndex={0}
         onScroll={(e) => {
           if (e.currentTarget.scrollTop < 800) void loadOlder();
         }}
       >
+        {error && <Notice explanation={error} onRetry={() => (messages.length ? void loadOlder() : setAttempt((n) => n + 1))} />}
         {cursor && <div className="loading-more">{loading ? "Loading earlier messages…" : " "}</div>}
         {messages.map((m, i) => {
           const day = fmtDay(m.ts);
           const showDay = day !== lastDay;
           lastDay = day;
           const prev = messages[i - 1];
+          const images = m.attachments.filter((a) => isImage(a) && !a.missing);
+          const others = m.attachments.filter((a) => !(isImage(a) && !a.missing));
+          const media = m.attachments.length > 0 && (
+            <div className="media">
+              {images.map((a) => (
+                <Thumb key={a.id} archiveId={archiveId} a={a} onOpen={openImage} />
+              ))}
+              {others.map((a) => (
+                <FileChip key={a.id} a={a} />
+              ))}
+            </div>
+          );
+          const notes = (m.notes ?? []).map((n) => (
+            <div key={n} className="msg-note">
+              {n}
+              {n === PART_UNSENT && when(unsentAt(m))}
+            </div>
+          ));
+          const reactions = m.reactions.length > 0 && (
+            <div className="reacts">
+              {m.reactions.map((r, j) => {
+                const says = `${r.sender_label ?? r.sender} reacted ${r.emoji ?? r.kind}${when(r.ts)}`;
+                return (
+                  <span key={j} className="react" role="img" aria-label={says} title={says}>
+                    {r.emoji ?? "•"}
+                  </span>
+                );
+              })}
+            </div>
+          );
           if (m.kind === "system") {
             return (
               <Fragment key={m.id}>
                 {showDay && <div className="day">{day}</div>}
-                <div className="sys">
+                <div className={`sys${m.id === anchorId ? " flash" : ""}`} data-id={m.id} data-picked={picked?.has(m.id)}>
+                  {tick(m)}
                   {m.system_text} {fmtTime(m.ts)}
+                  {media}
+                  {notes}
+                  {reactions}
                 </div>
               </Fragment>
             );
           }
           const showWho = thread.is_group && !m.from_me && (showDay || !prev || prev.sender_id !== m.sender_id || prev.from_me || prev.kind === "system");
-          const images = m.attachments.filter((a) => isImage(a) && !a.missing);
-          const others = m.attachments.filter((a) => !(isImage(a) && !a.missing));
           // One time under each run of bubbles sent the same minute by the same side, as Messages does.
           const next = messages[i + 1];
           const time = fmtTime(m.ts);
           const lastOfMinute = !next || next.kind === "system" || next.from_me !== m.from_me || fmtTime(next.ts) !== time || fmtDay(next.ts) !== day;
+          const appOnly = m.kind !== "unsent" && m.app && !m.text && !m.subject && m.attachments.length === 0;
           const meta = [
             lastOfMinute ? time : null,
             m.service && m.service !== "iMessage" ? m.service : null,
             m.effect ? `Sent with ${m.effect}` : null,
-            m.app && m.app !== "link" ? m.app : null,
+            m.app && m.app !== "link" && !appOnly ? m.app : null,
+            m.edited && !m.edits ? "Edited" : null,
             m.from_me && m.read_ts ? `Read ${fmtTime(m.read_ts)}` : null,
           ].filter(Boolean);
           return (
             <Fragment key={m.id}>
               {showDay && <div className="day">{day}</div>}
-              <div className={`msg${m.from_me ? " me" : ""}${m.id === anchorId ? " flash" : ""}`} data-id={m.id}>
-                {showWho && <div className="who">{m.sender}</div>}
+              <div className={`msg${m.from_me ? " me" : ""}${m.id === anchorId ? " flash" : ""}`} data-id={m.id} data-picked={picked?.has(m.id)}>
+                {tick(m)}
+                {showWho && <div className="who">{m.sender_label ?? m.sender}</div>}
                 {m.reply_to && (
                   <div className="quote">
-                    {m.reply_to.sender}: {m.reply_to.text}
+                    {m.reply_to.sender_label ?? m.reply_to.sender}: {m.reply_to.text}
                   </div>
                 )}
-                {(images.length > 0 || others.length > 0) && (
-                  <div className="media">
-                    {images.map((a) => (
-                      <Thumb key={a.id} archiveId={archiveId} a={a} onOpen={openImage} />
-                    ))}
-                    {others.map((a) => (
-                      <FileChip key={a.id} a={a} />
-                    ))}
+                {media}
+                {(m.text || m.subject) && (
+                  <div className="bubble">
+                    {m.subject && <strong style={{ display: "block" }}>{m.subject}</strong>}
+                    {m.text && <RichText text={m.text} />}
                   </div>
                 )}
                 {m.kind === "unsent" ? (
-                  <div className="bubble unsent">{m.from_me ? "You" : m.sender} unsent a message</div>
+                  <div className="bubble unsent">{m.from_me ? "You" : (m.sender_label ?? m.sender)} unsent a message{when(unsentAt(m))}</div>
                 ) : (
-                  (m.text || m.subject) && (
-                    <div className="bubble">
-                      {m.subject && <strong style={{ display: "block" }}>{m.subject}</strong>}
-                      {m.text && <RichText text={m.text} />}
-                    </div>
-                  )
+                  appOnly && <div className="bubble unsent">{m.app}</div>
                 )}
-                {m.reactions.length > 0 && (
-                  <div className="reacts">
-                    {m.reactions.map((r, j) => (
-                      <span key={j} className="react" title={`${r.sender} reacted ${r.emoji ?? r.kind}`}>
-                        {r.emoji ?? "•"}
-                      </span>
-                    ))}
-                  </div>
-                )}
+                {notes}
+                {reactions}
                 <div className="meta-line">
                   {meta.join(", ")}
                   {m.edits && (
@@ -265,9 +334,10 @@ export function Conversation({ archiveId, thread, anchorId, onBack, onJumpToLate
                   <div className="edits">
                     Edit history
                     <ol>
-                      {m.edits.map((e, k) => (
+                      {m.edits.map((e, k, all) => (
                         <li key={k}>
-                          {e.text} {e.ts ? `(${fmtTime(e.ts)})` : ""}
+                          {e.part !== undefined && all.some((x) => x.part !== e.part) ? `Part ${e.part + 1}: ` : ""}
+                          {e.text ?? "[couldn't be decoded]"} {e.ts ? `(${fmtTime(e.ts)})` : ""}
                         </li>
                       ))}
                     </ol>

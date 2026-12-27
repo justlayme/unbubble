@@ -37,7 +37,7 @@ export function span(first: number | null | undefined, last: number | null | und
 
 export const bytes = (n: number | null | undefined) => {
   if (!n) return "";
-  const u = ["B", "KB", "MB", "GB"];
+  const u = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   let v = n;
   while (v >= 1024 && i < u.length - 1) {

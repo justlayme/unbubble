@@ -152,7 +152,8 @@ def test_rejects_non_videos(tmp_path):
 def test_archive_round_trip(light, tmp_path, monkeypatch):
     monkeypatch.setenv("GM_DATA_DIR", str(tmp_path))
     from unbubble.archive import Archive
-    from unbubble.exporters import run_export
+    from unbubble.exporters import export
+    from unbubble.options import ExportOptions
 
     _, result, _, got, _ = light
     archive_id = write_archive(result, "light.mp4")
@@ -162,7 +163,7 @@ def test_archive_round_trip(light, tmp_path, monkeypatch):
     msgs = list(a.iter_thread(t["id"]))
     assert [m["text"] for m in msgs] == [m.text for m in got]
     assert msgs[-1]["sender"] == ("Me" if got[-1].from_me else "Jordan") or msgs[-1]["from_me"] == got[-1].from_me
-    root = run_export(a, tmp_path / "out", ["csv"], None, True, lambda f, m: None)
+    root = export(a, tmp_path / "out", ExportOptions(formats=["csv"])).root
     a.close()
     rows = (root / "Data" / "messages.csv").read_text(encoding="utf-8-sig").splitlines()
     assert len(rows) == len(got) + 1
