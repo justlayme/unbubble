@@ -256,6 +256,20 @@ def test_no_folder_stays_in_a_remark_when_personal_details_are_left_out(phone, t
     assert "jo" in log(save(a, tmp_path / "all").root).partition("names are missing")[2].partition("\n")[0]
 
 
+def test_a_conversation_that_fails_doesnt_tell_the_folder(phone, tmp_path, monkeypatch):
+    from unbubble.exporters import jsoncsv
+
+    def failing(*_):
+        raise PermissionError(13, "Permission denied", "C:\\Users\\jo dee\\Desktop\\Alex.csv.part")
+
+    a = read(phone)
+    monkeypatch.setattr(jsoncsv, "_message_values", failing)
+    result = save(a, tmp_path / "out", ["csv"], personal_details=False)
+    assert "Permission denied: 'Alex.csv.part'" in result.problems[0].reason
+    written = [log(result.root), json.dumps(manifest(result.root)), (result.root / "Export report.txt").read_text(encoding="utf-8")]
+    assert all("Alex.csv.part" in x and "jo dee" not in x for x in written)
+
+
 @pytest.mark.parametrize("name", ["[[", "[[[ and ] more", "a ] b [ c", "[x [y] z]", "\\{[{"])
 def test_brackets_in_a_name_never_end_the_declaration_early(phone, tmp_path, name):
     root = save(read(phone), tmp_path / "out", prepared_by=name).root

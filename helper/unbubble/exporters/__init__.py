@@ -40,6 +40,7 @@ from ..settings import OptionsError
 from ..util import iso_from_ms, safe_filename
 from ..windows_support import longpath, stored_file
 from .registry import Exporter, exporters, register
+from .wording import without_folders
 
 if TYPE_CHECKING:
     from ..options import ExportOptions
@@ -214,7 +215,7 @@ class ExportContext:
             undo()
             if isinstance(e, OSError) and e.errno in _FATAL:
                 raise
-            reason = " ".join(str(e).split())[:300]
+            reason = " ".join(without_folders(str(e)).split())[:300]
             self.problems.append(Problem("conversation", thread["title"], f"{type(e).__name__}: {reason}", fmt))
         else:
             self.written.setdefault(fmt, []).append(thread["id"])
@@ -304,7 +305,7 @@ def copy_attachments(ctx: ExportContext, pretend: bool = False) -> None:
                     raise
                 ctx.copy_failed.add(row["id"])
                 ctx.made_inert.discard(row["id"])
-                ctx.problems.append(Problem("attachment", f"{row['name'] or name} in {t['title']}", e.strerror or str(e)))
+                ctx.problems.append(Problem("attachment", f"{row['name'] or name} in {t['title']}", e.strerror or without_folders(str(e))))
                 try:
                     if not pretend:
                         os.unlink(longpath(dest))  # never leave half a file

@@ -7,6 +7,7 @@ always set in by four spaces, and only this module writes at the start of a line
 
 from __future__ import annotations
 
+import re
 from typing import Callable, Optional
 
 from .. import describe
@@ -15,6 +16,15 @@ FIELDS = ("time", "sender", "address", "line", "service", "id", "subject", "text
           "edits", "effect", "status", "notes")
 KEY = ('Lines that start with four spaces are what was written. Lines that start with "  * " are details and lines '
        "about the conversation, in the words of Unbubble.")
+
+
+# A path as Python writes it in the text of an error: 'C:\\Users\\jo\\a.db'. The apostrophe of "couldn't" begins none.
+_QUOTED = re.compile(r"""(?<!\w)(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""")
+
+
+def without_folders(said: str) -> str:
+    """What the system said about a file, with only the file's name: its folder tells whose computer it was on."""
+    return _QUOTED.sub(lambda m: m[0][0] + re.split(r"[\\/]+", m[0][1:-1])[-1] + m[0][-1], said)
 
 
 def one_line(text: Optional[str]) -> str:
