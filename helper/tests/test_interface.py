@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import re
 import subprocess
 import sys
@@ -658,5 +659,38 @@ def test_a_correction_waits_for_the_index_that_is_being_made(data_dir, monkeypat
             assert indexing == []
         assert "result" in await correct and indexing == [True]
         assert [h["id"] for h in (await call("archive.search", archive_id=d.name, query="hello"))["result"]] == [1]
+
+    rpc_calls(scenario)
+
+
+@pytest.mark.parametrize("opened", ["before the correction", "during it"])
+def test_what_the_page_reads_while_a_correction_waits_isnt_kept(data_dir, monkeypatch, opened):  # noqa: F811
+    """Otherwise the page and the count in the export dialog keep the old text, while the exports have the new one."""
+    from unbubble import recording, search_index
+    from unbubble.archive import Archive
+
+    d = Archive.create("screen_recording", "Sam (screen recording)")
+    data = {"title": "Sam", "is_group": False, "recorded_at": "2026-01-02T03:04", "messages": [{"text": "helo", "from_me": False, "sender": "Sam", "header": None}]}
+    (d / recording.SIDECAR).write_text(json.dumps(data), encoding="utf-8")
+    Archive.finalize(d, **recording._write_db(d, data))
+    fill = recording._fill_db
+
+    async def scenario(call, hub, replies):
+        async def text():
+            return (await call("archive.messages", archive_id=d.name, thread_id=1))["result"]["messages"][0]["text"]
+
+        def read_meanwhile(*args):  # by then the correction has the lock, and the old database is still in place
+            assert next(hub.archive(d.name).iter_thread(1))["text"] == "helo"
+            return fill(*args)
+
+        if opened == "during it":
+            if os.name == "nt":
+                pytest.skip("Windows doesn't replace a file that is open: the correction says so and changes nothing")
+            monkeypatch.setattr(recording, "_fill_db", read_meanwhile)
+        with search_index.lock(d):
+            correct = asyncio.create_task(call("recording.update", archive_id=d.name, edits={"0": "hello"}))
+            await asyncio.sleep(0.3)
+            assert await text() == "helo"
+        assert "result" in await correct and await text() == "hello"
 
     rpc_calls(scenario)

@@ -163,12 +163,11 @@ class _Conversation:
         return OWNER if from_me else f"person-{sender_id}" if sender_id in self.people else UNKNOWN
 
     def _named(self, m: dict) -> dict:
-        """The message with the owner's name for "You", which would mean the reader to a reviewer. Of several
-        messages with the GUID that it answers, none is named as the one."""
+        """The message with the owner's name for "You", which would mean the reader to a reviewer."""
         def name(x: dict) -> dict:
             return {**x, "sender_label": self.owner} if x.get("from_me", x["sender_label"] == "You") else x
 
-        return {**name(m), "reactions": [name(r) for r in m["reactions"]], "reply_to": None if m["reply_to_guid"] in self.repeated else m["reply_to"] and name(m["reply_to"])}
+        return {**name(m), "reactions": [name(r) for r in m["reactions"]], "reply_to": m["reply_to"] and name(m["reply_to"])}
 
     def _participant(self, pid: str, lines: set[str]) -> dict:
         if pid == UNKNOWN:
@@ -259,7 +258,6 @@ class _Conversation:
         if receipts:
             e["read_receipts"] = receipts
         elsewhere = m["reply_to_guid"] and m["reply_to_guid"] not in here
-        unclear = m["reply_to_guid"] in self.repeated
         own_id = e["id"] != m["guid"]
         e["custom"] = _custom([
             ("Message number", m["id"]), ("Message GUID", m["guid"] if own_id else None),
@@ -272,8 +270,7 @@ class _Conversation:
             ("Update", m["event"]), ("Unsent", clock.stamp(describe.unsent_ts(m))),
             ("Reply to message", m["reply_to_guid"] if elsewhere else None),
             ("Reply to part", None if m["reply_to_part"] is None else m["reply_to_part"] + 1),
-            ("Reply to text", "not known, because several messages have this GUID" if unclear else
-             m["reply_to"]["text"] if elsewhere and m["reply_to"] else None), *marks,
+            ("Reply to text", m["reply_to"]["text"] if elsewhere and m["reply_to"] else None), *marks,
             *(("Reaction", r) for r in reactions(self._named(m), clock)),
             *(("Edit history", describe.version_text(v) + (f" ({clock.stamp(v['ts'])}" + (f", part {v['part'] + 1})" if v.get("part") is not None else ")") if v["ts"] else ""))
               for v in m["edits"] or []),

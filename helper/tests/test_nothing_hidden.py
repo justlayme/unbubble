@@ -285,35 +285,140 @@ def test_correcting_twice_keeps_the_first_reading(recording):
     assert [m["text"] for m in side["removed"]] == ["noise"]  # kept with the archive
 
 
-@pytest.mark.parametrize("fault", ["in use", "full disk"])
+def contents(folder: Path) -> dict[Path, bytes]:
+    return {f: f.read_bytes() for f in sorted(folder.rglob("*")) if f.is_file()}
+
+
+@pytest.mark.parametrize("fault", ["archive.db in use", "recording.json in use", "manifest.json in use", "full disk", "half a file"])
 def test_a_correction_that_cant_be_finished_changes_nothing(recording, monkeypatch, fault):
     from unbubble import recording as rec
 
     recording.close()
-    files = {f: f.read_bytes() for f in sorted(recording.dir.rglob("*")) if f.is_file()}
-    replace = os.replace
+    files = contents(recording.dir)
+    replace, write_text = os.replace, Path.write_text
 
     def refuse(src, dst):
-        if str(dst).endswith("archive.db"):
+        if Path(dst).name == fault.partition(" ")[0]:
             raise PermissionError(13, "in use")  # what Windows says while an export reads the archive
         replace(src, dst)
 
     def full(*args):
         raise OSError(28, "No space left on device")
 
+    def half(path, text, **kw):
+        if path.name != "recording.json.new":
+            return write_text(path, text, **kw)
+        write_text(path, text[:20], **kw)
+        full()
+
+    in_use = fault.endswith("in use")
     with monkeypatch.context() as patch:
-        if fault == "in use":
+        if in_use:
             patch.setattr(rec.os, "replace", refuse)
-        else:
+        elif fault == "full disk":
             patch.setattr(rec, "_fill_db", full)
-        with pytest.raises(rec.RecordingError if fault == "in use" else OSError) as told:
+        else:
+            patch.setattr(Path, "write_text", half)
+        with pytest.raises(rec.RecordingError if in_use else OSError) as told:
             rec.update_archive(recording.dir, edits={"0": "hello!"})
-    assert fault != "in use" or "nothing was changed" in str(told.value)
-    assert {f: f.read_bytes() for f in sorted(recording.dir.rglob("*")) if f.is_file()} == files
+    assert not in_use or "nothing was changed" in str(told.value)
+    assert contents(recording.dir) == files
     rec.update_archive(recording.dir, edits={"0": "hello!"})  # and it can be tried again
     a = Archive(recording.id)
     assert next(a.iter_thread(1))["text"] == "hello!"
     a.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows doesn't delete the file that this test keeps open")
+def test_a_database_that_isnt_all_in_its_file_never_replaces_the_old_one(recording, monkeypatch):
+    """What was written last can still be in the file beside it, and only the one file takes the old one's place."""
+    import sqlite3
+
+    from unbubble import recording as rec
+
+    recording.close()
+    files, fill, readers = contents(recording.dir), rec._fill_db, []
+
+    def read_by_another(con, directory, data):
+        meta = fill(con, directory, data)
+        con.execute("PRAGMA busy_timeout = 0")
+        readers.append(sqlite3.connect(directory / "archive.db.new"))
+        readers[0].execute("BEGIN")
+        readers[0].execute("SELECT COUNT(*) FROM messages").fetchone()
+        return meta
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rec, "_fill_db", read_by_another)
+        with pytest.raises(OSError, match="nothing was changed"):
+            rec.update_archive(recording.dir, edits={"0": "hello!"})
+    readers[0].close()
+    assert contents(recording.dir) == files
+
+
+def test_a_correction_that_couldnt_be_put_back_is_finished_by_the_next(recording, monkeypatch):
+    """Then the corrected text is beside the old database, so that the text is already right doesn't mean that nothing is to be done."""
+    from unbubble import recording as rec
+
+    recording.close()
+    replace, again = os.replace, []
+
+    def refuse(src, dst):
+        if Path(dst).name == "manifest.json" or Path(src).name == "recording.json.old" and not again:
+            raise PermissionError(13, "in use")
+        replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rec.os, "replace", refuse)
+        with pytest.raises(rec.RecordingError, match="recording.json.old"):
+            rec.update_archive(recording.dir, edits={"0": "hello!"})
+        assert "hello!" not in (recording.dir / "recording.json.old").read_text(encoding="utf-8")
+        again.append(1)
+        with pytest.raises(rec.RecordingError, match="nothing was changed"):  # one more that fails doesn't hide it
+            rec.update_archive(recording.dir, edits={"0": "hello!"})
+    rec.update_archive(recording.dir, edits={"0": "hello!"})
+    a = Archive(recording.id)
+    assert next(a.iter_thread(1))["text"] == "hello!"
+    a.close()
+    assert a.manifest["archive_sha256"] == record.hash_files(a.dir, ["archive.db"])["archive.db"][0]
+    assert not list(a.dir.glob("*.old"))
+
+
+# ---- a reply to a GUID that several messages have ---------------------------------------------------
+
+
+@pytest.mark.parametrize("chosen", ["all", "without one of them"])
+def test_no_format_names_one_of_several_messages_as_the_one_that_was_answered(phone, tmp_path, chosen):  # noqa: F811
+    """A damaged or merged database can have several messages with one GUID."""
+    phone.add(phone.one, "TWICE", "first wording", handle=phone.alex, at=utc(2024, 3, 9, 10))
+    phone.add(phone.one, "SECOND", "second wording", handle=phone.alex, at=utc(2024, 3, 11, 10))
+    phone.add(phone.one, "ANSWER", "to which?", at=utc(2024, 3, 11, 11), thread_originator_guid="TWICE", thread_originator_part="0:0:5")
+    phone.add(phone.one, "PLAIN", "to one", at=utc(2024, 3, 11, 12), thread_originator_guid="ANSWER", thread_originator_part="0:0:5")
+    a = phone.read()
+    a.con.execute("UPDATE messages SET guid = 'TWICE' WHERE guid = 'SECOND'")
+    a.con.commit()
+    note = "Which message this replies to is not known, because several messages have this GUID"
+    page = {m["guid"]: m for m in a.messages(1)["messages"]}
+    assert page["ANSWER"]["reply_to"] is None and page["ANSWER"]["notes"] == [note]
+    result = export(a, tmp_path / "out", options(ALL, settings=COURT, **({} if chosen == "all" else {"selection": {"start": "2024-03-10"}})))
+    root = result.root
+    assert not result.problems
+    data = _json(root, "Alex Kim")["ANSWER"]
+    assert data["reply_to"] is None and data["reply_to_guid"] == "TWICE" and data["reply_to_unclear"] is True
+    (viewer,) = _viewer(root)[1].values()
+    shown = next(m for m in viewer if m.get("x") == "to which?")
+    assert "r" not in shown and shown["nt"] == [note]
+    row = _csv(root)["ANSWER"]
+    assert row["reply_to"] == "" and row["reply_to_guid"] == "TWICE" and row["note"] == note
+    sheet = next(r for r in table(book(root / "Messages.xlsx")["Messages"]) if r["Message GUID"] == "ANSWER")
+    assert not sheet["Reply to"] and sheet["Notes"] == note
+    event = next(e for events in rsmf_events(root).values() for e in events if e["body"] == "to which?")
+    custom = {c["name"]: c["value"] for c in event["custom"]}
+    assert "parent" not in event and "Reply to text" not in custom and custom["Reply to message"] == "TWICE" and custom["Note"] == note
+    text = next((root / "Text").glob("*.txt")).read_text(encoding="utf-8-sig")
+    for read_it in (lambda: text, lambda: pdf(root)):  # the text first: the PDF needs a reader, which may not be there
+        written = read_it()
+        # The one that is clear is still named, and nothing else is.
+        assert note in written and re.findall(r"Replying to [^:]*: \S+ \S+", written) == ["Replying to No. 3, You: to which?"]
 
 
 # ---- stopping -------------------------------------------------------------------------------------

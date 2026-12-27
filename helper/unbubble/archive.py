@@ -493,12 +493,16 @@ class Archive:
                 "handle": x["handle"] if v2 else None, "ts": x["ts"],
             })
         parents: dict[str, sqlite3.Row] = {}
+        unclear: set[str] = set()  # GUIDs that several messages have: a reply to one doesn't say which it answers
         reply_guids = list({r["reply_to_guid"] for r in rows if r["reply_to_guid"]})
         if reply_guids:
             for p in self.con.execute(
                 f"SELECT * FROM messages WHERE guid IN ({','.join('?' * len(reply_guids))})", reply_guids
             ):
+                if p["guid"] in parents:
+                    unclear.add(p["guid"])
                 parents[p["guid"]] = p
+        parents = {g: p for g, p in parents.items() if g not in unclear}
         # What the selection leaves out isn't quoted either; the reply says that it was left out.
         not_quoted = self._left_out([p["id"] for p in parents.values()])
         left_out = {g for g, p in parents.items() if p["id"] in not_quoted}
@@ -578,6 +582,7 @@ class Archive:
                 "related_guid": r["related_guid"] if v2 else None, "effect": r["effect"], "app": r["app"],
                 "reply_to": quoted(reply_guid, reply_part) if reply_guid else None,
                 "reply_to_guid": reply_guid, "reply_to_part": reply_part, "reply_to_left_out": reply_guid in left_out,
+                "reply_to_unclear": reply_guid in unclear,
                 "edits": loads(r["edits"]),
                 # Messages also sets the edit date when a message, or part of it, is unsent.
                 "edited": bool(r["edits"] or (v3 and r["edited_ts"] and not unsent_edit)),

@@ -128,7 +128,7 @@ def _sign(ctx, settings: Settings, progress) -> Optional[dict]:
         except Exception as e:
             if isinstance(e, OSError) and e.errno in _FATAL:
                 raise
-            reason = f"it couldn't be signed: {type(e).__name__}: {' '.join(str(e).split())[:200]}"
+            reason = f"it couldn't be signed: {type(e).__name__}: {' '.join(without_folders(str(e)).split())[:200]}"
             out["not_signed"].append({"path": name, "reason": reason})
             ctx.problems.append(Problem("signature", name, reason, "evidence"))
     if not pdfs:

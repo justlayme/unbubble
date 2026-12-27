@@ -57,6 +57,7 @@ class Hub:
         # closed the page, or the computer slept, while it ran.
         self.last_export: Optional[dict] = None
         self.archives: dict[str, Archive] = {}
+        self._opening = threading.Lock()
         self.exported: set[str] = set()
         self.indexing: set[asyncio.Task] = set()
 
@@ -65,11 +66,19 @@ class Hub:
         return self.job is not None and not self.job.done()
 
     def archive(self, archive_id: str) -> Archive:
-        a = self.archives.get(archive_id)
-        if a is None:
-            a = Archive(archive_id)
-            self.archives[archive_id] = a
-        return a
+        with self._opening:
+            a = self.archives.get(archive_id)
+            if a is None:
+                a = Archive(archive_id)
+                self.archives[archive_id] = a
+            return a
+
+    def forget(self, archive_id: str) -> None:
+        """Close an archive that is being rewritten. Whoever asks for it next opens it again."""
+        with self._opening:
+            a = self.archives.pop(archive_id, None)
+        if a is not None:
+            a.close()
 
     def prepare_search(self, archive_id: str) -> None:
         """Make the search index of an archive that has just been opened, if it has none yet, so that
@@ -410,13 +419,16 @@ class Rpc:
 
         if HUB.running:
             raise RpcError("busy", f"Wait for the current {HUB.job_kind} to finish")
-        a = HUB.archives.pop(archive_id, None) or Archive(archive_id)
+        directory = Archive(archive_id).dir
 
         def correct() -> None:
             # An index being made keeps the archive open, and Windows doesn't replace a file that is.
-            with search_index.lock(a.dir):
-                a.close()
-                update_archive(a.dir, recorded_at=recorded_at, names=names, title=title, edits=edits)
+            with search_index.lock(directory):
+                HUB.forget(archive_id)
+                try:
+                    update_archive(directory, recorded_at=recorded_at, names=names, title=title, edits=edits)
+                finally:
+                    HUB.forget(archive_id)  # the page may have opened it meanwhile, and that one still has the old messages
 
         try:
             await asyncio.to_thread(correct)

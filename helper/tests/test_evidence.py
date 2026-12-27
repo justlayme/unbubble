@@ -270,6 +270,18 @@ def test_a_conversation_that_fails_doesnt_tell_the_folder(phone, tmp_path, monke
     assert all("Alex.csv.part" in x and "jo dee" not in x for x in written)
 
 
+@pytest.mark.parametrize("folder", ["/Users/jo dee/Desktop/", "C:\\Users\\jo dee\\Desktop\\", "/Users/jo dee/" + "long folder/" * 30])
+def test_a_pdf_that_couldnt_be_signed_doesnt_tell_the_folder(phone, tmp_path, monkeypatch, certificate, folder):
+    def failing(path, _):
+        raise PermissionError(13, "Permission denied", f"{folder}{path.name}.part")
+
+    monkeypatch.setattr(evidence.signing, "sign_pdf", failing)
+    result = save(read(phone), tmp_path / "out", ["pdf"], personal_details=False, sign_certificate=str(certificate), sign_password="open-sesame")
+    assert "Permission denied: 'Alex Kim.pdf.part'" in result.problems[0].reason
+    written = [log(result.root), json.dumps(manifest(result.root)), (result.root / "Export report.txt").read_text(encoding="utf-8")]
+    assert all("Alex Kim.pdf.part" in x and "jo dee" not in x for x in written)
+
+
 @pytest.mark.parametrize("name", ["[[", "[[[ and ] more", "a ] b [ c", "[x [y] z]", "\\{[{"])
 def test_brackets_in_a_name_never_end_the_declaration_early(phone, tmp_path, name):
     root = save(read(phone), tmp_path / "out", prepared_by=name).root

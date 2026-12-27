@@ -33,16 +33,17 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import sqlite3
 import struct
 import threading
 import unicodedata
-from contextlib import closing
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 ProgressFn = Callable[[float, str], None]
 
@@ -1603,21 +1604,78 @@ def update_archive(directory: Path, *, recorded_at: Optional[str] = None,
     by_hand["corrected"] = sum(m.get("read_as") is not None for m in data["messages"])
     by_hand["reviewed"] = sum("read_as" in m and m["read_as"] is None for m in data["messages"])
     by_hand["removed"] = len(removed)
-    # The correction and the database made from it change together: both are written beside the ones in
-    # use and take their place at the end, so a correction that can't be finished changes nothing.
+    # The correction, the database made from it and the hash in the manifest change together: each is
+    # written beside the one in use, and what was already replaced is put back when a later one fails.
     corrected = path.with_name(SIDECAR + ".new")
-    corrected.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-    if _shown(data) == before:
-        os.replace(corrected, path)
-        return {k: Archive(directory.name).manifest.get(k) for k in ("threads", "messages", "people", "first_ts", "last_ts")}
+    label = f"{data.get('title_override') or data['title']} (screen recording)"
+    replaced = (*(directory / f"archive.db{suffix}" for suffix in ("", "-wal")), path)
+    # A copy still there is of a correction that was cut off. Then these files may not belong together.
+    unfinished = any(_copy_of(f).exists() for f in replaced)
     try:
-        meta = _write_db(directory, data)
-        os.replace(corrected, path)
+        corrected.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+        if _shown(data) == before and not unfinished:
+            os.replace(corrected, path)
+            return {k: Archive(directory.name).manifest.get(k) for k in ("threads", "messages", "people", "first_ts", "last_ts")}
+        with _all_or_none(*replaced):
+            meta = _write_db(directory, data)
+            os.replace(corrected, path)
+            Archive.finalize(directory, label=label, recorded_at=data["recorded_at"], recorded_at_assumed=data.get("recorded_at_assumed"), **meta)
+        return meta
+    except PermissionError:  # Windows doesn't replace a file that something has open
+        raise RecordingError(IN_USE) from None
     finally:
         corrected.unlink(missing_ok=True)
-    label = f"{data.get('title_override') or data['title']} (screen recording)"
-    Archive.finalize(directory, label=label, recorded_at=data["recorded_at"], recorded_at_assumed=data.get("recorded_at_assumed"), **meta)
-    return meta
+
+
+IN_USE = ("This conversation is open somewhere else, so nothing was changed. "
+          "Wait for its export to finish, or close other Unbubble windows, and try again.")
+
+
+def _copy_of(f: Path) -> Path:
+    return f.with_name(f.name + ".old")
+
+
+@contextmanager
+def _all_or_none(*files: Path) -> Iterator[None]:
+    """When what is done inside fails, these files are again as they were. A copy of each is kept
+    meanwhile, because one name can be replaced at once, but not several. Copies that were there before
+    stay until something is finished: they say that the files may not belong together."""
+    copies = {f: _copy_of(f) for f in files}
+    unfinished = any(copy.exists() for copy in copies.values())
+
+    def discard() -> None:
+        for copy in copies.values():
+            with suppress(OSError):  # the next correction does it; by now the files themselves are right
+                copy.unlink(missing_ok=True)
+
+    try:
+        for f, copy in copies.items():
+            copy.unlink(missing_ok=True)  # left by a computer that was switched off
+            if f.exists():
+                shutil.copyfile(f, copy)
+    except BaseException:
+        if not unfinished:
+            discard()
+        raise
+    try:
+        yield
+    except BaseException as e:
+        lost = []
+        for f, copy in copies.items():
+            try:
+                if not copy.exists():
+                    f.unlink(missing_ok=True)
+                elif not f.exists() or f.read_bytes() != copy.read_bytes():  # else nothing was done to it, perhaps because it is in use
+                    os.replace(copy, f)
+            except OSError:
+                lost += [copy.name] if copy.exists() else []
+        if lost:  # then those copies are all there is of what was there, so they stay
+            raise RecordingError(f"The correction couldn't be finished, and what was there before couldn't be put back. It is in {files[0].parent}: "
+                                 f"{', '.join(lost)}") from e
+        if not unfinished:
+            discard()
+        raise
+    discard()
 
 
 def _write_db(directory: Path, data: dict) -> dict:
@@ -1625,13 +1683,13 @@ def _write_db(directory: Path, data: dict) -> dict:
     db, partial = directory / "archive.db", directory / "archive.db.new"
     _remove_db(partial)  # left by a computer that was switched off
     try:
-        with closing(sqlite3.connect(partial)) as con:  # closing also brings everything into the one file
+        with closing(sqlite3.connect(partial)) as con:
             meta = _fill_db(con, directory, data)
-        try:
-            os.replace(partial, db)
-        except PermissionError:  # Windows doesn't replace a file that something has open
-            raise RecordingError("This conversation is open somewhere else, so nothing was changed. "
-                                 "Wait for its export to finish, or close other Unbubble windows, and try again.") from None
+            # Only the one file takes the old one's place. Closing brings everything into it too, but says nothing when that fails.
+            busy, left, _ = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if busy or left > 0:
+                raise OSError("The messages couldn't be written completely, so nothing was changed.")
+        os.replace(partial, db)
         for suffix in ("-wal", "-shm"):  # they belong to the database that was replaced
             Path(str(db) + suffix).unlink(missing_ok=True)
         return meta

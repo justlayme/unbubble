@@ -147,7 +147,8 @@ export interface Message {
   related_guid: string | null;
   effect: string | null;
   app: string | null;
-  /** Null with a `reply_to_guid` means the message replied to isn't in the archive, or, in a
+  /** Null with a `reply_to_guid` means the message replied to isn't in the archive; that several
+   *  messages have this GUID, so which one was answered isn't known (`reply_to_unclear`); or, in a
    *  filtered export, that the filter left it out (`reply_to_left_out`). */
   reply_to: {
     guid: string;
@@ -159,6 +160,7 @@ export interface Message {
   } | null;
   reply_to_guid: string | null;
   reply_to_left_out?: boolean;
+  reply_to_unclear?: boolean;
   reply_to_part: number | null;
   /** Every wording, grouped by part; text is null when a version couldn't be decoded. */
   edits: { text: string | null; ts: number | null; part?: number; damaged?: boolean; raw_text?: string }[] | null;

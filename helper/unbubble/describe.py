@@ -29,6 +29,7 @@ REPLY_PARTS = {
 }
 REPLY_UNAVAILABLE = "Replying to a message that isn't in this archive"
 REPLY_LEFT_OUT = "Replying to a message that the filter left out of this export"
+REPLY_UNCLEAR = "Which message this replies to is not known, because several messages have this GUID"
 
 PART_UNSENT = "Part of this message was unsent"
 
@@ -189,7 +190,7 @@ def message_notes(m: dict) -> list[str]:
     if m.get("time_heading"):
         notes.append(f"Under the heading “{visible(m['time_heading'])}”")
     if m["reply_to_guid"] and not m["reply_to"]:
-        notes.append(REPLY_LEFT_OUT if m.get("reply_to_left_out") else REPLY_UNAVAILABLE)
+        notes.append(REPLY_UNCLEAR if m.get("reply_to_unclear") else REPLY_LEFT_OUT if m.get("reply_to_left_out") else REPLY_UNAVAILABLE)
     elif m["reply_to"] and m["reply_to"].get("part_state") in REPLY_PARTS:
         notes.append(REPLY_PARTS[m["reply_to"]["part_state"]][1])
     if m["send_state"] in SEND_STATES:

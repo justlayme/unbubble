@@ -491,7 +491,7 @@ def test_rsmf_has_messages_without_a_guid_or_with_the_same(phone, tmp_path, spli
     assert [custom[x].get("Message GUID") for x in ("first", "second", "third", "fourth", "fifth", "to which?")] == ["ONE", "ONE", None, None, "message-3", None]
     assert "Event id" in custom["first"] and "Event id" in custom["third"] and "Event id" not in custom["to which?"]
     # Which of the two was answered isn't stored, so neither is named, here or in the text of the file.
-    assert "parent" not in events["to which?"] and custom["to which?"]["Reply to message"] == "ONE" and "not known" in custom["to which?"]["Reply to text"]
+    assert "parent" not in events["to which?"] and custom["to which?"]["Reply to message"] == "ONE" and "not known" in custom["to which?"]["Note"]
     assert b"Replying to No. 2" not in next(root.rglob("*.rsmf")).read_bytes()
     assert "parent" not in events["to nobody"] and events["to unclear"]["parent"] == "UNCLEAR"
     # The same ids when only some of them are chosen.
