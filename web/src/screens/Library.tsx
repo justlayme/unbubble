@@ -4,6 +4,7 @@ import { explain, type Explanation } from "../copy";
 import { limits, NO_FILTER, searchToSave, toSelection, type Filter } from "../exportChoices";
 import { count, span, threadDate } from "../format";
 import { getClient, useConnectStatus } from "../useHelper";
+import { Latest } from "../latest";
 import { useExportJob } from "../useExportJob";
 import { Conversation } from "../components/Conversation";
 import { ExportDialog, type StartWith } from "../components/ExportDialog";
@@ -62,49 +63,53 @@ function useResults(archiveId: string, filter: Filter, threadId: number | null, 
     const f = { ...filter, search };
     return limits(f) ? JSON.stringify(toSelection(f, threadId !== null ? { threads: [threadId] } : {})) : null;
   }, [filter, search, threadId]);
-  const asked = useRef(0);
+  // Everything that decides which messages are found, and in which order.
+  const question = wanted && JSON.stringify([archiveId, full, sort, wanted]);
+  const latest = useRef(new Latest()).current;
 
   const ask = useCallback(
-    async (after: [number, number] | null) => {
-      if (wanted === null) return;
-      const mine = ++asked.current;
+    (after: [number, number] | null, delay = 0) => {
+      if (wanted === null || question === null) return;
       const selection = JSON.parse(wanted) as Selection;
       setBusy(true);
-      try {
-        let page: Pick<FindPage, "hits" | "total" | "next"> & Partial<FindPage>;
-        if (full) page = await getClient().call("archive.find", { archive_id: archiveId, selection, sort, limit: PAGE, after, typing: true });
-        else {
+      latest.ask(
+        async (): Promise<Pick<FindPage, "hits" | "total" | "next"> & Partial<FindPage>> => {
+          if (full) return getClient().call("archive.find", { archive_id: archiveId, selection, sort, limit: PAGE, after, typing: true });
           const hits = await getClient().call("archive.search", { archive_id: archiveId, query: selection.search ?? "" });
-          page = { hits: hits as FindPage["hits"], total: hits.length, next: null };
-        }
-        if (mine !== asked.current) return;
-        setResults((r) => ({
-          hits: after && r ? [...r.hits, ...page.hits] : page.hits, total: page.total, next: page.next, selection: page.selection ?? null, zone: page.time_zone ?? null, answers: wanted,
-        }));
-        setError(null);
-      } catch (e) {
-        if (mine !== asked.current) return;
-        setResults(null);
-        if (e instanceof HelperError) setError({ where: String(e.data.where ?? ""), message: e.code === "bad_query" || e.data.where ? e.message : explain(e.code, undefined, e.message).body });
-      }
-      if (mine === asked.current) setBusy(false);
+          return { hits: hits as FindPage["hits"], total: hits.length, next: null };
+        },
+        (page) => {
+          setResults((r) => ({
+            hits: after && r ? [...r.hits, ...page.hits] : page.hits, total: page.total, next: page.next, selection: page.selection ?? null, zone: page.time_zone ?? null, answers: question,
+          }));
+          setError(null);
+          setBusy(false);
+        },
+        (e) => {
+          setResults(null);
+          if (e instanceof HelperError) setError({ where: String(e.data.where ?? ""), message: e.code === "bad_query" || e.data.where ? e.message : explain(e.code, undefined, e.message).body });
+          setBusy(false);
+        },
+        delay,
+      );
     },
-    [archiveId, wanted, sort, full],
+    [archiveId, wanted, question, sort, full, latest],
   );
 
   useEffect(() => {
     if (wanted === null) {
-      asked.current++;
       setResults(null);
       setError(null);
       setBusy(false);
       return;
     }
-    const id = setTimeout(() => void ask(null), 180);
-    return () => clearTimeout(id);
-  }, [ask, wanted]);
+    ask(null, 180);
+    // What is on its way answers another question than the next one.
+    return () => latest.stop();
+  }, [ask, wanted, latest]);
 
-  return { results, error, busy, answered: results !== null && results.answers === wanted, more: () => void ask(results?.next ?? null) };
+  const answered = results !== null && results.answers === question;
+  return { results, error, busy, answered, more: () => answered && ask(results.next) };
 }
 
 type Picking = "conversations" | "messages";
@@ -400,7 +405,7 @@ export function Library({ archiveId, onBack, showExport, onUpload, uploadLabel =
             </p>
           )}
           <div className="sr-only" role="status">
-            {searching && results && !busy ? `${count(results.total, "message")} found` : ""}
+            {searching && results && answered && !busy ? `${count(results.total, "message")} found` : ""}
           </div>
           {results && results.hits.length > 0 && (
             <>
@@ -416,7 +421,7 @@ export function Library({ archiveId, onBack, showExport, onUpload, uploadLabel =
                     </button>
                     <button
                       className="btn-link"
-                      disabled={!catalog}
+                      disabled={!catalog || !answered}
                       onClick={() => save(threadId !== null ? "current" : "all", found())}
                     >
                       Save these
@@ -431,6 +436,7 @@ export function Library({ archiveId, onBack, showExport, onUpload, uploadLabel =
                       <input
                         type="checkbox"
                         aria-label={`Select the message from ${h.sender}`}
+                        disabled={!answered}
                         checked={pickedMessages.has(h.id)}
                         onChange={(e) => pickMessages([h.id], e.target.checked)}
                       />
@@ -452,7 +458,7 @@ export function Library({ archiveId, onBack, showExport, onUpload, uploadLabel =
                 ))}
               </ul>
               {results.next && (
-                <button className="more-hits" disabled={busy} onClick={more}>
+                <button className="more-hits" disabled={busy || !answered} onClick={more}>
                   {busy ? "Loading…" : `Show more (${(results.total - results.hits.length).toLocaleString()} left)`}
                 </button>
               )}

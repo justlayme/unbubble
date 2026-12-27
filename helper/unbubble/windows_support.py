@@ -10,8 +10,11 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
@@ -266,6 +269,31 @@ def remove(path: Path) -> None:
         os.unlink(longpath(path))
     except FileNotFoundError:
         pass
+
+
+def remove_folder(path: Path) -> None:
+    """Delete a folder of ours with everything in it, if it is there. Raises when some of it is left."""
+    def unlock(func, name, _) -> None:
+        # Windows doesn't delete a file that can only be read, and a copied photo can be one.
+        if not IS_WINDOWS or func not in (os.unlink, os.rmdir):
+            raise  # noqa: PLE0704 - called while the error is handled
+        os.chmod(name, stat.S_IWRITE)
+        func(name)
+
+    how = {"onexc" if sys.version_info >= (3, 12) else "onerror": unlock}
+    for attempt in range(4):
+        try:
+            shutil.rmtree(longpath(path), **how)
+            return
+        except FileNotFoundError:
+            if not os.path.lexists(longpath(path)):
+                return
+        except OSError:
+            if attempt == 3:
+                raise
+        time.sleep(0.1 * (attempt + 1))  # a virus scanner can have a new file open for a moment
+    if os.path.lexists(longpath(path)):
+        raise OSError(f"{path.name} couldn't be deleted")
 
 
 def stored_file(path: Optional[Path | str]) -> Optional[Path]:

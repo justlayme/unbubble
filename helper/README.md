@@ -8,7 +8,7 @@ Licensed GPL-3.0-or-later.
 
 ## Archives and exports
 
-`normalize.py` turns an Apple Messages database into an archive (`archive.db`). Its layout has a version, `ARCHIVE_FORMAT`, stored as the database's `user_version` and as `format_version` in `manifest.json`. Older archives keep opening: whatever they never recorded reads as `null`, which means unknown. An archive from a newer version is refused instead of being read wrongly.
+`normalize.py` turns an Apple Messages database into an archive (`archive.db`). Its layout has a version, `ARCHIVE_FORMAT`, stored as the database's `user_version` and as `format_version` in `manifest.json`. Older archives keep opening: whatever they never recorded reads as `null`, which means unknown. An archive from a newer version is refused instead of being read wrongly. Unbubble 1.2 and earlier don't have that check: after going back to one, it shows scheduled and failed messages as sent, as it does with those that it reads itself.
 
 Every row of the source `message` table becomes a message, a reaction, or a counted skip with a reason (`meta.accounting`). Each export writes these counts, and anything it couldn't write, to `Export report.txt`.
 
@@ -129,7 +129,7 @@ Serial number, UDID, phone number and similar details appear only in the evidenc
 
     unbubble verify <export folder | ZIP> [--expect <the hash you noted>] [--json]
 
-finds changed, missing, added and renamed files (`record.py`), and also a list that disagrees with `manifest.json`. Files that computers add by themselves, such as `.DS_Store` and the `._` files of a Mac, are named, but aren't counted as a difference. `Verification.headline` is the result in a sentence; show that and `about_hash`, not words of your own. `fits` says whether the noted hash is the one of the list, of the ZIP, or of neither. The app has the same as `export.verify`.
+finds changed, missing, added and renamed files (`record.py`), and also a list that disagrees with `manifest.json`. Files that computers add by themselves, such as `.DS_Store` and the `._` files of a Mac, are named, but aren't counted as a difference. `Verification.headline` is the result in a sentence; show that and `about_hash`, not words of your own. `fits` says whether the noted hash is the one of the list, of the ZIP, or of neither. A ZIP is hashed and read through one open file, and there is no result when it was changed or replaced meanwhile. The app has the same as `export.verify`.
 
 A **screen recording** is read by text recognition, and people correct it. Every export says so, says how many messages were corrected, confirmed or removed by hand, and shows with each corrected message what was read first. `recording.json`, in the folder of the archive, keeps both, and the hash of the archive as it was first read stays in the evidence record.
 
@@ -141,13 +141,13 @@ The interface is in `../web`. `cd web && npm run build:app` builds it into `unbu
 
 | Method | For |
 | --- | --- |
-| `hello` | `features` has `export-options` when the methods below exist. Without it the page shows its older, simple dialog. `last-export` and `verify-cancel` stand for `export.acknowledge` and `export.verify_cancel` |
+| `hello` | `features` has `export-options` when the methods below exist. Without it the page shows its older, simple dialog. `last-export` and `verify-cancel` stand for `export.acknowledge` and `export.verify_cancel`, `ended-exports` for the list of that name |
 | `archive.find`, `archive.facets`, `archive.counts` | search and filters |
 | `export.formats` | the purposes, formats, and every setting with its type, choices, limits and default |
 | `export.preview` | what an export would save, counted, or an error with `where` it is |
 | `export.preview_pages` | the first pages of the PDF, from the code that writes it (`preview_pdf`). Totals that are only known at the end show as "…" |
-| `export.start`, `job.cancel` | `export.progress`, then `export.saved`, `export.failed` or `export.cancelled`. The last comes when the files are gone. Asking twice does nothing more, and an export that was complete before it heard of it is reported as saved |
-| `export.acknowledge` | somebody has seen how the export with this `export_id` ended. Until then `hello` has it as `last_export`, for a page that was closed meanwhile |
+| `export.start`, `job.cancel` | `export.progress`, then `export.saved`, `export.failed` or `export.cancelled`. The last comes when the files are gone, and `export.failed` instead when some of them can't be deleted: it says which. Asking twice does nothing more, and an export that was complete before it heard of it is reported as saved |
+| `export.acknowledge` | somebody has seen how the export with this `export_id` ended. Until then `hello` has it in `ended_exports`, oldest first, for a page that was closed meanwhile or while another page started the next. `last_export` is the newest of them |
 | `export.check_folder`, `export.choose_folder`, `export.choose_file` | whether a folder syncs to a cloud, the free space, and the system's own choosers |
 | `export.verify`, `export.verify_cancel` | checks an export against its evidence record |
 
@@ -174,7 +174,7 @@ Put a module in `exporters/` that calls `register`. `exporters/registry.py` expl
     unbubble search <archive> 'dinner NEAR/5 friday' --from 2024-01-01
     unbubble export <archive> --formats pdf,csv --conversation "Trip" --person me --to 2024-06-30 --time-zone Europe/London --dry-run
 
-`unbubble export --help` lists every filter and every setting. `conversations`, `numbers`, `search`, `export` and `verify` take `--json`. `--dry-run` prints the counts and writes nothing; with `--json` it also prints the options, which `--options FILE` reads back.
+`unbubble export --help` lists every filter and every setting. `conversations`, `numbers`, `search`, `export` and `verify` take `--json`. `--dry-run` prints the counts and writes nothing; with `--json` it also prints the options, and `--options FILE` reads what was printed back.
 
 | Exit code | Meaning |
 | --- | --- |

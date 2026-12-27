@@ -812,8 +812,11 @@ def _normalize(
     out.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [(k, json.dumps(v)) for k, v in meta.items()])
     provenance.write(out, sources, provenance.acquisition(started, acquisition))
     out.commit()
+    whole = provenance.into_one_file(out)
     out.close()
     src.close()
+    if not whole:  # the hash of the archive is made from that file
+        raise OSError("The messages couldn't be written completely.")
     search_index.ensure(archive_db.parent, lambda f: progress(0.97 + 0.03 * f, "Indexing for search"))
     progress(1.0, "Done")
     return result

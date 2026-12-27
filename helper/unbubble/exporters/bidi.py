@@ -19,9 +19,10 @@ from functools import lru_cache
 from typing import Optional
 
 # Around a name or quotation inside our own sentence, so its direction can't rearrange the sentence.
-# They act as FSI and PDI, and are noncharacters, which no message contains, so they can be left out
-# of the drawing without losing anything of a message.
-ISOLATE, END_ISOLATE = "\ufdd0", "\ufdd1"
+# They act as FSI and PDI, and are left out of the drawing. A message can hold any character, also one
+# that Unicode reserves for programs, so these are halves of one: no text that was stored has them,
+# because neither UTF-8 nor SQLite can.
+ISOLATE, END_ISOLATE = "\ud800", "\udc00"
 
 _MAX_DEPTH = 125
 _STRONG_RTL = ("R", "AL")
@@ -40,6 +41,8 @@ def _class(ch: str) -> str:
         return found
     # Unassigned characters take the direction of their block.
     code = ord(ch)
+    if 0xFDD0 <= code <= 0xFDEF or code & 0xFFFE == 0xFFFE:
+        return "BN"  # never a character, so it has no say in the direction
     if 0x0590 <= code <= 0x05FF or 0x07C0 <= code <= 0x085F or 0xFB1D <= code <= 0xFB4F or 0x10800 <= code <= 0x10FFF:
         return "R"
     if 0x0600 <= code <= 0x07BF or 0x0860 <= code <= 0x08FF or 0xFB50 <= code <= 0xFDCF or 0xFDF0 <= code <= 0xFDFF:
@@ -50,6 +53,11 @@ def _class(ch: str) -> str:
 def needs_bidi(text: str) -> bool:
     """Whether drawing `text` from left to right would show it wrongly."""
     return not text.isascii() and any(_class(c) in ("R", "AL", "AN", "RLE", "RLO", "RLI") for c in text)
+
+
+def without_marks(text: str) -> str:
+    """`text` without the marks of `isolated`."""
+    return text.replace(ISOLATE, "").replace(END_ISOLATE, "")
 
 
 def isolated(text: str) -> str:

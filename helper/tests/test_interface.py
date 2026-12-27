@@ -217,6 +217,7 @@ def rpc_calls(scenario):
         async def send(msg):
             replies.append(msg)
 
+        HUB.ended_exports = []  # those of other tests
         rpc = Rpc(send, "direct")
         n = 0
 
@@ -551,10 +552,10 @@ def test_a_check_of_an_export_can_be_stopped(phone, tmp_path, monkeypatch):  # n
     reading, go_on = threading.Event(), threading.Event()
     real = record.hash_stream
 
-    def slow(fh, check_stop=lambda: None):
+    def slow(fh, check_stop=lambda: None, *more):
         reading.set()
         go_on.wait(5)
-        return real(fh, check_stop)
+        return real(fh, check_stop, *more)
 
     monkeypatch.setattr(record, "hash_stream", slow)
 

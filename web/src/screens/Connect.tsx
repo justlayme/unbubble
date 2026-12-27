@@ -55,7 +55,10 @@ export function Connect({ error, passwordFor, onDismissError, onCaptureStarted, 
 
   useEffect(() => {
     if (!connected) return;
-    client.call("archives.list", {}).then(setArchives, (e) => e instanceof HelperError && setArchiveError(explain(e.code, undefined, e.message)));
+    client.call("archives.list", {}).then((list) => {
+      setArchives(list);
+      setArchiveError(null); // an earlier connection may have failed at it
+    }, (e) => e instanceof HelperError && setArchiveError(explain(e.code, undefined, e.message)));
   }, [client, connected]);
 
   useHelperEvents(

@@ -20,6 +20,8 @@ export interface Hello {
   job: { kind: "capture" | "export" | "recording"; last: ServerEvent | null; /** Asked to stop, and clearing up. */ stopping?: boolean } | null;
   /** How the last export ended, until `export.acknowledge` says that somebody has seen it. */
   last_export?: LastExport | null;
+  /** The same of every export that nobody has seen the end of, oldest first. Helpers before "ended-exports" have `last_export` only. */
+  ended_exports?: LastExport[];
 }
 
 export type LastExport = { id: string } & Extract<ServerEvent, { event: "export.saved" | "export.failed" | "export.cancelled" }>;
@@ -388,7 +390,7 @@ export type ExportFormat = "html" | "pdf" | "json" | "csv" | "xlsx" | "txt" | "r
 
 /** Something an export couldn't write; everything else in it is complete. */
 export interface ExportProblem {
-  kind: "conversation" | "attachment" | "signature" | "package";
+  kind: "conversation" | "attachment" | "signature" | "package" | "leftover";
   what: string;
   reason: string;
   format: ExportFormat | null;

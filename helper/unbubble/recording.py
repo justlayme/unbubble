@@ -1610,7 +1610,7 @@ def update_archive(directory: Path, *, recorded_at: Optional[str] = None,
     label = f"{data.get('title_override') or data['title']} (screen recording)"
     replaced = (*(directory / f"archive.db{suffix}" for suffix in ("", "-wal")), path)
     # A copy still there is of a correction that was cut off. Then these files may not belong together.
-    unfinished = any(_copy_of(f).exists() for f in replaced)
+    unfinished = bool(_copies_of(*replaced))
     try:
         corrected.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
         if _shown(data) == before and not unfinished:
@@ -1631,31 +1631,34 @@ IN_USE = ("This conversation is open somewhere else, so nothing was changed. "
           "Wait for its export to finish, or close other Unbubble windows, and try again.")
 
 
-def _copy_of(f: Path) -> Path:
-    return f.with_name(f.name + ".old")
+def _copies_of(*files: Path) -> list[Path]:
+    """The copies that earlier corrections left: "archive.db.old", "archive.db.old2" and so on."""
+    return [copy for f in files for copy in f.parent.glob(f"{f.name}.old*")]
 
 
 @contextmanager
 def _all_or_none(*files: Path) -> Iterator[None]:
     """When what is done inside fails, these files are again as they were. A copy of each is kept
     meanwhile, because one name can be replaced at once, but not several. Copies that were there before
-    stay until something is finished: they say that the files may not belong together."""
-    copies = {f: _copy_of(f) for f in files}
-    unfinished = any(copy.exists() for copy in copies.values())
+    stay until something is finished: they say that the files may not belong together, and can be all
+    there is of what was there before. So the new copies never take their names."""
+    before = _copies_of(*files)
+    n, taken = 1, {copy.name for copy in before}
+    while taken & {f"{f.name}.old{n if n > 1 else ''}" for f in files}:
+        n += 1
+    copies = {f: f.with_name(f"{f.name}.old{n if n > 1 else ''}") for f in files}
 
-    def discard() -> None:
-        for copy in copies.values():
+    def discard(*more: Path) -> None:
+        for copy in (*copies.values(), *more):
             with suppress(OSError):  # the next correction does it; by now the files themselves are right
                 copy.unlink(missing_ok=True)
 
     try:
         for f, copy in copies.items():
-            copy.unlink(missing_ok=True)  # left by a computer that was switched off
             if f.exists():
                 shutil.copyfile(f, copy)
     except BaseException:
-        if not unfinished:
-            discard()
+        discard()
         raise
     try:
         yield
@@ -1672,22 +1675,21 @@ def _all_or_none(*files: Path) -> Iterator[None]:
         if lost:  # then those copies are all there is of what was there, so they stay
             raise RecordingError(f"The correction couldn't be finished, and what was there before couldn't be put back. It is in {files[0].parent}: "
                                  f"{', '.join(lost)}") from e
-        if not unfinished:
-            discard()
+        discard()
         raise
-    discard()
+    discard(*before)
 
 
 def _write_db(directory: Path, data: dict) -> dict:
     """Make `archive.db` from what was read. An older one stays until the new one is complete."""
+    from . import provenance
+
     db, partial = directory / "archive.db", directory / "archive.db.new"
     _remove_db(partial)  # left by a computer that was switched off
     try:
         with closing(sqlite3.connect(partial)) as con:
             meta = _fill_db(con, directory, data)
-            # Only the one file takes the old one's place. Closing brings everything into it too, but says nothing when that fails.
-            busy, left, _ = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-            if busy or left > 0:
+            if not provenance.into_one_file(con):  # only that file takes the old one's place
                 raise OSError("The messages couldn't be written completely, so nothing was changed.")
         os.replace(partial, db)
         for suffix in ("-wal", "-shm"):  # they belong to the database that was replaced

@@ -54,9 +54,9 @@ class Hub:
         self.last_job_event: Optional[dict] = None
         self.job_archive: Optional[str] = None  # the archive it reads from
         self.stopping = False  # it was asked to stop, and is still clearing up
-        # How the last export ended, until a page says that the person has seen it: they may have
-        # closed the page, or the computer slept, while it ran.
-        self.last_export: Optional[dict] = None
+        # How exports ended, oldest first, each until a page says that the person has seen it: they may
+        # have closed the page, or the computer slept, while it ran. Another page can have started the next.
+        self.ended_exports: list[dict] = []
         self.archives: dict[str, Archive] = {}
         self._opening = threading.Lock()
         self._closed: set[str] = set()  # archives being deleted
@@ -113,8 +113,8 @@ class Hub:
         if event.startswith(("capture.", "export.", "recording.")):
             self.last_job_event = msg
         if event in ("export.saved", "export.failed", "export.cancelled"):
-            self.last_export = {"id": uuid.uuid4().hex, **msg}
-            msg = {**msg, "data": {**data, "export_id": self.last_export["id"]}}
+            self.ended_exports = [*self.ended_exports[-49:], {"id": uuid.uuid4().hex, **msg}]  # a page that never says so mustn't fill the memory
+            msg = {**msg, "data": {**data, "export_id": self.ended_exports[-1]["id"]}}
         for s in list(self.sessions):
             s.push(msg)
 
@@ -198,14 +198,15 @@ class Rpc:
             "version": __version__,
             "protocol": PROTOCOL_VERSION,
             # What a page can count on beyond the protocol's first version, so that it never has to guess from `version`.
-            "features": ["export-options", "last-export", "verify-cancel"],
+            "features": ["export-options", "last-export", "ended-exports", "verify-cancel"],
             "platform": mock.platform_override() or {"darwin": "mac", "win32": "windows"}.get(sys.platform, "linux"),
             "os_version": platform.release(),
             "transport": self.transport,
             "drivers": mock.driver_status() if mock.enabled() else await asyncio.to_thread(win.driver_status),
             "export_dir": str(default_export_dir()),
             "job": {"kind": HUB.job_kind, "last": HUB.last_job_event, "stopping": HUB.stopping} if HUB.running else None,
-            "last_export": HUB.last_export,
+            "last_export": HUB.ended_exports[-1] if HUB.ended_exports else None,  # for pages that know of one only
+            "ended_exports": HUB.ended_exports,
         }
 
     # ---- devices --------------------------------------------------------------------------
@@ -251,8 +252,6 @@ class Rpc:
                 HUB.broadcast(f"{kind}.failed", {"code": "internal", "message": str(e)})
 
         HUB.job_kind, HUB.job_archive, HUB.stopping, HUB.last_job_event = kind, archive_id, False, None
-        if kind == "export":
-            HUB.last_export = None
         HUB.job = asyncio.create_task(runner())
 
     async def m_capture_start(self, udid: str, password: str = "") -> dict:
@@ -675,8 +674,7 @@ class Rpc:
 
     async def m_export_acknowledge(self, export_id: str) -> dict:
         """The person has seen how this export ended, so no page has to show it again."""
-        if HUB.last_export and HUB.last_export["id"] == export_id:
-            HUB.last_export = None
+        HUB.ended_exports = [e for e in HUB.ended_exports if e["id"] != export_id]
         return {"ok": True}
 
     async def m_export_choose_folder(self, initial: Optional[str] = None) -> dict:
@@ -705,7 +703,7 @@ class Rpc:
     async def m_export_verify(self, path: str, expect: Optional[str] = None) -> dict:
         """Compare an export, or its ZIP, with its evidence record (record.py). Only a folder with such
         a record gets an answer, so a page can't use this to look into other folders."""
-        from .record import NoRecord, verify
+        from .record import ChangedMeanwhile, NoRecord, verify
 
         loop = asyncio.get_running_loop()
         self.verify_stop.set()  # one at a time for each page
@@ -724,6 +722,8 @@ class Rpc:
 
         try:
             found = (await asyncio.to_thread(verify, Path(path).expanduser(), expect, progress, check_stop)).to_dict()
+        except ChangedMeanwhile as e:
+            raise RpcError("changed_meanwhile", str(e)) from e
         except NoRecord as e:
             raise RpcError("no_record", str(e)) from e
         counts = {k: len(v) for k, v in found.items() if isinstance(v, list)}

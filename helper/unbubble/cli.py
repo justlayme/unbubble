@@ -221,11 +221,15 @@ def _export_options(archive: Any, args: argparse.Namespace) -> Any:
         data = {k: dict(v) if isinstance(v, dict) else v for k, v in next(x.options for x in PURPOSES if x.name == args.purpose).items()}
     if args.options:
         try:
-            saved = json.loads(Path(args.options).expanduser().read_text(encoding="utf-8-sig"))
+            saved = json.loads(Path(args.options).expanduser().read_bytes())  # in UTF-16 too, as Windows PowerShell saves what is printed
         except (OSError, ValueError) as e:
             raise OptionsError(f"can't read {args.options}: {e}", "--options") from e
         if not isinstance(saved, dict):
             raise OptionsError("the file has to hold one group of options", "--options")
+        if "options" in saved:  # everything that `export --json` prints, with and without --dry-run
+            saved = saved["options"]
+            if not isinstance(saved, dict):
+                raise OptionsError("the options in the file have to be one group", "--options")
         for name, exporter in exporters().items():
             block = saved["settings"].get(name) if isinstance(saved.get("settings"), dict) else None
             for s in exporter.settings.describe():
@@ -346,12 +350,14 @@ def _export(archive: Any, args: argparse.Namespace) -> int:
 
 
 def _verify(args: argparse.Namespace) -> int:
-    from .record import NoRecord, verify
+    from .record import ChangedMeanwhile, NoRecord, verify
 
     try:
         result = verify(Path(args.path).expanduser(), args.expect, _progress(args))
     except OptionsError as e:
         _fail(args.json, "bad_options", e.message, BAD_OPTIONS, f"--{e.where}")
+    except ChangedMeanwhile as e:
+        _fail(args.json, "changed_meanwhile", str(e), FAILED)
     except NoRecord as e:
         _fail(args.json, "no_record", str(e), NO_ARCHIVE)
     except OSError as e:

@@ -12,6 +12,7 @@ show who made the list, so whoever kept the hash of the list itself should compa
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import lzma
@@ -29,7 +30,7 @@ from typing import IO, Any, Callable, Iterable, Optional
 
 from .describe import counted
 from .settings import OptionsError
-from .windows_support import longpath
+from .windows_support import longpath, remove
 
 SUMS = "SHA256SUMS.txt"
 MANIFEST = "Evidence/manifest.json"
@@ -47,6 +48,18 @@ MAX_LIST = 256 << 20
 
 class NoRecord(ValueError):
     """There is nothing here to check against."""
+
+
+class ChangedMeanwhile(NoRecord):
+    """The ZIP isn't the one it was when the check began, so there is no result."""
+
+
+class NotRemoved(Exception):
+    """A ZIP wasn't finished, for the reason in `__cause__`, and `left` of it couldn't be deleted."""
+
+    def __init__(self, left: list[Path]) -> None:
+        super().__init__(f"{', '.join(p.name for p in left)} couldn't be deleted")
+        self.left = left
 
 
 # ---- the list -----------------------------------------------------------------------------------
@@ -81,11 +94,14 @@ def parse_sums(text: str) -> tuple[dict[str, str], list[str]]:
 # ---- files --------------------------------------------------------------------------------------
 
 
-def hash_stream(fh: IO[bytes], check_stop: Callable[[], None] = lambda: None) -> str:
+def hash_stream(fh: IO[bytes], check_stop: Callable[[], None] = lambda: None, keep: Optional[bytearray] = None) -> str:
+    """`keep` gets what was read, as far as a list can be long, so that nothing has to be read twice."""
     digest = hashlib.sha256()
     while chunk := fh.read(1 << 20):
         check_stop()
         digest.update(chunk)
+        if keep is not None and len(keep) <= MAX_LIST:
+            keep += chunk
     return digest.hexdigest()
 
 
@@ -137,11 +153,15 @@ def write_package(root: Path, sums: dict[str, str], progress: Callable[[int, int
                   check_stop: Callable[[], None] = lambda: None) -> tuple[Path, str]:
     """The whole export as one ZIP next to its folder, and the ZIP's own hash in a file beside it.
     Every file is hashed again on its way in, so what is in the ZIP is what the list says. Both are
-    there at the end, or neither: nothing of it is left when it fails or `check_stop` raises."""
+    there at the end, or neither: nothing of it is left when it fails or `check_stop` raises. When it
+    can't be deleted, that is `NotRemoved`."""
     final = _free_name(root)
     partial, side = final.with_name(final.name + ".part"), final.with_name(final.name + ".sha256")
+    made: list[Path] = []  # only these are deleted again, never a file that somebody else put there meanwhile
     try:
-        with zipfile.ZipFile(longpath(partial), "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as package:
+        package = zipfile.ZipFile(longpath(partial), "x", zipfile.ZIP_DEFLATED, strict_timestamps=False)
+        made.append(partial)
+        with package:
             for n, (name, wanted) in enumerate(sums.items(), start=1):
                 source = longpath(root / name)
                 info = zipfile.ZipInfo.from_file(source, f"{root.name}/{name}", strict_timestamps=False)
@@ -160,14 +180,20 @@ def write_package(root: Path, sums: dict[str, str], progress: Callable[[int, int
         with open(longpath(partial), "rb") as fh:
             sha = hash_stream(fh, check_stop)
         with open(longpath(side), "x", encoding="utf-8", newline="\n") as fh:
+            made.append(side)
             fh.write(format_line(sha, final.name))
+        if os.path.lexists(longpath(final)):
+            raise FileExistsError(errno.EEXIST, f"{final.name} appeared while the ZIP was being made")
         os.replace(longpath(partial), longpath(final))
-    except BaseException:
-        for path in (partial, side):
+    except BaseException as e:
+        left = []
+        for path in made:
             try:
-                os.unlink(longpath(path))
+                remove(path)
             except OSError:
-                pass
+                left.append(path)
+        if left:
+            raise NotRemoved(left) from e
         raise
     return final, sha
 
@@ -260,20 +286,38 @@ class _Folder:
     def open(self, name: str) -> IO[bytes]:
         return open(longpath(self.root / name), "rb")
 
+    def finish(self) -> None:
+        """Each file is read once, so its hash is always that of what was read."""
+
     def close(self) -> None:
         pass
 
 
 class _Zip:
-    """The files in an evidence ZIP, named from the export folder inside it."""
+    """The files in an evidence ZIP, named from the export folder inside it. Its own hash and the files
+    in it are read from one open file, and `finish` makes sure that it is still the one at `path`. So a
+    result is never put together from two ZIPs, when another program replaces it meanwhile."""
 
     def __init__(self, path: Path, check_stop: Callable[[], None]) -> None:
-        with open(longpath(path), "rb") as fh:
-            self.package_sha256 = hash_stream(fh, check_stop)
+        self.path, self.check_stop = path, check_stop
+        self.file = open(longpath(path), "rb")
         try:
-            self.zip = zipfile.ZipFile(longpath(path))
-        except _UNREADABLE as e:
-            raise NoRecord(f"This isn't a ZIP that can be opened, so its files can't be checked: {_plain(e)}") from e
+            self.state = self._state()
+            self.package_sha256 = hash_stream(self.file, check_stop)
+            try:
+                self.zip = zipfile.ZipFile(self.file)
+            except _UNREADABLE as e:
+                raise NoRecord(f"This isn't a ZIP that can be opened, so its files can't be checked: {_plain(e)}") from e
+            self._list()
+        except BaseException:
+            self.file.close()
+            raise
+
+    def _state(self) -> tuple:
+        info = os.fstat(self.file.fileno())
+        return info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    def _list(self) -> None:
         entries = [i for i in self.zip.infolist() if not i.is_dir()]
         lists = sorted((i.filename for i in entries if i.filename.rpartition("/")[2] == SUMS), key=lambda n: n.count("/"))
         self.prefix = lists[0][:-len(SUMS)] if lists else ""
@@ -289,8 +333,22 @@ class _Zip:
     def open(self, name: str) -> IO[bytes]:
         return self.zip.open(self.entries[name])
 
+    def finish(self) -> None:
+        try:
+            if self._state() == self.state and os.path.samestat(os.stat(longpath(self.path)), os.fstat(self.file.fileno())):
+                return
+            # Something happened to it, but perhaps not to its content.
+            with open(longpath(self.path), "rb") as fh:
+                same = hash_stream(fh, self.check_stop) == self.package_sha256
+        except OSError:
+            same = False
+        if not same:
+            raise ChangedMeanwhile(f"{self.path.name} was changed or replaced while it was being checked, so there is no result. Wait until no other "
+                           "program works with it, such as one that syncs this folder, and check it again")
+
     def close(self) -> None:
         self.zip.close()
+        self.file.close()
 
 
 # What reading a damaged, protected or unusual file or ZIP can raise.
@@ -339,7 +397,9 @@ def verify(path: Path, expect: Optional[str] = None, progress: Progress = lambda
     except OSError as e:
         raise NoRecord(f"{path} can't be read: {_plain(e)}") from e
     with closing(source):
-        return _verify(source, path, expect, progress, check_stop)
+        found = _verify(source, path, expect, progress, check_stop)
+        source.finish()
+        return found
 
 
 def _verify(source: Any, path: Path, expect: Optional[str], progress: Progress, check_stop: Callable[[], None]) -> Verification:
@@ -369,12 +429,12 @@ def _verify(source: Any, path: Path, expect: Optional[str], progress: Progress, 
             continue
         extra.append(name) if _key(name) in here else here.setdefault(_key(name), name)
 
-    def hashed(name: str) -> tuple[Optional[str], str]:
+    def hashed(name: str, keep: Optional[bytearray] = None) -> tuple[Optional[str], str]:
         if source.files[name]:
             return None, "it is now a link or something else that isn't a file"
         try:
             with source.open(name) as fh:
-                return hash_stream(fh, check_stop), ""
+                return hash_stream(fh, check_stop, keep), ""
         except _UNREADABLE as e:
             return None, f"it can't be read: {_plain(e)}"
 
@@ -397,7 +457,8 @@ def _verify(source: Any, path: Path, expect: Optional[str], progress: Progress, 
         except _UNREADABLE:
             return False
 
-    manifest_seen = None
+    manifest = bytearray()
+    manifest_seen = False
     for n, (name, wanted) in enumerate(listed.items()):
         if n % 20 == 0:
             progress(n / len(listed), f"Checking files ({n:,} of {len(listed):,})")
@@ -405,13 +466,13 @@ def _verify(source: Any, path: Path, expect: Optional[str], progress: Progress, 
         if actual is None:
             out.missing.append(name)
             continue
-        found, why = hashed(actual)
+        found, why = hashed(actual, manifest if name == MANIFEST else None)
         if found == wanted:
             out.matching += 1
         else:
             out.changed.append({"path": name, "reason": why or "its content isn't the same"})
         if name == MANIFEST and found:
-            manifest_seen = actual
+            manifest_seen = True
 
     # A file that isn't in the list, with the content of one that is gone, was renamed or moved.
     by_hash: dict[str, list[str]] = {}
@@ -430,16 +491,17 @@ def _verify(source: Any, path: Path, expect: Optional[str], progress: Progress, 
     if MANIFEST not in listed:
         out.record_problems.append(f"{MANIFEST}, the second copy of the hashes, isn't in the list. Every export with a record has one")
     if manifest_seen:
-        _compare_manifest(source, manifest_seen, listed, out)
+        _compare_manifest(manifest, listed, out)
     progress(1.0, "Checked")
     return out
 
 
-def _compare_manifest(source: Any, name: str, listed: dict[str, str], out: Verification) -> None:
+def _compare_manifest(raw: bytearray, listed: dict[str, str], out: Verification) -> None:
     """The hashes are written down twice. If the two disagree, somebody changed one of them."""
     try:
-        with source.open(name) as fh:
-            files = json.loads(_read(fh, MANIFEST))["files"]
+        if len(raw) > MAX_LIST:
+            raise ValueError("no manifest is that large")
+        files = json.loads(raw)["files"]
         if not isinstance(files, list):
             raise ValueError("not a list")
     except (*_UNREADABLE, KeyError, TypeError):

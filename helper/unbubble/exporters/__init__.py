@@ -27,7 +27,7 @@ import shutil
 import tempfile
 import time
 import unicodedata
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterator, Optional
@@ -38,16 +38,17 @@ from ..clock import Clock
 from ..selection import NothingSelected, SelectionError, describe_filter
 from ..settings import OptionsError
 from ..util import iso_from_ms, safe_filename
-from ..windows_support import longpath, stored_file
+from ..windows_support import longpath, remove, remove_folder, stored_file
 from .registry import Exporter, exporters, register
 from .wording import without_folders
 
 if TYPE_CHECKING:
     from ..options import ExportOptions
 
-__all__ = ["ExportContext", "ExportResult", "Exporter", "ExportFailed", "NothingSelected", "Problem", "SelectionError",
+__all__ = ["ExportContext", "ExportResult", "Exporter", "ExportFailed", "NotRemoved", "NothingSelected", "Problem", "SelectionError",
            "Stopped", "check", "export", "exporters", "plan", "preview_pdf", "register"]
 
+PDF_INDEX = "Index of PDF files.csv"
 NOTHING = "No message matches, so there is nothing to export"
 Progress = Callable[[float, str], None]
 
@@ -72,9 +73,20 @@ class ExportFailed(OSError):
         return str(self.strerror)
 
 
+class NotRemoved(ExportFailed):
+    """The person stopped the export, but some of what was written is still there."""
+
+    def __init__(self, cause: Exception, left: list[Path]) -> None:
+        super().__init__(cause, left[0])
+        self.strerror = ("The export was stopped, but some of its files couldn't be deleted. Another program may have one open. "
+                         f"Delete this yourself: {', '.join(map(str, left))}")
+
+
 @dataclass(frozen=True)
 class Problem:
-    kind: str  # "conversation" (not written in one format) or "attachment" (not copied)
+    # "conversation" (not written in one format), "attachment" (not copied), "signature" (not made), "package" (no ZIP)
+    # or "leftover" (something unfinished that couldn't be deleted)
+    kind: str
     what: str
     reason: str
     format: Optional[str] = None
@@ -122,6 +134,7 @@ class ExportContext:
     written: dict[str, list[int]] = field(default_factory=dict)
     # Raises `Stopped` when the person stopped the export. For steps too long to wait for the next `progress`.
     check_stop: Callable[[], None] = lambda: None
+    beside: list[Path] = field(default_factory=list)  # unfinished files next to the folder that couldn't be deleted yet
 
     @property
     def formats(self) -> set[str]:
@@ -198,6 +211,22 @@ class ExportContext:
 
         return show
 
+    @contextmanager
+    def unfinished(self, fmt: str) -> Iterator[Path]:
+        """A folder for what one format hasn't finished yet. It is beside the folders of the formats and
+        not in one, because there any name can be that of a conversation: "A.part" too."""
+        folder = self.root / f"{fmt}.part"
+        os.mkdir(longpath(folder))
+        try:
+            yield folder
+        except BaseException:
+            shutil.rmtree(longpath(folder), ignore_errors=True)
+            raise
+        try:
+            remove_folder(folder)
+        except OSError as e:
+            self.problems.append(Problem("leftover", folder.name, f"this folder has parts of conversations that aren't finished, and couldn't be deleted: {e.strerror or e}", fmt))
+
     def place(self, partial: Path, final: Path) -> None:
         """Move a finished file into place. Never over another one: that would be a conversation
         disappearing from the export."""
@@ -228,18 +257,22 @@ def _same_file(name: str) -> str:
 
 
 def _unique_names(threads: list[dict]) -> dict[int, str]:
-    """A file name for each conversation. The first with a title gets it as it is; a numbered name
-    never takes one that is another conversation's own title."""
+    """A name for the file or folder of each conversation. The first with a title gets it as it is; a
+    numbered name never takes one that is another conversation's own title. A PDF folder has the files of
+    some conversations and folders of others, so "A.pdf" can't be the folder of one and the file of "A"."""
+    def taken_by(name: str) -> set[str]:
+        return {_same_file(name), _same_file(f"{name}.pdf")}
+
     bases = {t["id"]: unicodedata.normalize("NFC", safe_filename(t["title"], 60)) for t in threads}
-    titles = {_same_file(b) for b in bases.values()}
-    used: set[str] = set()
+    titles = set().union(*map(taken_by, bases.values()))
+    used = {_same_file(PDF_INDEX)}
     names: dict[int, str] = {}
     for tid, base in bases.items():
         name, n = base, 1
-        while _same_file(name) in used or (n > 1 and _same_file(name) in titles):
+        while taken_by(name) & used or (n > 1 and taken_by(name) & titles):
             n += 1
             name = f"{base} ({n})"
-        used.add(_same_file(name))
+        used |= taken_by(name)
         names[tid] = name
     return names
 
@@ -391,11 +424,28 @@ def _give_up(root: Path) -> Path:
         return root  # a program has one of the files open
 
 
+def _take_away(root: Path, beside: list[Path]) -> None:
+    """Delete what a stopped export wrote. Whoever stopped it is told that it is gone, so it has to be."""
+    left: list[Path] = []
+    why: Optional[OSError] = None
+    try:
+        remove_folder(root)
+    except OSError as e:
+        left, why = [_give_up(root)], e
+    for path in beside:
+        try:
+            remove(path)
+        except OSError as e:
+            left, why = [*left, path], why or e
+    if why:
+        raise NotRemoved(why, left) from why
+
+
 def export(archive: Archive, dest_root: Path, options: "ExportOptions", progress: Progress = lambda f, s: None,
            stop: Callable[[], bool] = lambda: False) -> ExportResult:
     """Save the selected messages in a new folder inside `dest_root`. When `stop` says so, the folder
-    is removed again and `Stopped` is raised. When the export fails as a whole, the folder stays with
-    "(not complete)" in its name and `ExportFailed` is raised."""
+    is removed again and `Stopped` is raised, or `NotRemoved` when some of it can't be. When the export
+    fails as a whole, the folder stays with "(not complete)" in its name and `ExportFailed` is raised."""
     check(options)
     chosen, threads = _open(archive, options)
     with closing(chosen):
@@ -408,13 +458,17 @@ def export(archive: Archive, dest_root: Path, options: "ExportOptions", progress
             progress(fraction, message)
 
         root = new_folder(dest_root, safe_filename(f"{_source_name(archive)} — {time.strftime('%Y-%m-%d %H.%M')}", 100))
+        ctx = ExportContext(chosen, root, threads, options, _clock(chosen, options), int(time.time() * 1000), say, _unique_names(threads),
+                            check_stop=check_stop)
         try:
-            result = _write(ExportContext(chosen, root, threads, options, _clock(chosen, options), int(time.time() * 1000), say, _unique_names(threads),
-                                          check_stop=check_stop))
+            result = _write(ctx)
         except Exception as e:
+            for path in ctx.beside:
+                with suppress(OSError):
+                    remove(path)
             raise ExportFailed(e, _give_up(root)) from e
         except BaseException:  # stopped: this folder was made just now, and only for this
-            shutil.rmtree(longpath(root), ignore_errors=True)
+            _take_away(root, ctx.beside)
             raise
         progress(1.0, "Export complete")  # too late to stop: everything is in place, also what is next to the folder
         return result
@@ -466,6 +520,7 @@ def preview_pdf(archive: Archive, options: "ExportOptions", pages: int = 4, thre
 
 
 def _finish(ctx: ExportContext, written: list[Exporter]) -> None:
+    ctx.check_stop()  # the last format may have written for long without asking
     check_files(ctx, written)
     write_report(ctx)
 

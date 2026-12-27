@@ -50,6 +50,8 @@ export function explain(code: string, hint?: string, fallback?: string): Explana
       return { title: "One of the choices doesn't work", body: fallback ?? "Change it and try again." };
     case "no_record":
       return { title: "There is no list of hashes there", body: fallback ?? "Choose an export that was saved with an evidence record." };
+    case "changed_meanwhile":
+      return { title: "The ZIP changed during the check", body: fallback ?? "Check it again." };
     case "timeout":
       return { title: "That took too long", body: "Unbubble didn't answer in time. Try again.", action: { label: "Try again", kind: "retry" } };
     case "archive_too_new":

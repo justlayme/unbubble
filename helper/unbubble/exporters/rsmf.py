@@ -358,6 +358,7 @@ class _Conversation:
             with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as z:
                 z.writestr("rsmf_manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
                 for name, file in part.files.items():
+                    self.ctx.check_stop()
                     z.write(longpath(file), name)
             fh.write(self._headers(manifest, part, subject, boundary) + b"\r\n")
             fh.write(f"--{boundary}\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n".encode())
@@ -367,6 +368,7 @@ class _Conversation:
                      "Content-Disposition: attachment; filename=\"rsmf.zip\"\r\n\r\n".encode())
             packed.seek(0)
             while chunk := packed.read(57 * 4096):
+                self.ctx.check_stop()
                 fh.write(base64.encodebytes(chunk).replace(b"\n", b"\r\n"))
             fh.write(f"--{boundary}--\r\n".encode())
             size = fh.tell()
@@ -404,15 +406,16 @@ def write_rsmf(ctx, settings: Settings, progress) -> None:
     ctx.file_counts["rsmf"] = 0
     # Of the whole archive, so that a message has the same id whatever is chosen and however it is split.
     repeated = frozenset(r[0] for r in ctx.archive.con.execute("SELECT guid FROM messages WHERE guid <> '' GROUP BY guid HAVING COUNT(*) > 1"))
-    for i, t in enumerate(ctx.threads):
-        progress(i / max(len(ctx.threads), 1), f"Writing RSMF · {t['title']}")
-        name = ctx.thread_dirs[t["id"]]
-        partial = out / f"{name}.part"
-        with ctx.conversation(t, "rsmf", lambda partial=partial: shutil.rmtree(longpath(partial), ignore_errors=True)):
-            os.mkdir(longpath(partial))
-            files = _Conversation(ctx, settings, t, partial, repeated).write()
-            ctx.place(partial, out / name)
-            ctx.file_counts["rsmf"] += len(files)
+    with ctx.unfinished("rsmf") as unfinished:
+        for i, t in enumerate(ctx.threads):
+            progress(i / max(len(ctx.threads), 1), f"Writing RSMF · {t['title']}")
+            name = ctx.thread_dirs[t["id"]]
+            partial = unfinished / name
+            with ctx.conversation(t, "rsmf", lambda partial=partial: shutil.rmtree(longpath(partial), ignore_errors=True)):
+                os.mkdir(longpath(partial))
+                files = _Conversation(ctx, settings, t, partial, repeated).write()
+                ctx.place(partial, out / name)
+                ctx.file_counts["rsmf"] += len(files)
 
 
 register(Exporter("rsmf", "RSMF for e-discovery", write_rsmf, Settings, order=60, per_conversation=("RSMF", ".rsmf"),

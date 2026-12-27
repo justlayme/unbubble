@@ -139,7 +139,7 @@ export function ExportDialog(props: Props) {
           </div>
         </div>
       )}
-      {job.name === "saved" && <ExportResult result={job.result} platform={platform} onAgain={() => onJob({ name: "idle" })} onDone={close} />}
+      {job.name === "saved" && <ExportResult key={job.id} result={job.result} platform={platform} onAgain={() => onJob({ name: "idle" })} onDone={close} />}
     </dialog>
   );
 }

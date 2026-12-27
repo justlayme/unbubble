@@ -28,7 +28,7 @@ from ..clock import MONTHS
 from ..media import browser_image, is_image
 from ..settings import Block, OptionsError, option
 from ..windows_support import longpath, remove
-from . import Problem
+from . import PDF_INDEX, Problem
 from .bidi import isolated
 from .jsoncsv import CsvSettings, Table, open_csv
 from .pdf_file import DiskCanvas
@@ -186,7 +186,7 @@ def preview(ctx, settings: Settings, pages: int) -> dict:
         combined = settings.files == "combined"
         fonts = Fonts.get()
         fonts.check_stop = ctx.check_stop
-        work = _Work(ctx, ctx.root, "Preview", fonts, settings, _Bates(settings), ctx.threads if combined else ctx.threads[:1], pages)
+        work = _Work(ctx, ctx.root, ctx.root, "Preview", fonts, settings, _Bates(settings), ctx.threads if combined else ctx.threads[:1], pages)
         try:
             for t in work.conversations:
                 work.conversation(t, lambda n: None)
@@ -219,32 +219,33 @@ def _write_pdfs(ctx, settings: Settings, progress) -> None:
         start = done
         return lambda n: progress((start + n) / total, f"Writing PDF · {t['title']}")
 
-    if settings.files == "combined":
-        name = ctx.thread_dirs[ctx.threads[0]["id"]] if len(ctx.threads) == 1 else "All conversations"
-        parts = _write_combined_pdf(ctx, out_dir, name, fonts, settings, bates, step)
-    else:
-        for t in ctx.threads:
-            step(t)(0)
-            first_bates, before = bates.next, len(parts)
-            base = ctx.thread_dirs[t["id"]]
+    with ctx.unfinished("pdf") as unfinished:
+        if settings.files == "combined":
+            name = ctx.thread_dirs[ctx.threads[0]["id"]] if len(ctx.threads) == 1 else "All conversations"
+            parts = _write_combined_pdf(ctx, out_dir, unfinished, name, fonts, settings, bates, step)
+        else:
+            for t in ctx.threads:
+                step(t)(0)
+                first_bates, before = bates.next, len(parts)
+                base = ctx.thread_dirs[t["id"]]
 
-            def undo(base: str = base, first_bates: int = first_bates, before: int = before) -> None:
-                bates.next = first_bates
-                del parts[before:]
-                for partial in out_dir.glob("*.part"):
-                    partial.unlink(missing_ok=True)
+                def undo(first_bates: int = first_bates, before: int = before) -> None:
+                    bates.next = first_bates
+                    del parts[before:]
+                    for partial in os.listdir(longpath(unfinished)):
+                        remove(unfinished / partial)
 
-            with ctx.conversation(t, "pdf", undo):
-                parts += _write_thread_pdf(ctx, t, out_dir, base, fonts, settings, bates, step(t))
-            done += t["message_count"]
+                with ctx.conversation(t, "pdf", undo):
+                    parts += _write_thread_pdf(ctx, t, out_dir, unfinished, base, fonts, settings, bates, step(t))
+                done += t["message_count"]
     ctx.file_counts["pdf"] = len(parts)
     if (settings.bates or settings.splits) and parts:
         _write_index(ctx, parts, out_dir)
 
 
-def _write_thread_pdf(ctx, t: dict, out_dir: Path, base: str, fonts: Fonts, s: Settings, bates: _Bates,
+def _write_thread_pdf(ctx, t: dict, out_dir: Path, unfinished: Path, base: str, fonts: Fonts, s: Settings, bates: _Bates,
                       step: Callable[[int], None]) -> list[_Part]:
-    work = _Work(ctx, out_dir, base, fonts, s, bates, conversations=[t])
+    work = _Work(ctx, out_dir, unfinished, base, fonts, s, bates, conversations=[t])
     try:
         work.conversation(t, step)
         work.finish()
@@ -254,9 +255,9 @@ def _write_thread_pdf(ctx, t: dict, out_dir: Path, base: str, fonts: Fonts, s: S
         raise
 
 
-def _write_combined_pdf(ctx, out_dir: Path, base: str, fonts: Fonts, s: Settings, bates: _Bates, step) -> list[_Part]:
+def _write_combined_pdf(ctx, out_dir: Path, unfinished: Path, base: str, fonts: Fonts, s: Settings, bates: _Bates, step) -> list[_Part]:
     """What was written of a conversation that fails stays, with a line that says that it isn't whole."""
-    work = _Work(ctx, out_dir, base, fonts, s, bates, conversations=ctx.threads)
+    work = _Work(ctx, out_dir, unfinished, base, fonts, s, bates, conversations=ctx.threads)
     try:
         for t in ctx.threads:
             with ctx.conversation(t, "pdf", work.say_incomplete):
@@ -270,7 +271,7 @@ def _write_combined_pdf(ctx, out_dir: Path, base: str, fonts: Fonts, s: Settings
 
 def _write_index(ctx, parts: list[_Part], out_dir: Path) -> None:
     """Which pages and messages are in which file: a row for each conversation in it."""
-    with open_csv(out_dir / "Index of PDF files.csv") as fh:
+    with open_csv(out_dir / PDF_INDEX) as fh:
         table = Table(fh, CsvSettings(), ["file", "pages_in_file", "first_bates", "last_bates", "bytes", "conversation", "starts_on_page", "messages",
                         "first_message_id", "last_message_id", "first_time_local", "last_time_local", "time_zone"])
         for p in parts:
@@ -365,9 +366,11 @@ _HOW = {
 
 
 class _Work:
-    def __init__(self, ctx, out_dir: Path, base: str, fonts: Fonts, s: Settings, bates: _Bates, conversations: list[dict],
+    def __init__(self, ctx, out_dir: Path, unfinished: Path, base: str, fonts: Fonts, s: Settings, bates: _Bates, conversations: list[dict],
                  only_pages: Optional[int] = None) -> None:
         self.ctx, self.out_dir, self.base, self.fonts, self.s, self.bates = ctx, out_dir, base, fonts, s, bates
+        self.unfinished = unfinished  # where the files are until they get their names
+        self.folder: Optional[Path] = None  # the one made for several files
         self.conversations, self.combined = conversations, s.files == "combined" and len(conversations) > 1
         self.look = PALETTES[s.colors]
         self.size, self.leading = s.text_size, round(s.text_size * 1.34, 2)
@@ -419,7 +422,7 @@ class _Work:
         """A new file, up to where its first message goes."""
         if self.only_pages and self.parts:
             raise _Enough
-        self.parts.append(_Part(self.out_dir / f"{len(self.parts) + 1}.part", len(self.parts) + 1, self.split_month))
+        self.parts.append(_Part(self.unfinished / f"{len(self.parts) + 1}.part", len(self.parts) + 1, self.split_month))
         self.canvas = DiskCanvas(self.part.path, self.page_size)
         self.photos: list[tuple] = []  # (message, attachment, picture, which of how many) for the appendix
         self.photo_bytes = 0
@@ -607,8 +610,8 @@ class _Work:
             for path in (p.path, p.final):
                 if path:
                     remove(path)
-        if len(self.parts) > 1:
-            shutil.rmtree(longpath(self.out_dir / self.base), ignore_errors=True)
+        if self.folder:
+            shutil.rmtree(longpath(self.folder), ignore_errors=True)
 
     def put_in_place(self) -> list[_Part]:
         """Give the finished files their names: several go into a folder of their own."""
@@ -616,6 +619,7 @@ class _Work:
         if len(self.parts) > 1:
             folder = self.out_dir / self.base
             os.mkdir(longpath(folder))
+            self.folder = folder
         in_month = Counter(p.month for p in self.parts)
         nth: Counter = Counter()
         digits = len(str(len(self.parts)))

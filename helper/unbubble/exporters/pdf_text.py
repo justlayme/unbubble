@@ -317,14 +317,19 @@ class Fonts:
         """[(font name or None for the surrounding font, characters to draw)]."""
         if not _NOT_ASCII_SAFE.search(text):
             return [(None, text)] if text else []
-        out: list[tuple[Optional[str], str]] = []
+        out: list[tuple[Optional[str], list[str]]] = []  # joined at the end: a text can have a million characters
+        added = 0
 
         def add(font: Optional[UnicodeFont], chars: str) -> None:
+            nonlocal added
+            added += 1
+            if added % 10_000 == 0:
+                self.check_stop()
             name = font.fontName if font else None
             if out and out[-1][0] == name:
-                out[-1] = (name, out[-1][1] + chars)
+                out[-1][1].append(chars)
             else:
-                out.append((name, chars))
+                out.append((name, [chars]))
 
         at = 0
         for match in _EMOJI.finditer(text):
@@ -338,7 +343,7 @@ class Fonts:
             at = match.end()
         for ch in text[at:]:
             add(*self._char(ch))
-        return out
+        return [(name, "".join(chars)) for name, chars in out]
 
     def original(self, runs: list[tuple[Optional[str], str]]) -> str:
         """The text the runs stand for: what copying them out of the PDF gives."""
@@ -407,7 +412,9 @@ class Fonts:
         if text.isascii():
             return
         self.unshaped |= bidi.unshaped_scripts(text)
-        for ch in text:
+        for n, ch in enumerate(text):
+            if n % 10_000 == 0:
+                self.check_stop()
             code = ord(ch)
             if not (code < 0x20 or code in self.coverage or _is_invisible(ch) or ch in (bidi.ISOLATE, bidi.END_ISOLATE)
                     or self._fallback(code)):
@@ -434,6 +441,8 @@ class Fonts:
 
         at = 0
         while at < len(line):
+            if len(units) % 10_000 == 0:
+                self.check_stop()
             ch, level = line[at], levels[at]
             if at in emoji:
                 at, pieces = emoji[at]
@@ -497,7 +506,7 @@ class Fonts:
             for mark in marks:
                 if _is_invisible(mark):
                     if self.regular_font:
-                        placed.append((0.0, *self._space(mark, 0)))
+                        placed.append((0.0, self.regular_font, self.regular_font.face.charToGlyph[0x20], mark))
                     continue
                 mark_font, mark_char = self._char(mark)
                 mark_font = mark_font or self.regular_font
@@ -509,17 +518,14 @@ class Fonts:
                 shift = min(max(middle - own, 0.0), whole) if middle is not None and own is not None else whole
                 placed.append((shift, mark_font, mark_number, mark))
             # Each piece moves on by the distance to the next one, so all of them end where the
-            # character alone would.
+            # character alone would. That needs them from left to right, but the order in which they
+            # were written is part of the text. So each piece copies as the mark whose turn it is there.
+            written = [p[3] for p in placed]
             placed.sort(key=lambda p: p[0])
             stops = [p[0] for p in placed] + [whole]
             out: list[tuple[Optional[UnicodeFont], str]] = [(font, font.alias(number, meaning, round(stops[0], 2)))]
-            for n, p in enumerate(placed):
-                step = round(stops[n + 1] - p[0], 2)
-                if len(p) == 3:
-                    f = self.regular_font
-                    out.append((f, f.alias(f.face.charToGlyph[0x20], f.meaning[ord(p[2])], step)))
-                else:
-                    out.append((p[1], p[1].alias(p[2], p[3], step)))
+            for n, ((shift, mark_font, mark_number, _), mark) in enumerate(zip(placed, written)):
+                out.append((mark_font, mark_font.alias(mark_number, mark, round(stops[n + 1] - shift, 2))))
             return out + pieces
         return [self._char(glyph)]
 
@@ -554,14 +560,14 @@ class Fonts:
                 for unit in current[text_end:]:
                     font, chars = self._space(" ", 0)
                     unit.pieces = [(font.fontName if font else None, chars)]
-            runs: list[tuple[Optional[str], str]] = []
+            runs: list[tuple[Optional[str], list[str]]] = []
             for i in bidi.visual_order([u.level for u in current], text_end, base):
                 for name, chars in current[i].pieces:
                     if runs and runs[-1][0] == name:
-                        runs[-1] = (name, runs[-1][1] + chars)
+                        runs[-1][1].append(chars)
                     elif chars:
-                        runs.append((name, chars))
-            out.append(runs)
+                        runs.append((name, [chars]))
+            out.append([(name, "".join(chars)) for name, chars in runs])
         return out
 
     def _joiner(self) -> tuple[Optional[UnicodeFont], str]:
@@ -600,7 +606,7 @@ class Fonts:
             if bidi.needs_bidi(paragraph):
                 self._units(paragraph, 10, None, self.regular)
             else:
-                self.runs(paragraph)
+                self.runs(bidi.without_marks(paragraph))
 
     def wrap(self, text: str, size: float, width: float, base: Optional[int] = None, bold: bool = False) -> list[Line]:
         """`text` in lines no wider than `width`. `base` is the direction of the whole (0 for our own

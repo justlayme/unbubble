@@ -103,7 +103,8 @@ class Clock:
     def offset(self, ts: Optional[int]) -> str:
         """ "UTC-06:00", which tells the two 1:30s of an autumn night apart"""
         d = self.at(ts)
-        return f"UTC{d.isoformat()[-6:]}" if d else ""
+        # What follows the time. Before there were time zones it can have seconds: "+05:21:10".
+        return f"UTC{d.isoformat()[len(d.replace(tzinfo=None).isoformat()):]}" if d else ""
 
     def is_repeated(self, ts: Optional[int]) -> bool:
         """Whether clocks here showed this time twice, before and after they were set back."""

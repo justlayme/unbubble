@@ -235,9 +235,15 @@ def _package(ctx, sums: dict[str, str], progress) -> None:
             raise OSError(f"it needs up to {needed / 1e9:,.1f} GB and the disk has {free / 1e9:,.1f} GB free")
         path, sha = record.write_package(ctx.root, sums, lambda n, of: progress(n / of, f"Making the ZIP ({n:,} of {of:,})"), ctx.check_stop)
         ctx.record.update({"package": str(path), "package_sha256": sha})
-    except OSError as e:
+    except (OSError, record.NotRemoved) as e:
         # The folder is complete and its record is closed, so this is told to the person only.
-        reason = f"The ZIP wasn't made: {e.strerror or e}"
+        why, left = e, ""
+        if isinstance(e, record.NotRemoved):
+            why, left = e.__cause__, f". {e}, so delete it yourself: it isn't complete"
+            if not isinstance(why, OSError):
+                ctx.beside += e.left  # stopped, and `export` tries again to delete them
+                raise why
+        reason = f"The ZIP wasn't made: {why.strerror or why}{left}"
         ctx.record["package_error"] = reason
         ctx.problems.append(Problem("package", "Evidence ZIP", reason, "evidence"))
 

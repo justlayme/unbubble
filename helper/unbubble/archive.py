@@ -65,6 +65,7 @@ def is_damaged(e: sqlite3.DatabaseError) -> bool:
 class Archive:
     # Joined to every query that has `messages m`; an archive reduced to a selection fills it in.
     _picked = ""
+    _only_threads: Optional[tuple[int, ...]] = None  # the conversations that were chosen for it, if any were
 
     def __init__(self, archive_id: str) -> None:
         if not archive_id or "/" in archive_id or "\\" in archive_id or ".." in archive_id:
@@ -675,11 +676,11 @@ class Archive:
 
     def _find(self, r: Resolved, sort: str, limit: int, after: Optional[tuple[int, int]]) -> dict:
         v2 = self.format_version >= 2
-        total = self.con.execute(f"SELECT COUNT(*) FROM messages m WHERE {r.condition}", r.params).fetchone()[0]
+        total = self.con.execute(f"SELECT COUNT(*) FROM messages m{self._picked} WHERE {r.condition}", r.params).fetchone()[0]
         compare, order = ("<", " DESC") if sort == "newest" else (">", "")
         turn = f" AND (COALESCE(m.ts, 0), m.id) {compare} (?, ?)" if after else ""
         rows = self.con.execute(
-            f"SELECT m.* FROM messages m WHERE {r.condition}{turn} ORDER BY COALESCE(m.ts, 0){order}, m.id{order} LIMIT ?",
+            f"SELECT m.* FROM messages m{self._picked} WHERE {r.condition}{turn} ORDER BY COALESCE(m.ts, 0){order}, m.id{order} LIMIT ?",
             [*r.params, *(after or ()), limit + 1]).fetchall()
         more, rows = len(rows) > limit, rows[:limit]
         ids = json.dumps([m["id"] for m in rows])
@@ -696,7 +697,8 @@ class Archive:
         hits = []
         for m in rows:
             here = homes.get(m["id"]) or [m["thread_id"]]
-            thread = next((t for t in here if t in (r.selection.threads or here)), here[0])
+            wanted = [t for t in here if self._only_threads is None or t in self._only_threads] or here
+            thread = next((t for t in wanted if t in (r.selection.threads or wanted)), wanted[0])
             marked = []
             for name, values in search_index.searchable(m["text"], m["subject"], m["system_text"], m["edits"], files.get(m["id"]),
                                                         m["parts"] if v2 else None, m["kind"]).items():
@@ -719,7 +721,7 @@ class Archive:
 
     def locate(self, thread_id: int, message_id: int, context: int = 60) -> dict:
         """A page of messages centred on one message (for jumping to a search hit)."""
-        anchor = self.con.execute("SELECT ts, id FROM messages WHERE id = ?", (message_id,)).fetchone()
+        anchor = self.con.execute(f"SELECT m.ts, m.id FROM messages m{self._picked} WHERE m.id = ?", (message_id,)).fetchone()
         if not anchor:
             return {"messages": [], "next_before": None}
         at = (anchor["ts"] or 0, anchor["id"])
@@ -745,7 +747,7 @@ class SelectedArchive(Archive):
 
     def __init__(self, whole: Archive, selection: Selection, clock: Clock) -> None:
         super().__init__(whole.id)
-        self.selection = selection
+        self.selection, self._only_threads = selection, selection.threads
         try:
             self.resolved = resolve(self, selection, clock)
             if not selection.everything:

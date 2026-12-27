@@ -110,6 +110,13 @@ def hash_file(path: Path | str, copy_to: Optional[Path] = None, check_stop: Call
     return digest.hexdigest(), size
 
 
+def into_one_file(con: sqlite3.Connection) -> bool:
+    """Bring everything committed into the database file itself, which is what gets hashed. Closing does
+    it too, but says nothing when it couldn't, and the hash changes when a later reader finishes it."""
+    busy, left, _ = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    return not busy and left <= 0
+
+
 def now() -> int:
     return int(time.time() * 1000)
 

@@ -24,6 +24,8 @@ import make_fixture  # noqa: E402
 from make_fixture import SCHEMA, _jpeg_bytes, attributed_body, attributed_parts, ns  # noqa: E402
 from test_export_foundation import _csv, _json, _pdf_text, _viewer, data_dir  # noqa: E402, F401
 
+from unbubble.exporters.bidi import END_ISOLATE, ISOLATE  # noqa: E402
+
 T = 1_710_000_000  # Saturday, March 9, 2024
 JPEG = _jpeg_bytes((90, 120, 160))
 
@@ -612,7 +614,7 @@ def test_random_damage_to_bodies_ends_quickly():
     ("מחיר: 45.50 (מבצע)!", "!(עצבמ) 45.50 :ריחמ"),
     ("a (שלום) b", "a (םולש) b"),
     ("call שלום, מחר", "call רחמ ,םולש"),
-    ("\ufdd0שלום\ufdd1: \ufdd0מחר\ufdd1", "םולש: רחמ"),
+    (f"{ISOLATE}שלום{END_ISOLATE}: {ISOLATE}מחר{END_ISOLATE}", "םולש: רחמ"),
 ])
 def test_bidi_order(text, drawn):
     """`levels` was also compared with Chrome on 3,000 random strings; these are the plain cases."""

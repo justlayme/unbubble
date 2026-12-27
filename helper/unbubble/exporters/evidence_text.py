@@ -287,7 +287,10 @@ the files and the list fit together.</p>
 <h2>With Unbubble</h2>
 <p>This finds changed, missing, added and renamed files. It also works on the ZIP, without unpacking it. It needs
 Unbubble's command line, which comes with the source code. The installed Windows app doesn't have one.</p>
-<pre>unbubble verify "{folder}" --expect THE-HASH-YOU-NOTED</pre>
+<p>Go to the export folder in Terminal, as described below for your computer. Then:</p>
+<pre>unbubble verify . --expect THE-HASH-YOU-NOTED</pre>
+<p>The dot stands for the folder you are in. For the ZIP, go to the folder it is in, and in place of the dot type the first letters of its
+name and press Tab: that fills in the rest as your computer needs it.</p>
 
 <h2>On a Mac or Linux, without Unbubble</h2>
 <p>Open Terminal, type <code>cd</code> and a space, drag the export folder into the window and press Return. Then:</p>
