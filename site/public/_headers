@@ -4,3 +4,8 @@
 # Made-up conversations: for people to download, not to be found in search.
 /samples/*
   X-Robots-Tag: noindex
+# The signed Notes Shortcut, for adding it without an iCloud link.
+/notes/*.shortcut
+  Content-Type: application/octet-stream
+  Content-Disposition: attachment
+  X-Robots-Tag: noindex
