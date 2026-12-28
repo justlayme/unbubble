@@ -46,8 +46,7 @@ final class ChatChecksTests: ScreenTests {
         _ = try batch(mine + theirs)
         let yes = app.buttons["Yes, add them"]
         XCTAssertTrue(yes.waitForExistence(timeout: 10))
-        bring(yes, into: app)
-        yes.tap()
+        press(yes, in: app)
         var reply = try batch([]), last = reply["wt"] as? String ?? ""
         while let top = reply["wt"] as? String, top <= last {
             last = top
@@ -55,8 +54,7 @@ final class ChatChecksTests: ScreenTests {
             reply = try batch([])
         }
         let finish = app.buttons["Finish with these 40"]
-        bring(finish, into: app)
-        finish.tap()
+        press(finish, in: app)
         let owed = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'The newest messages from \(number)'")).firstMatch
         XCTAssertTrue(owed.waitForExistence(timeout: 10))
         bring(app.buttons["Keep reading"], into: app)
@@ -77,8 +75,7 @@ final class ChatChecksTests: ScreenTests {
                                           Message(back: 3_060 + Double($0) * 120, sender: "", text: "theirs \($0)", chat: number)] })
         let no = app.buttons["No, someone else"]
         XCTAssertTrue(no.waitForExistence(timeout: 10))
-        bring(no, into: app)
-        no.tap()
+        press(no, in: app)
         XCTAssertTrue(no.waitForNonExistence(timeout: 5))
         XCTAssertEqual(try playOut(again: []), 0)
         XCTAssertTrue(app.buttons["CSV"].waitForExistence(timeout: 10))
@@ -136,7 +133,7 @@ final class ChatChecksTests: ScreenTests {
             _ = try batch(messages)
             try post("finalize", [:])
             let other = app.buttons["Alex (30)"]
-            XCTAssertTrue(app.staticTexts["Only 1 message came through as \(chat), of the 37 iPhone handed over."].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts["Only 1 message came through as \(chat), of the 37 \(device) handed over."].waitForExistence(timeout: 10))
             bring(other, into: app)
             XCTAssertFalse(app.buttons["Mom (6)"].exists, "someone else's chat is not offered")
             audit(app, "lookalikes" + tag)
@@ -152,7 +149,7 @@ final class ChatChecksTests: ScreenTests {
             try begin(chat)
             _ = try batch((0..<200).map { Message(back: 3_000 + Double($0) * 8_000, sender: $0 % 2 == 0 ? chat : "Jordan Rivera", text: "m \($0)", chat: chat) })
             XCTAssertEqual(try playOut(again: []), 0)
-            let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Nearly everything iPhone handed over is from'")).firstMatch
+            let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Nearly everything \(device) handed over is from")).firstMatch
             XCTAssertTrue(title.waitForExistence(timeout: 10))
             bring(title, into: app)
             audit(app, "history edge" + tag)

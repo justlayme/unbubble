@@ -12,10 +12,18 @@ struct SourcePicker: View {
     @Binding var source: ExportSource
 
     var body: some View {
-        HStack(spacing: 0) {
-            segment(.messages, "Messages")
-            Rectangle().fill(Theme.line).frame(width: 1)
-            segment(.notes, "Notes")
+        // One under the other when large text leaves no room for both: a word is never split.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                segment(.messages, "Messages")
+                Rectangle().fill(Theme.line).frame(width: 1)
+                segment(.notes, "Notes")
+            }
+            VStack(spacing: 0) {
+                segment(.messages, "Messages")
+                Rectangle().fill(Theme.line).frame(height: 1)
+                segment(.notes, "Notes")
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
         .overlay(Rectangle().strokeBorder(Theme.line))
@@ -30,8 +38,7 @@ struct SourcePicker: View {
         } label: {
             Text(title.uppercased()).actionFont().kerning(1.4)
                 .foregroundStyle(chosen ? Theme.signal : Theme.soft)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+                .fixedSize()
                 .padding(.horizontal, 8).padding(.vertical, 10)
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .overlay(alignment: .bottom) { if chosen { Rectangle().fill(Theme.signal).frame(height: 2) } }
@@ -57,7 +64,7 @@ struct StepRow: View {
                 .fixedSize().frame(minWidth: numberWidth, alignment: .leading)
                 .accessibilityLabel(done ? "Done" : "Step \(Int(number) ?? 0)")
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.subheadline.weight(.semibold))
+                Text(title).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                 Text(detail).font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -142,16 +149,6 @@ struct NotesReadingView: View {
                 PixelMark(alive: true).frame(height: 180).frame(maxWidth: .infinity).padding(.vertical, 6)
             }
         }
-        if let fraction = notes.fraction {
-            ZStack {
-                Color.clear.frame(height: 44)
-                ProgressView(value: fraction).tint(Theme.signal)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(title)
-            .accessibilityValue("\(notes.progress.position.formatted()) of \((notes.progress.total ?? 0).formatted()) notes sent")
-            .accessibilityAddTraits(.updatesFrequently)
-        }
         if notes.noteCount > 0 {
             HistoryGrid(days: notes.progress.days, noun: ("note", "notes"))
             Figures(items: [("Folders", notes.folderCount.formatted()), ("Words", notes.progress.words.formatted())])
@@ -165,7 +162,7 @@ struct NotesReadingView: View {
         if notes.hasExport {
             QuietButton(title: "Stop and use the \(notes.noteCount.formatted()) that arrived") { notes.finishNow() }
         }
-        if notes.phase == .paused, !notes.hasExport {
+        if notes.phase == .paused, !notes.hasExport || !notes.shortcutAdded {
             AddAgainButton(title: "Add the Notes Shortcut again", shortcut: NotesEngine.shortcutName) { Task { await notes.addShortcut() } }
         }
         DeleteButton(title: notes.hasExport ? "Cancel and delete" : "Cancel", what: notes.hasExport ? notes.countText : nil) { notes.clear() }
@@ -180,16 +177,18 @@ struct NotesReadingView: View {
     }
 
     private var unit: String {
-        let found = notes.noteCount == 1 ? "note found" : "notes found"
-        guard let total = notes.progress.total, total > 0 else { return found }
-        return "\(found), of \(total.formatted())"
+        let found = notes.noteCount == 1 ? "note" : "notes"
+        guard let day = notes.reachedBack else { return found }
+        return "\(found) so far, back to \(day.formatted(.dateTime.month(.wide).year()))"
     }
 
     private var detail: String {
         switch notes.phase {
+        case _ where notes.isAroundANote && notes.phase != .paused: "Notes stopped at a note it couldn't hand over, most likely one with more than 10 MB of photos or files. Unbubble is finding its way around it and keeps everything else. Shortcuts may open and close a few times: leave it to it."
         case .opening: "Tap Always Allow whenever \(deviceName) asks."
+        case .paused where notes.startsOver: "Nothing is lost: every note that arrived is saved on this \(deviceName). Unbubble has a new Notes Shortcut, which reads from your newest note again and passes over the ones already here, so the count can stand still for a while. Resume, or use what arrived."
         case .paused: !notes.hasExport ? "Shortcuts hasn't sent anything yet. If \(deviceName) is asking you something there, answer it and tap Always Allow. Otherwise start the run again."
-            : "Nothing is lost: every note that arrived is saved on this \(deviceName). Resume to run the Shortcut again (it passes over the notes already here), or use what arrived."
+            : "Nothing is lost: every note that arrived is saved on this \(deviceName). Resume to go on from here, or use what arrived."
         default: "Shortcuts sends your notes newest first, one at a time, to Unbubble on this \(deviceName), and goes fastest when you stay in Shortcuts with the \(deviceName) unlocked. It brings you back when it's done. Your notes never leave this \(deviceName)."
         }
     }
@@ -198,6 +197,7 @@ struct NotesReadingView: View {
 // MARK: Finished
 
 struct NotesFinishedView: View {
+    @Environment(Pages.self) private var pages
     @Environment(NotesEngine.self) private var notes
 
     var body: some View {
@@ -225,16 +225,17 @@ struct NotesFinishedView: View {
                 Seam()
             }
             .disabled(notes.maker.isBusy)
-            if notes.progress.stoppedEarly {
-                Note(stoppedLine)
-            } else if notes.progress.unread > 0 || missing > 0 {
-                Note(notMovedLine)
+            if let stopped = notes.progress.stoppedText { Note(stopped + " Delete this export and start again for all of them.") }
+            if notes.progress.unread > 0 {
+                Note(notes.progress.unread == 1 ? "1 note came through with nothing in it, so it isn't in these files." : "\(notes.progress.unread.formatted()) notes came through with nothing in them, so they aren't in these files.")
             }
+            if !notes.gaps.isEmpty { Note(gapsLine) }
             if let blank = notes.progress.blank, blank > 0 {
                 Note(blank == 1 ? "1 note came with a title and no text, as locked notes do. To get its text, open it in Notes, remove its lock and export again."
                      : "\(blank.formatted()) notes came with a title and no text, as locked notes do. To get their text, open them in Notes, remove their locks and export again.")
             }
             Note("Photos, drawings and files inside notes stay in Notes; each file says how many a note has. Folders with the same name are put together.")
+            QuietButton(title: "Storage") { pages.page = .storage }
             DeleteButton(title: "Delete this notes export and start over", what: notes.countText) { notes.clear() }
         } else {
             Text("No notes came through").font(.title.weight(.semibold))
@@ -242,23 +243,17 @@ struct NotesFinishedView: View {
                 .accessibilityAddTraits(.isHeader)
             Text("Shortcuts didn't hand over any notes. Check that you tapped Always Allow when \(deviceName) asked about Notes, and that the Notes app on this \(deviceName) shows your notes, then try again.")
                 .foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+            if !notes.gaps.isEmpty {
+                Note("If you did allow it, a single note may be the reason: iOS stops Notes when one holds more than about 10 MB of photos, scans or files. Move those out of the note, then start again.")
+            }
             PrimaryButton(title: "Start again") { notes.clear() }
         }
     }
 
-    private var missing: Int {
-        guard !notes.progress.doneReceived, let total = notes.progress.total else { return 0 }
-        return max(0, total - notes.noteCount - notes.progress.unread)
-    }
-
-    private var notMovedLine: String {
-        let count = max(missing, notes.progress.unread)
-        return "\(count.formatted()) of the notes \(deviceName) listed didn't come through, so they aren't in these files."
-    }
-
-    private var stoppedLine: String {
-        guard let total = notes.progress.total, total > notes.noteCount else { return "You stopped the export early. These files hold the notes that arrived." }
-        return "You stopped the export early, with \(notes.noteCount.formatted()) of \(total.formatted()) notes. These files hold the ones that arrived, newest changes first. Delete and start again for all of them."
+    private var gapsLine: String {
+        let days = notes.gaps.map(\.text)
+        let shown = days.prefix(6).joined(separator: "; ") + (days.count > 6 ? "; and \((days.count - 6).formatted()) more" : "")
+        return "Notes wouldn't hand over every note. At least \(days.count == 1 ? "one is" : "\(days.count.formatted()) are") not in these files: \(shown). iOS stops Notes when a single note holds more than about 10 MB of photos, scans or files. Move those out of the note, then delete this export and start again."
     }
 
     private var span: String {
@@ -321,11 +316,12 @@ struct NotesFinishedView: View {
             var record = try await notes.record()
             if let folders { record = record.only(folders: folders) }
             guard !record.notes.isEmpty else { throw NotesExporter.Failure.noFolder }
-            return switch format {
-            case .markdown: try NotesExporter.markdown(record)
+            let url = switch format {
+            case .markdown: try NotesExporter.markdown(record, progress: report)
             case .csv: try NotesExporter.csv(record)
             case .pdf: try NotesExporter.pdf(record, progress: report)
             }
+            return ExportFile(url: url)
         }
     }
 }

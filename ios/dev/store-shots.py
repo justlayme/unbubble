@@ -4,9 +4,9 @@
 The Shortcut is played request by request by dev/shortcut-e2e.py, over a fixture phone with
 ten years of a chat between Alex Morgan and Sam Rivera, some of it photos.
 
-  python3 dev/store-shots.py <simulator udid> <output folder>
+  python3 dev/store-shots.py <simulator udid> <output folder> [notes]    (with notes, only those screens)
 
-Writes home, reading, files, finished, notes-home, notes-reading .png and the export itself
+Writes home, reading, files, finished, package, notes-home, notes-reading .png and the export itself
 (PDF, and the zip with the CSV and photos) for dev/compose-shots.py.
 """
 import datetime as dt, importlib.util, json, os, random, shutil, struct, subprocess, sys, time, urllib.parse, urllib.request, zlib
@@ -26,7 +26,14 @@ LINES = ["Hey! It's Alex from the party", "Call me when you get home", "Good mor
 
 
 def shot(name):
-    e2e.simctl('io', SIM, 'screenshot', os.path.join(OUT, name + '.png'), check=True)
+    """Taken once two in a row are the same: a screen that is still fading in is no picture for the store."""
+    path, before = os.path.join(OUT, name + '.png'), None
+    for _ in range(15):
+        e2e.simctl('io', SIM, 'screenshot', path, check=True)
+        with open(path, 'rb') as f: now = f.read()
+        if now == before: break
+        before = now; time.sleep(.7)
+    else: print('never still:', name, flush=True)
     print('shot', name, flush=True)
 
 
@@ -109,6 +116,7 @@ def messages():
         plain('test-token', 'finalize', e2e.fields(names[-1]))
         break
     time.sleep(3); shot('finished')
+    launch('-ub-package', *asked); time.sleep(45); shot('package')
     launch('-ub-write-files', *asked)
     target = os.path.join(e2e.container(), 'Documents', 'test-files')
     for _ in range(120):
@@ -122,16 +130,27 @@ def notes():
     launch('-ub-clear', '-ub-notes-added', '-ub-notes-token', 'store')
     folders = ['Notes', 'Work', 'Recipes', 'Travel', 'Ideas', 'Home']
     def send(path, body):
-        request = urllib.request.Request(f'http://127.0.0.1:47822/shortcut/notes/v1/{path}', data=json.dumps(body).encode(), method='POST',
+        request = urllib.request.Request(f'http://127.0.0.1:47822/shortcut/notes/v3/{path}', data=json.dumps(body).encode(), method='POST',
                                          headers={'Content-Type': 'application/json', 'X-Unbubble-Token': 'store'})
         return json.loads(urllib.request.urlopen(request, timeout=30).read() or b'{}')
-    rng = random.Random(4)
+    rng, made, sent = random.Random(4), [], 0
     for i in range(412):
-        made = e2e.NOW - dt.timedelta(days=i * 6 + rng.randint(0, 5), minutes=rng.randint(0, 900))
-        send('note', {'title': f'Note {i + 1}', 'body': f'Note {i + 1}\nA few lines worth keeping.', 'folder': folders[rng.randint(0, 5)], 'total': '412',
-                      'created': e2e.iso(made), 'modified': e2e.iso(made + dt.timedelta(hours=2))})
-        if i == 290: time.sleep(2); shot('notes-reading')
-    send('done', {'version': '2'}); time.sleep(3); shot('notes-finished')
+        made.append((e2e.NOW - dt.timedelta(days=i * 6 + rng.randint(0, 5), minutes=rng.randint(0, 900)), folders[rng.randint(0, 5)]))
+    # As Unbubble Notes Export 3 does it: the app names the days and how many, until it has them all.
+    for _ in range(500):
+        ask = send('next', {'version': '3'})
+        if ask.get('stop') == 1: break
+        since, until = (dt.datetime.fromisoformat(ask[k].replace('Z', '+00:00')) for k in ('from', 'to'))
+        page = sorted((n for n in made if since < n[0] < until), key=lambda n: n[0], reverse=ask['order'] == 'new')[:ask['limit']]
+        for when, folder in page:
+            send('note', {'title': f'Note {made.index((when, folder)) + 1}', 'body': 'A few lines worth keeping.\nAnd a few more.', 'folder': folder,
+                          'created': e2e.iso(when), 'modified': e2e.iso(when + dt.timedelta(hours=2))})
+            sent += 1
+            if sent == 290: time.sleep(2); shot('notes-reading')
+        send('page', {'count': str(len(page))})
+    else: raise SystemExit('the app never had enough notes')
+    if sent < len(made): raise SystemExit(f'only {sent} of {len(made)} notes were asked for')
+    time.sleep(3); shot('notes-finished')
 
 
 if __name__ == '__main__':
@@ -139,6 +158,6 @@ if __name__ == '__main__':
     VERSION = subprocess.run(['/usr/libexec/PlistBuddy', '-c', 'Print :CFBundleShortVersionString', app + '/Info.plist'], capture_output=True, text=True, check=True).stdout.strip()
     e2e.simctl('status_bar', SIM, 'override', '--time', '9:41', '--batteryState', 'charged', '--batteryLevel', '100', '--wifiBars', '3', '--cellularBars', '4')
     e2e.simctl('ui', SIM, 'appearance', 'dark')
-    launch('-ub-clear'); shot('home')
-    messages(); notes()
+    if 'notes' not in sys.argv[3:]: launch('-ub-clear'); shot('home'); messages()
+    notes()
     e2e.simctl('terminate', SIM, e2e.BID)

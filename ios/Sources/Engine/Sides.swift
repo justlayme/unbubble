@@ -12,10 +12,21 @@ import Foundation
 /// So a label is not the reader's just because it isn't the chat's name. The reader's own
 /// name is learned from their other chats (`OtherChats.readers`), a label left over is
 /// placed by who it answers, and two names that nothing tells apart are asked about.
-struct Sides: Sendable {
-    enum Side: Sendable { case me, them, unknown }
+struct Sides: Sendable, Equatable {
+    enum Side: String, Codable, Sendable { case me, them, unknown }
+    /// How a side is known. Never from iPhone, which doesn't say.
+    enum Basis: String, Codable, Sendable, CaseIterable {
+        /// The name on the message is the conversation's own.
+        case contact
+        /// The reader said so.
+        case picked
+        /// Worked out from the other names, the phone's other chats, or who answers whom.
+        case inferred
+        case unknown
+    }
 
     private let sides: [String: Side]
+    private let bases: [String: Basis]
     /// iPhone signs the reader's own messages the way it signs this contact's: with the
     /// contact's name, or with nothing when neither of them has a card.
     let oneName: Bool
@@ -28,8 +39,11 @@ struct Sides: Sendable {
 
     /// `labels` are normalized sender labels, every one the chat has, with how many
     /// messages carry each. `names` are the chat's name, its recipients, and any other
-    /// name it was found under. `own` are labels known to be the reader's.
-    init(labels: [String: Int], names: [String], own: Set<String> = [], beside: Beside = Beside()) {
+    /// name it was found under. `own` are labels known to be the reader's: `picked` is one by
+    /// their own word, and `confirmed` are the names they said are this person. `conversation`
+    /// is what the chat itself goes by, when `names` holds others the app joined to it.
+    init(labels: [String: Int], names: [String], own: Set<String> = [], beside: Beside = Beside(), picked: String? = nil, confirmed: [String] = [],
+         conversation: [String]? = nil) {
         // An unsaved contact's chat is named by their number, and their messages by nothing.
         // A second number found for a saved contact doesn't make them one: there a blank is
         // still the reader, when nothing else in the chat could be.
@@ -94,11 +108,22 @@ struct Sides: Sendable {
             sides[label] = beside.side(of: label, mine: mine, theirs: theirs) ?? usual
         }
         self.sides = sides
+        let isConfirmed = Self.matcher(confirmed)
+        let isContact = Self.matcher(conversation ?? names.filter { !isConfirmed($0) })
+        bases = Dictionary(uniqueKeysWithValues: sides.map { label, side in
+            let basis: Basis = switch side {
+            case .unknown: .unknown
+            case .me: label == picked ? .picked : .inferred
+            case .them: isContact(label) ? .contact : isConfirmed(label) ? .picked : .inferred
+            }
+            return (label, basis)
+        })
         self.oneName = oneName
         self.toAsk = toAsk
     }
 
     func side(of label: String) -> Side { sides[Self.normalized(label)] ?? .unknown }
+    func basis(of label: String) -> Basis { bases[Self.normalized(label)] ?? .unknown }
 
     /// Which labels sit next to each other in the chat, within ten minutes. People
     /// answer each other, so a label whose neighbours are nearly all the reader's is the
