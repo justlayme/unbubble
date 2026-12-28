@@ -1,6 +1,6 @@
 # Unbubble for iPhone: privacy policy
 
-Last updated: December 13, 2026
+Last updated: December 27, 2026
 
 Unbubble exports a conversation from Messages, or your notes from Notes, on your iPhone into files you control.
 
@@ -8,7 +8,7 @@ Unbubble exports a conversation from Messages, or your notes from Notes, on your
 
 **What it notes about your other conversations.** Two things, both on your iPhone only. While it reads, Unbubble keeps in memory the name of each conversation that goes past, who wrote in it, and how many messages there were and when, to work out which sender is you and whether part of the conversation you picked is filed under another number or name. That is gone when the app closes. With the export it saves how many messages the iPhone had on each day, as numbers only, to tell you when iPhone itself hasn't finished indexing older messages; any other number or name that belongs to the same person, because you said so or because iPhone signs its messages with that person's name; and, for one you said is someone else, a short code made from the name in place of the name.
 
-**What Unbubble reads from Notes.** Only if you choose Notes and run the Unbubble Notes Export 2 Shortcut. Apple shows you each permission. The Shortcut reads each note's title, text, folder name and the dates it was made and last changed, and passes them to the Unbubble app over the same internal loopback address (127.0.0.1). It does not read photos, drawings or files inside notes. A locked note comes through as its title, without its text. Run from Unbubble, the Shortcut sends notes to nothing but this address on your iPhone. (The same Shortcut, started from the unbubble.my Notes web page instead, sends to that web service; that is a separate choice, made on that page, and covered by its own policy.)
+**What Unbubble reads from Notes.** Only if you choose Notes and run the Unbubble Notes Export 3 Shortcut. Apple shows you each permission. The Shortcut reads each note's title, text, folder name and the dates it was made and last changed, and passes them to the Unbubble app over the same internal loopback address (127.0.0.1). It does not read photos, drawings or files inside notes. A locked note comes through as its title, without its text. The Shortcut sends notes to nothing but this address on your iPhone. (The unbubble.my Notes web page uses a different Shortcut, which sends to that web service; that is a separate choice, made on that page, and covered by its own policy.)
 
 **Where your messages and notes go.** Nowhere. Unbubble has no server and no account. It does not collect, send or sell anything, and it contains no analytics, advertising or tracking code. Each export stays in the app's private storage on your iPhone and is left out of iCloud and computer backups.
 
