@@ -8,11 +8,12 @@ one heavy note ended the run before a single note arrived. This one is Unbubble 
 page ends the run, works around the note that did it (unbubble-api app/notes_plan.py).
 
 Input: the one-import token the web page's link carries.
-  POST /shortcut/notes/v3/next  {version}  ->  {stop, from, to, order, limit}
+  POST /shortcut/notes/v4/next  {version}  ->  {stop, from, to, order, limit}
        stop 1 ends the run; order "new" is latest first, "old" oldest first
   Find Notes made after `from` and before `to`, at most `limit`
-  POST /shortcut/notes/v3/note  {title, body, text, folder, created, modified}  once per note -> {stop}
-  POST /shortcut/notes/v3/page  {count}    the page is whole
+  POST /shortcut/notes/v4/page  {count, notes}  ->  {stop}
+       notes: one JSON object a line, {title, body, text, folder, created, modified}. All in one
+       request, since Shortcuts asks about an action that sends a note at a time over and over.
 
 Usage: build-notes-export-4.py <out.shortcut>   (unsigned)
   shortcuts sign --mode anyone --input <out.shortcut> --output "Unbubble Notes Export 4.shortcut"
@@ -24,7 +25,7 @@ import sys
 import uuid
 
 API = os.environ.get("NOTES_API", "https://api.unbubble.my")
-V3 = API + "/shortcut/notes/v3"
+V4 = API + "/shortcut/notes/v4"
 OBJ = "\ufffc"
 IS = 4
 AFTER, BEFORE = 2, 0
@@ -80,11 +81,14 @@ def when(variable, value, then, otherwise=None):
     return [head] + then + ([cond(1)] + otherwise if otherwise is not None else []) + [cond(2)]
 
 
+def fields(pairs):
+    return {"Value": {"WFDictionaryFieldValueItems": [{"WFItemType": 0, "WFKey": text(k), "WFValue": v} for k, v in pairs]},
+            "WFSerializationType": "WFDictionaryFieldValue"}
+
+
 def post(path, items):
-    fields = lambda pairs: {"Value": {"WFDictionaryFieldValueItems": [{"WFItemType": 0, "WFKey": text(k), "WFValue": v} for k, v in pairs]},
-                            "WFSerializationType": "WFDictionaryFieldValue"}
     return action("is.workflow.actions.downloadurl", {
-        "WFURL": text(V3 + path), "WFHTTPMethod": "POST", "WFHTTPBodyType": "JSON", "ShowHeaders": False,
+        "WFURL": text(V4 + path), "WFHTTPMethod": "POST", "WFHTTPBodyType": "JSON", "ShowHeaders": False,
         "WFHTTPHeaders": fields([("X-Unbubble-Token", ref_text(var("Token")))]), "WFJSONValues": fields(items)})
 
 
@@ -120,12 +124,11 @@ def find(order):
 
 def build():
     token = action("is.workflow.actions.gettext", {"WFTextActionText": ref_text({"Type": "ExtensionInput"})})
-    ask = post("/next", [("version", text("3"))])
+    ask = post("/next", [("version", text("4"))])
     pages, notes = U(), U()
     A = [token, setvar(token, "Text", "Token"),
          action("is.workflow.actions.repeat.count", {"GroupingIdentifier": pages, "WFControlFlowMode": 0, "WFRepeatCount": PAGES}), ask]
     # Without a page to read (told to stop, or a reply that isn't the server's) there is nothing to go on with.
-    # A note the server didn't take needs no such care: the page's count gives it away, and the page is asked for again.
     A += value_of(ask, "stop", "StopTag", tag="x") + when("StopTag", "x0", [], [action("is.workflow.actions.exit", {})])
     for key, variable in (("from", "FromText"), ("to", "ToText"), ("limit", "Limit"), ("order", "Order")):
         A += value_of(ask, key, variable)
@@ -133,17 +136,22 @@ def build():
     # Which end the pages start from is fixed in a Find, so there are two.
     A += when("Order", "old", find("Oldest First"), find("Latest First"))
     count = action("is.workflow.actions.count", {"Input": attach(var("Found")), "WFCountType": "Items"})
-    A += [count, setvar(count, "Count", "PageCount"),
+    empty = action("is.workflow.actions.gettext", {"WFTextActionText": text("")})
+    A += [count, setvar(count, "Count", "PageCount"), empty, setvar(empty, "Text", "Lines"),
           action("is.workflow.actions.repeat.each", {"GroupingIdentifier": notes, "WFControlFlowMode": 0, "WFInput": attach(var("Found"))})]
     dates = [action("is.workflow.actions.format.date", {"WFDateFormatStyle": "ISO 8601", "WFISO8601IncludeTime": True, "WFDate": ref_text(var("Repeat Item 2", p))})
              for p in (CREATED, MODIFIED)]
-    sent = post("/note", [("title", ref_text(var("Repeat Item 2", NAME))), ("body", ref_text(var("Repeat Item 2", CONTENT))), ("text", ref_text(var("Repeat Item 2", BODY))),
-                          ("folder", ref_text(var("Repeat Item 2", FOLDER))),
-                          ("created", ref_text(out(dates[0], "Formatted Date"))), ("modified", ref_text(out(dates[1], "Formatted Date")))])
-    A += dates + [sent] + stop_if_told(sent)
-    A += [action("is.workflow.actions.repeat.each", {"GroupingIdentifier": notes, "WFControlFlowMode": 2}),
-          post("/page", [("count", ref_text(var("PageCount")))]),
-          action("is.workflow.actions.repeat.count", {"GroupingIdentifier": pages, "WFControlFlowMode": 2})]
+    # A dictionary as text is JSON on one line, whatever the note holds.
+    note = action("is.workflow.actions.dictionary", {"WFItems": fields([
+        ("title", ref_text(var("Repeat Item 2", NAME))), ("body", ref_text(var("Repeat Item 2", CONTENT))), ("text", ref_text(var("Repeat Item 2", BODY))),
+        ("folder", ref_text(var("Repeat Item 2", FOLDER))),
+        ("created", ref_text(out(dates[0], "Formatted Date"))), ("modified", ref_text(out(dates[1], "Formatted Date")))])})
+    line = action("is.workflow.actions.gettext", {"WFTextActionText": ref_text(out(note, "Dictionary"))})
+    A += dates + [note, line, action("is.workflow.actions.appendvariable", {"WFInput": attach(out(line, "Text")), "WFVariableName": "Lines"}),
+                  action("is.workflow.actions.repeat.each", {"GroupingIdentifier": notes, "WFControlFlowMode": 2})]
+    page = action("is.workflow.actions.text.combine", {"text": attach(var("Lines")), "WFTextSeparator": "New Lines"})
+    sent = post("/page", [("count", ref_text(var("PageCount"))), ("notes", ref_text(out(page, "Combined Text")))])
+    A += [page, sent] + stop_if_told(sent) + [action("is.workflow.actions.repeat.count", {"GroupingIdentifier": pages, "WFControlFlowMode": 2})]
     return {
         "WFWorkflowMinimumClientVersionString": "1113", "WFWorkflowMinimumClientVersion": 1113, "WFWorkflowClientVersion": "5037.0.19",
         "WFWorkflowIcon": {"WFWorkflowIconStartColor": 4292093695, "WFWorkflowIconGlyphNumber": 59446},
@@ -176,7 +184,7 @@ def check(sc):
         used = [k for k in ("PropertyName", "Property", "WFContentItemSortProperty") if f"<key>{k}</key>" in flat and __import__("re").search(rf"<key>{k}</key>\s*" + (raw if raw[0] == "<" else f"<string>{raw}</string>"), flat)]
         assert not used, f"{raw} is an id, not a name Shortcuts knows"
     urls = [a["WFWorkflowActionParameters"]["WFURL"]["Value"]["string"] for a in sc["WFWorkflowActions"] if "WFURL" in a["WFWorkflowActionParameters"]]
-    assert urls == [V3 + p for p in ("/next", "/note", "/page")], "notes go to Unbubble and nowhere else"
+    assert urls == [V4 + p for p in ("/next", "/page")], "notes go to Unbubble and nowhere else"
 
 
 if __name__ == "__main__":

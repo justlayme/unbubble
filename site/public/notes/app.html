@@ -90,10 +90,11 @@ h1 em{font-style:normal}
   <section>
     <h1>Your Apple Notes, <em>out.</em></h1>
     <p class="sub" style="margin-top:.8rem;max-width:60ch">Bring your notes in from your iPhone, then download them or let the AI read them for you.</p>
+    <div class="status" id="importStatus" role="status" aria-live="polite"></div>
     <div class="steps">
       <div class="card">
         <h3>From your iPhone</h3>
-        <p>Run the Unbubble Notes Export Shortcut. It reads your notes a few at a time and sends them here.</p>
+        <p>Run the Unbubble Notes Export Shortcut. It reads your notes a few at a time and sends them here. When iPhone asks, tap <b>Always Allow</b>.</p>
         <div class="row"><button class="btn" id="go">Export my notes</button><a class="btn ghost sm" id="install" hidden target="_blank" rel="noopener">Add the Shortcut</a></div>
         <p class="sub" id="installNote" style="margin-top:.7rem"></p>
       </div>
@@ -104,7 +105,6 @@ h1 em{font-style:normal}
         <input type="file" id="files" multiple accept=".txt,.md,.markdown,.html,.htm,text/plain,text/markdown,text/html" hidden>
       </div>
     </div>
-    <div class="status" id="importStatus" role="status" aria-live="polite"></div>
   </section>
 
   <section id="library">
@@ -250,6 +250,7 @@ h1 em{font-style:normal}
     const list = [...e.target.files];
     if (!list.length) return;
     say('#importStatus', `<span class="spin"></span> Reading ${list.length} file(s)`);
+    $('#importStatus').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     try {
       const files = await Promise.all(list.map(async (f) => ({ name: f.name, text: await f.text(), modified: new Date(f.lastModified).toISOString() })));
       const r = await call('POST', '/v1/notes/upload', { files });
