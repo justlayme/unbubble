@@ -466,7 +466,7 @@ Apple Notes has no export-all button. Unbubble Notes exports the whole library f
 One .md file per note, sorted into the same folders as in Notes, with the title and the created and modified dates at the top. Drop the folder into Obsidian, a Git repo, or any Markdown editor.
 
 ### What doesn't come over
-Shortcuts skips locked notes, and formatting and attachments aren't carried into the text export.
+Shortcuts skips locked notes, and formatting and attachments aren't carried into the text export. iOS won't hand over a note with more than 10 MB of photos or files in it; the export goes around it and tells you the day it was made.
 
 ### What the Markdown export looks like
 A ZIP with one Markdown file per note, sorted into your Notes folders, with the note's title and its created and modified dates at the top of each file.
@@ -499,7 +499,7 @@ Apple Notes can share one note at a time. Unbubble Notes exports the whole libra
 5. Back in Safari, download Markdown, PDF, CSV, JSON or plain text.
 
 ### How to copy all notes from an iPhone
-Notes has no select-all for sharing, so copying every note by hand means opening each one. The Shortcut below does it in one run: it reads every note it is allowed to, in every folder, and the text export puts them all in one file you can copy from.
+Notes has no select-all for sharing, so copying every note by hand means opening each one. The Shortcut below does it in one run: it reads every note iOS will hand it, in every folder, and the text export puts them all in one file you can copy from.
 
 ### Formats
 Markdown is a ZIP with one file per note, in your Notes folders, with the title and dates at the top. PDF puts every note on its own page. CSV gives one row per note with title, folder, created, modified and text. JSON is for scripts. Text puts everything in one searchable file.

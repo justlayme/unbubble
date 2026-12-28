@@ -93,7 +93,7 @@ h1 em{font-style:normal}
     <div class="steps">
       <div class="card">
         <h3>From your iPhone</h3>
-        <p>Run the Unbubble Notes Export Shortcut. It reads every note and sends it here.</p>
+        <p>Run the Unbubble Notes Export Shortcut. It reads your notes a few at a time and sends them here.</p>
         <div class="row"><button class="btn" id="go">Export my notes</button><a class="btn ghost sm" id="install" hidden target="_blank" rel="noopener">Add the Shortcut</a></div>
         <p class="sub" id="installNote" style="margin-top:.7rem"></p>
       </div>
@@ -174,7 +174,7 @@ h1 em{font-style:normal}
     const res = await fetch(API + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
     if (raw && res.ok) return res;
     const data = await res.json().catch(() => ({ ok: false, error: 'Something went wrong. Try again.' }));
-    if (!res.ok || data.ok === false) { if (res.status === 401 && !anon) { localStorage.removeItem(KEY); showKey(); } throw new Error(data.error || 'Something went wrong.'); }
+    if (!res.ok || data.ok === false) { if (res.status === 401 && !anon) { localStorage.removeItem(KEY); showKey(); } const e = new Error(data.error || 'Something went wrong.'); e.status = res.status; throw e; }
     return data;
   }
   const busy = (btn, on, label) => { btn.disabled = on; if (on) { btn.dataset.l = btn.innerHTML; btn.innerHTML = '<span class="spin"></span> ' + (label || 'Working'); } else if (btn.dataset.l) btn.innerHTML = btn.dataset.l; };
@@ -186,25 +186,66 @@ h1 em{font-style:normal}
     busy(btn0, true, 'Starting');
     try {
       const r = await call('POST', '/v1/imports', { source: 'notes' });
-      sessionStorage.setItem('notes-import', r.import_id);
+      sessionStorage.setItem('notes-import', r.import_id); ended = '';
       say('#importStatus', `Opening <b>${esc(r.shortcut_name)}</b> in Shortcuts. If nothing happens, add the Shortcut first.`);
       location.href = r.run_url;
       poll(r.import_id);
     } catch (err) { say('#importStatus', esc(err.message), 'err'); }
     busy(btn0, false);
   });
-  let timer = 0;
+  let timer = 0, polling = '', ended = '', had = -1;
+  const many = (n) => `${n.toLocaleString()} ${n === 1 ? 'note' : 'notes'}`;
+  // Notes the iPhone can't hand over (more than 10 MB of photos or files in one), by the day they were made.
+  const leftOut = (list) => !(list && list.length) ? '' : `<br>Left out, because iOS won't pass a note with more than 10 MB of photos or files to Shortcuts: a note ${list.slice(0, 5).map(esc).join('; a note ')}${list.length > 5 ? `; and ${(list.length - 5).toLocaleString()} more` : ''}. Open ${list.length === 1 ? 'it' : 'those'} in Notes to copy the text.`;
+  const forget = () => {
+    polling = ''; ended = ''; had = -1; sessionStorage.removeItem('notes-import');
+    const u = new URL(location.href);
+    if (u.searchParams.has('import')) { ['import', 'result'].forEach((k) => u.searchParams.delete(k)); history.replaceState(null, '', u.pathname + u.search + u.hash); }
+  };
   async function poll(id) {
     clearTimeout(timer);
+    polling = id;
     try {
       const s = await call('GET', '/v1/imports/' + id);
-      if (s.status === 'done') { say('#importStatus', `Done: ${s.received.toLocaleString()} notes received.`); sessionStorage.removeItem('notes-import'); return load(); }
-      if (s.status === 'failed') return say('#importStatus', 'That export ended before it finished. Start a new one.', 'err');
-      say('#importStatus', `<span class="spin"></span> Receiving notes… ${s.received.toLocaleString()} so far. Keep Shortcuts open until it finishes.`);
-      if (s.received) load();
-    } catch (err) { return say('#importStatus', esc(err.message), 'err'); }
+      if (polling !== id) return;
+      if (s.status === 'done') { say('#importStatus', `Done: ${many(s.received)} received.${s.message ? ' ' + esc(s.message) : ''}${leftOut(s.left_out)}`); forget(); return load(); }
+      if (s.status === 'failed') { forget(); return say('#importStatus', 'That export ended before it finished. Start a new one.', 'err'); }
+      const moved = had >= 0 && s.received > had;
+      if (moved) ended = '';
+      if (s.received && s.received !== had) load();
+      had = s.received;
+      const paused = s.partner && s.partner.status === 'paused';
+      if (ended && !s.left_out) {
+        // The Shortcut before this one can't go on from where it stopped.
+        say('#importStatus', `Shortcuts stopped before the end. ${s.received ? `<b>${many(s.received)}</b> arrived.<div class="row" style="margin-top:.7rem"><button class="btn ghost sm" data-imp="finish">Keep these</button></div>` : 'Add the Shortcut again, then tap Export my notes.'}`);
+      } else if (paused || ended) {
+        const why = paused && s.partner.error ? s.partner.error.message : ended === 'cancel' ? 'The Shortcut was cancelled.' : 'Shortcuts stopped before the end. Tap Resume to go on from there.';
+        say('#importStatus', `${s.received ? `<b>${many(s.received)}</b> here so far. ` : ''}${esc(why)}<div class="row" style="margin-top:.7rem"><button class="btn sm" data-imp="resume">Resume</button>${s.received ? `<button class="btn ghost sm" data-imp="finish">Stop here and keep these</button>` : ''}</div>`);
+      } else say('#importStatus', s.received ? `<span class="spin"></span> Receiving notes… ${s.received.toLocaleString()} so far. Keep Shortcuts open until it finishes.`
+        : '<span class="spin"></span> Waiting for the Shortcut to send your notes…');
+    } catch (err) {
+      if (polling !== id) return;
+      // An import or a workspace that is gone never comes back.
+      if (err.status === 401 || err.status === 404) { forget(); return say('#importStatus', 'That export is no longer here. Start a new one.', 'err'); }
+      say('#importStatus', esc(err.message) + ' Trying again…', 'err');
+    }
     timer = setTimeout(() => poll(id), 2500);
   }
+  $('#importStatus').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-imp]'), id = polling;
+    if (!b || !id) return;
+    clearTimeout(timer); b.disabled = true;
+    try {
+      const r = await call('POST', `/v1/imports/${id}/${b.dataset.imp}`);
+      ended = '';
+      if (r.run_url) location.href = r.run_url;
+    } catch (err) { say('#importStatus', esc(err.message), 'err'); }
+    timer = setTimeout(() => poll(id), 1500);
+  });
+  // Safari freezes the page while Shortcuts is in front: look again on the way back.
+  const lookNow = () => { if (polling && document.visibilityState === 'visible') poll(polling); };
+  document.addEventListener('visibilitychange', lookNow);
+  window.addEventListener('pageshow', lookNow);
   $('#files').addEventListener('change', async (e) => {
     const list = [...e.target.files];
     if (!list.length) return;
@@ -313,7 +354,7 @@ h1 em{font-style:normal}
   $('#wsDelete').addEventListener('click', async () => {
     if (!localStorage.getItem(KEY) || !confirm('Delete every note in this workspace? Your Apple Notes are not touched.')) return;
     await call('DELETE', '/v1/workspace').catch(() => {});
-    localStorage.removeItem(KEY); notes = []; showKey(); $('#list').innerHTML = '<p class="sub" style="padding:1rem">No notes yet.</p>'; $('#view').innerHTML = '<p class="sub">Pick a note.</p>'; $('#count').textContent = '';
+    clearTimeout(timer); forget(); say('#importStatus', ''); localStorage.removeItem(KEY); notes = []; showKey(); $('#list').innerHTML = '<p class="sub" style="padding:1rem">No notes yet.</p>'; $('#view').innerHTML = '<p class="sub">Pick a note.</p>'; $('#count').textContent = '';
   });
 
   /* ---------- start ---------- */
@@ -324,7 +365,8 @@ h1 em{font-style:normal}
     else $('#installNote').textContent = "The Shortcut's install link is being published. Upload files meanwhile.";
   }).catch(() => { $('#installNote').textContent = "Can't reach Unbubble Notes right now."; });
   load();
-  const pending = new URLSearchParams(location.search).get('import') || sessionStorage.getItem('notes-import');
+  const query = new URLSearchParams(location.search), pending = query.get('import') || sessionStorage.getItem('notes-import');
+  if (['error', 'cancel'].includes(query.get('result'))) ended = query.get('result');
   if (pending && /^[a-z0-9]{8,40}$/.test(pending) && localStorage.getItem(KEY)) poll(pending);
 })();
 </script>
