@@ -62,6 +62,32 @@ final class ExportScreensTests: ScreenTests {
         XCTAssertTrue(app.otherElements["ActivityListView"].firstMatch.waitForExistence(timeout: 30) || app.navigationBars.firstMatch.waitForExistence(timeout: 5), "it reaches the share sheet")
     }
 
+    /// The buttons stand at the foot, or on the page in larger text: at every size in one of them.
+    func testMakeIsThereAtEveryTextSize() throws {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        // Only an iPad on its side has room for the choices beside the preview.
+        let ways: [UIDeviceOrientation] = UIDevice.current.userInterfaceIdiom == .pad ? [.portrait, .landscapeLeft] : [.portrait]
+        for size in [nil, "UICTContentSizeCategoryXL", "UICTContentSizeCategoryXXXL"] {
+            let app = try finished(size)
+            for way in ways {
+                let screen = "export screen, \(size ?? "usual size")" + (way.isLandscape ? ", landscape" : "")
+                turn(app, to: way)
+                open("See it first, and choose more", in: app)
+                _ = waitForPreview(app)
+                let make = app.buttons["make-file"]
+                if make.waitForExistence(timeout: 5) {
+                    bring(make, into: app)
+                    XCTAssertTrue(inReach(app, make), "\(screen): the file can be made")
+                } else {
+                    XCTFail("\(screen): nothing makes the file")
+                }
+                attach(app, screen)
+                leave(app, by: "Close")
+            }
+            turn(app, to: .portrait)
+        }
+    }
+
     func testPrintAndCopy() throws {
         let app = try finished()
         open("See it first, and choose more", in: app)

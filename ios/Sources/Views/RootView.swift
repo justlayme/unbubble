@@ -272,10 +272,7 @@ struct HelpLinks: View {
     @Environment(Pages.self) private var pages
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 24) { links }
-            VStack(alignment: .leading, spacing: 0) { links }
-        }
+        RowOrColumn(spacing: 24) { links }
         .font(.footnote).foregroundStyle(Theme.soft)
     }
 

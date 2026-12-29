@@ -54,7 +54,9 @@ struct PreviewPane: View {
             } catch is CancellationError {
                 return
             } catch {
-                (shown, failure) = (nil, error.localizedDescription)
+                // What went wrong with choices that are no longer wanted says nothing about these.
+                guard !Task.isCancelled else { return }
+                (shown, failure, drawn) = (nil, error.localizedDescription, nil)
             }
             isWorking = false
         }
@@ -120,6 +122,7 @@ private struct PDFPages: UIViewRepresentable {
         let view = PDFView()
         (view.displayMode, view.displayDirection, view.autoScales, view.displaysPageBreaks) = (.singlePage, .horizontal, true, true)
         view.backgroundColor = .clear
+        view.accessibilityIdentifier = "preview-pages"
         if !reduceMotion { view.usePageViewController(true) }
         context.coordinator.view = view
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.turned), name: .PDFViewPageChanged, object: view)

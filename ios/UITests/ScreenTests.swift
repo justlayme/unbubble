@@ -182,6 +182,10 @@ class ScreenTests: XCTestCase {
                     // The audit's contrast check misreads small anti-aliased text. Measure the
                     // element's own pixels instead, and fail only below WCAG AA (4.5:1).
                     if issue.auditType == .contrast, let target = issue.element {
+                        if self.pictured(app).contains(target.frame) {
+                            print("AUDIT [\(screen)] contrast flagged on \(element), print in the picture of the file; noted")
+                            return true
+                        }
                         // A line cut by the window's edge, or under the status bar after a
                         // scroll, has too few of its own pixels on screen to measure: it is
                         // judged on the screens where it is in the clear.
@@ -268,14 +272,21 @@ class ScreenTests: XCTestCase {
         return read.filter { !told.contains($0) }
     }
 
+    /// Where a picture of the file's own pages is. Their print is the file's, in the greys it is
+    /// printed in and small as it is shown, and can be pinched larger: it is not the app's text.
+    func pictured(_ app: XCUIApplication) -> CGRect {
+        let pages = app.descendants(matching: .any)["preview-pages"].firstMatch
+        return pages.exists ? pages.frame : .null
+    }
+
     /// The text in sight with the least contrast, of all of it.
     func faintest(_ app: XCUIApplication) -> (label: String, ratio: Double)? {
-        let page = page(app), open = clear(app)
+        let page = page(app), open = clear(app), pictured = pictured(app)
         var lowest: (label: String, ratio: Double)?
         for kind in [XCUIElement.ElementType.staticText, .button] {
             for element in app.descendants(matching: kind).allElementsBoundByIndex {
                 let frame = element.frame
-                guard page.contains(frame), frame.minY >= max(app.windows.firstMatch.frame.minY + 62, open.lowerBound - 1), element.isHittable,
+                guard page.contains(frame), !pictured.contains(frame), frame.minY >= max(app.windows.firstMatch.frame.minY + 62, open.lowerBound - 1), element.isHittable,
                       let ratio = measuredContrast(app, element) else { continue }
                 if ratio < lowest?.ratio ?? .infinity { lowest = (element.label, ratio) }
             }

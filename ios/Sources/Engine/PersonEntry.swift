@@ -41,15 +41,13 @@ enum PersonEntry {
     static func add(_ typed: String, to side: Sides.Side, source: PersonDetail.Source, in details: inout [PersonDetail],
                     known: [PersonDetail] = [], at date: Date = Date()) -> Outcome {
         guard side != .unknown, let value = cleaned(typed) else { return .notANumberOrEmail }
-        if let same = (known + details).first(where: { isSame($0.value, value) }) { return same.side == side ? .known(same.source) : .belongsToOther }
+        if let same = (known + details).first(where: { Sides.isSame($0.value, value) }) { return same.side == side ? .known(same.source) : .belongsToOther }
         let detail = PersonDetail(side: side, value: value, source: source, added: date.timeIntervalSince1970)
         details.append(detail)
         return .added(detail)
     }
 
     static func remove(_ detail: PersonDetail, from details: inout [PersonDetail]) {
-        details.removeAll { $0.side == detail.side && isSame($0.value, detail.value) }
+        details.removeAll { $0.side == detail.side && Sides.isSame($0.value, detail.value) }
     }
-
-    private static func isSame(_ a: String, _ b: String) -> Bool { a.lowercased() == b.lowercased() || Sides.matcher([a])(b) }
 }

@@ -54,6 +54,43 @@ struct AddAgainButton: View {
 }
 
 /// A footnote-sized button's text, with the 44-point tap target it needs.
+/// Side by side where all of it fits, one under another where it doesn't. The same views either
+/// way, unlike `ViewThatFits`, which has a second copy: VoiceOver keeps its place as text grows.
+struct RowOrColumn: Layout {
+    let spacing: CGFloat
+
+    private func isRow(_ sizes: [CGSize], in width: CGFloat?) -> Bool {
+        sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(0, sizes.count - 1)) <= (width ?? .infinity) + 0.5
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        if isRow(sizes, in: proposal.width) {
+            return CGSize(width: sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(0, sizes.count - 1)), height: sizes.map(\.height).max() ?? 0)
+        }
+        let column = subviews.map { $0.sizeThatFits(.init(width: proposal.width, height: nil)) }
+        return CGSize(width: column.map(\.width).max() ?? 0, height: column.reduce(0) { $0 + $1.height })
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        var place = bounds.origin
+        // As wide as it was found to need: a column is narrower than the row it could not be.
+        if isRow(sizes, in: bounds.width) {
+            for (view, size) in zip(subviews, sizes) {
+                view.place(at: CGPoint(x: place.x, y: bounds.midY), anchor: .leading, proposal: .init(size))
+                place.x += size.width + spacing
+            }
+        } else {
+            for view in subviews {
+                let size = view.sizeThatFits(.init(width: bounds.width, height: nil))
+                view.place(at: place, proposal: .init(width: bounds.width, height: size.height))
+                place.y += size.height
+            }
+        }
+    }
+}
+
 struct FootnoteLabel: View {
     let text: String
     var body: some View {

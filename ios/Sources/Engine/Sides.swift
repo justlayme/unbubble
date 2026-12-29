@@ -192,6 +192,22 @@ struct Sides: Sendable, Equatable {
         return { name in aliasKeys(name).contains { keys.contains($0) } }
     }
 
+    /// Whether two numbers or emails are one. `matcher` goes by a number's last nine digits, as
+    /// a name's number may lack its country, and so takes (212) 555-0100 for (312) 555-0100.
+    static func isSame(_ a: String, _ b: String) -> Bool {
+        let (a, b) = (normalized(a), normalized(b))
+        guard a != b else { return true }
+        guard matcher([a])(b) else { return false }
+        guard isPhoneLike(a), isPhoneLike(b) else { return true }
+        // "+44 (0)7700" has a zero that is only dialed inside the country.
+        let (x, y) = (a.replacingOccurrences(of: "(0)", with: "").filter(\.isNumber), b.replacingOccurrences(of: "(0)", with: "").filter(\.isNumber))
+        if x == y { return true }
+        if a.hasPrefix("+"), b.hasPrefix("+") { return false }
+        // Ten digits are a number with its area. With fewer, or a zero in front where the
+        // country goes, the last nine are all there is to go by.
+        return x.suffix(10) == y.suffix(10) || min(x.count, y.count) < 10 || x.hasPrefix("0") || y.hasPrefix("0")
+    }
+
     /// One number or one email. A group named after its people can have an email in it.
     static func isHandle(_ label: String) -> Bool {
         (label.contains("@") && label.allSatisfy { $0.isASCII && !$0.isWhitespace }) || isPhoneLike(label)

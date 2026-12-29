@@ -82,6 +82,8 @@ struct FlowPDF {
             return (String(text[..<at]), text[at...].trimmingCharacters(in: .whitespacesAndNewlines))
         }
         switch block {
+        case .title(let text): return halves(text).map { cut(.title($0)) + cut(.title($1)) } ?? [block]
+        case .heading(let text): return halves(text).map { cut(.heading($0)) + cut(.heading($1)) } ?? [block]
         case .text(let text): return halves(text).map { cut(.text($0)) + cut(.text($1)) } ?? [block]
         case .note(let text): return halves(text).map { cut(.note($0)) + cut(.note($1)) } ?? [block]
         case .row(let label, let value): return halves(value).map { cut(.row(label, $0)) + cut(.row("", $1)) } ?? [block]

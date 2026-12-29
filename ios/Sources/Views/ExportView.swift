@@ -34,13 +34,24 @@ struct ExportView: View {
                         PreviewPane(options: options, height: max(260, window.height - 300)).padding(22)
                             .frame(width: window.width * 0.52)
                         Rectangle().fill(Theme.line).frame(width: 1)
-                        ScrollView { choices.padding(22) }.scrollDismissesKeyboard(.interactively)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 20) {
+                                footOnPage
+                                choices
+                            }
+                            .padding(22)
+                        }
+                        .scrollDismissesKeyboard(.interactively)
+                        // The bar is one bar over both sides. Left to itself it takes a tint
+                        // over this side alone, through the middle of the title.
+                        .scrollEdgeEffectHidden(true, for: .top)
+                        .clipped()
                     }
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
                             PreviewPane(options: options, height: min(460, max(220, window.height * 0.46)))
-                            if !pinsFoot { VStack(alignment: .leading, spacing: 10) { foot } }
+                            footOnPage
                             choices
                         }
                         .frame(maxWidth: 600, alignment: .leading)
@@ -68,6 +79,11 @@ struct ExportView: View {
 
     // MARK: Making it
 
+    /// Every layout of the page holds this: where the foot isn't pinned, it is here.
+    @ViewBuilder private var footOnPage: some View {
+        if !pinsFoot { VStack(alignment: .leading, spacing: 10) { foot } }
+    }
+
     private var foot: some View {
         Group {
             PrimaryButton(title: "Make the \(name)") { send(isForPrinter: false) }
@@ -84,7 +100,11 @@ struct ExportView: View {
 
     private func send(isForPrinter: Bool) {
         var options = options
-        if isForPrinter { (options.format, options.manifest, options.pagesPerVolume) = (.pdf, false, nil) }
+        if isForPrinter {
+            // A package says more of the people than a PDF does until that is chosen.
+            let people = options.people
+            (options.format, options.manifest, options.pagesPerVolume, options.people) = (.pdf, false, nil, people)
+        }
         // It is made under the screen that opened this one, where it can be waited for and
         // cancelled while the rest of the app goes on.
         pages.order = .make(options, isForPrinter ? .print : nil)

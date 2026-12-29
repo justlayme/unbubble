@@ -145,6 +145,19 @@ final class ExportScreenTests: XCTestCase {
         XCTAssertTrue(first.allSatisfy { $0.count == 8 })
     }
 
+    /// The first message alone is more than the preview reads: its row is whole, and is shown.
+    func testATablePreviewKeepsALongFirstMessage() throws {
+        let long = String(repeating: "a", count: 300_000)
+        let messages = [long, "short"].enumerated().map { ExportedMessage(time: 1_750_000_000 + Double($0), stamp: "", label: "Alex Rivera", text: $1, kind: "Message") }
+        let record = ExportRecord(chat: "Alex Rivera", messages: messages, sides: Sides(labels: ["alex rivera": 2], names: ["Alex Rivera"]), attachments: [:], unread: 0, capped: 0)
+        var options = ExportOptions()
+        options.format = .csv
+        guard case .table(let rows, let count) = try ExportPreview.make(ExportDocument(record, options: options)) else { return XCTFail("no table") }
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(rows.count, 2, "the headings and the first message")
+        XCTAssertTrue(rows.last?.count == 8 && rows.last?[6] == long)
+    }
+
     /// A preview never takes the place of a finished file that is waiting to be shared.
     func testAPreviewLeavesTheFinishedFileAlone() throws {
         for format in [ExportOptions.Format.text, .html, .json] {

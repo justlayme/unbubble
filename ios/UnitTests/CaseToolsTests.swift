@@ -32,6 +32,29 @@ final class CaseToolsTests: XCTestCase {
         XCTAssertTrue(details.isEmpty)
     }
 
+    /// Two area codes can end in the same digit, and then the last nine digits are the same.
+    func testNumbersOfTwoAreasAreTwoNumbers() throws {
+        for (a, b) in [("+12125550100", "+13125550100"), ("(212) 555-0100", "+1 312 555 0100"), ("212-555-0100", "312-555-0100"), ("1 212 555 0100", "(312) 555-0100")] {
+            XCTAssertFalse(Sides.isSame(a, b), "\(a) \(b)")
+            XCTAssertFalse(Sides.isSame(b, a), "\(b) \(a)")
+        }
+        for (a, b) in [("+12125550100", "212.555.0100"), ("1 212 555 0100", "2125550100"), ("+447700900123", "07700 900123"), ("+44 (0)7700 900123", "+447700900123"),
+                       ("+33612345678", "06 12 34 56 78"), ("+33612345678", "0033 6 12 34 56 78"), ("+79123456789", "8 912 345-67-89"), ("Jo@Example.com", "jo@example.com")] {
+            XCTAssertTrue(Sides.isSame(a, b), "\(a) \(b)")
+            XCTAssertTrue(Sides.isSame(b, a), "\(b) \(a)")
+        }
+        var details: [PersonDetail] = []
+        let known = [PersonDetail(side: .them, value: "+12125550100", source: .messages)]
+        guard case .added(let mine) = PersonEntry.add("+13125550100", to: .me, source: .typed, in: &details, known: known),
+              case .added(let second) = PersonEntry.add("+14125550100", to: .me, source: .typed, in: &details, known: known) else { return XCTFail("not added") }
+        var record = ExportRecord(chat: "Trisha", messages: [ExportedMessage(time: 0, stamp: "", label: "Jo", text: "hi", kind: ""), ExportedMessage(time: 9, stamp: "", label: "Trisha", text: "hi", kind: "")],
+                                  sides: Sides(labels: ["trisha": 1, "jo": 1], names: ["Trisha"]), attachments: [:], unread: 0, capped: 0)
+        record.details = details
+        XCTAssertEqual(ExportDocument(record).people.first { $0.side == .me }?.details, [mine, second], "both are in the file")
+        PersonEntry.remove(mine, from: &details)
+        XCTAssertEqual(details, [second])
+    }
+
     /// Typed details are printed with their source and move no message to another side.
     func testATypedNumberChangesNoSide() throws {
         let messages = (0..<4).map { ExportedMessage(time: Double($0) * 60, stamp: "", label: $0 % 2 == 0 ? "Trisha" : "Jo", text: "hi", kind: "") }
@@ -84,7 +107,7 @@ final class CaseToolsTests: XCTestCase {
     }
 
     func testTheNextLabel() {
-        for (labels, next) in [([], "A"), (["A"], "B"), (["Z"], "AA"), (["AZ"], "BA"), (["ZZ"], "AAA"), (["9"], "10"), (["P-09"], "P-10"), (["a", "b"], "c"), (["B", "A"], "C"), (["1a"], "1b"), (["附件"], "附件-2")] as [([String], String)] {
+        for (labels, next) in [([], "A"), (["A"], "B"), (["Z"], "AA"), (["AZ"], "BA"), (["ZZ"], "AAA"), (["9"], "10"), (["P-09"], "P-10"), (["a", "b"], "c"), (["B", "A"], "C"), (["1a"], "1b"), (["附件"], "附件-2"), (["附件-2", "附件"], "附件-3")] as [([String], String)] {
             XCTAssertEqual(ExhibitList.next(after: labels), next, "\(labels)")
         }
         XCTAssertEqual(ExhibitList.plain(" Exhibit B "), "B")
@@ -112,6 +135,12 @@ final class CaseToolsTests: XCTestCase {
         (first.label, first.about) = ("E", "The first week")
         try list.add(first)
         XCTAssertEqual(list.entries.map(\.label), ["E", "D"])
+        // The next label is a free one, whatever order those without a letter or a digit are in.
+        list.clear()
+        for _ in 0..<2 { try list.add(entry(list.entries.isEmpty ? "附件" : "")) }
+        try list.move(from: [0], to: 2)
+        XCTAssertNoThrow(try list.add(entry("")))
+        XCTAssertEqual(list.entries.map(\.label), ["附件-2", "附件", "附件-3"])
         // A list that can't be read is never written over.
         let bad = Data("not a list".utf8)
         try bad.write(to: place)

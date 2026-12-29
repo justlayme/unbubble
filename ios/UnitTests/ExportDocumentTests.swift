@@ -124,7 +124,7 @@ final class ExportDocumentTests: XCTestCase {
 
     // MARK: Scheduled messages
 
-    private func stored(_ messages: [ExportedMessage]) throws -> ExportRecord {
+    private func stored(_ messages: [ExportedMessage], hasDate: Bool = true) throws -> ExportRecord {
         let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: url) }
         let encoder = JSONEncoder()
@@ -132,7 +132,7 @@ final class ExportDocumentTests: XCTestCase {
         let labels = Dictionary(messages.map { (Sides.normalized($0.label), 1) }, uniquingKeysWith: +)
         return try ExportRecord.load(.init(chat: "Trisha", sides: Sides(labels: labels, names: ["Trisha"]), oneSided: nil, messagesURL: url,
                                            attachmentsURL: url.appendingPathExtension("none"), unread: 0, capped: 0, gaps: [], stoppedAt: nil,
-                                           readAt: Date(timeIntervalSince1970: readAt)))
+                                           readAt: hasDate ? Date(timeIntervalSince1970: readAt) : nil))
     }
 
     func testAMessageNobodyHasSentYetIsLeftOutAndSaid() throws {
@@ -154,6 +154,21 @@ final class ExportDocumentTests: XCTestCase {
         XCTAssertEqual(with.span?.last, start + 9)
         XCTAssertEqual(try cells(csv(with)[3])[4...6].map { $0 }, ["Not sent yet", "Scheduled", "happy birthday"])
         XCTAssertTrue(try XCTUnwrap(pdf(with).string).contains("Scheduled, not sent yet"))
+    }
+
+    /// The screen holds a loaded chat while its time comes. An export from before the date of
+    /// the read was kept has only the moment it was loaded to go by.
+    func testAScheduledMessageStaysUnsentInALoadedChat() async throws {
+        let soon = Date().timeIntervalSince1970 + 1
+        let whole = try stored([message(start, "Trisha"), message(soon, "Jo", "happy birthday", kind: "Scheduled")], hasDate: false)
+        XCTAssertEqual(whole.scheduled.count, 1)
+        XCTAssertNil(whole.readAt, "nobody knows when it was read")
+        try await Task.sleep(for: .seconds(1.2))
+        var options = ExportOptions()
+        options.includesScheduled = true
+        let document = ExportDocument(whole, options: options)
+        XCTAssertEqual(document.items.map(\.isPending), [false, true])
+        XCTAssertEqual(document.counts.sent, 0)
     }
 
     /// An export begun before 1.4 counted it with the rest.

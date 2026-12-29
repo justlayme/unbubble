@@ -70,6 +70,8 @@ final class NotesEngine {
     /// What the page under way has sent, from its first note. Nil once the app has been closed
     /// since: then nobody can say.
     private var inPage: Set<SHA256Digest>?
+    /// The seconds its notes with nothing in them were made in.
+    private var unreadInPage: [Int] = []
     private var preload: Task<[SHA256Digest: Int], Never>?
     private var watcher: Task<Void, Never>?
     private var restartedAt: Int?
@@ -259,7 +261,7 @@ final class NotesEngine {
         }
         TemporaryFiles.empty(TemporaryFiles.notes)
         stored.removeAll()
-        inPage = nil
+        (inPage, unreadInPage) = (nil, [])
         preload?.cancel()
         preload = nil
         progress = NotesProgress()
@@ -385,7 +387,7 @@ final class NotesEngine {
 
     private static let stop: [String: Any] = ["ok": false, "stop": 1]
 
-    private func receive(_ request: LocalReceiver.Request) async -> Data {
+    func receive(_ request: LocalReceiver.Request) async -> Data {
         let path = request.path
         guard request.token == progress.token, !progress.token.isEmpty, !progress.finished else {
             // Not this export, or one the reader has finished: nothing is kept, and
@@ -401,10 +403,17 @@ final class NotesEngine {
         if path.hasSuffix("/shortcut/notes/v3/next") { return nextPage() }
         if path.hasSuffix("/shortcut/notes/v3/note") { return await note(body, token: progress.token) }
         if path.hasSuffix("/shortcut/notes/v3/page") {
+            // An empty page is the first to ask for these when the app was closed before it.
+            let token = progress.token
+            await loadStored()
+            guard token == progress.token, !progress.finished else { return Self.json(Self.stop) }
             guard let made = progress.page else { return Self.json(["ok": true]) }
             let count = Int("\(body["count"] ?? "")".trimmingCharacters(in: .whitespaces)) ?? made.count
-            if let days = progress.plan?.arrived(made, count: count) { dropOldCopies(in: days) }
-            inPage = nil
+            if let days = progress.plan?.arrived(made, count: count), inPage != nil {
+                dropOldCopies(in: days)
+                progress.settleUnread(in: days, inPage: unreadInPage)
+            }
+            (inPage, unreadInPage) = (nil, [])
             progress.page = nil
             if progress.plan?.isStuck == true { return giveUp() }
             save()
@@ -433,7 +442,7 @@ final class NotesEngine {
             return Self.json(["ok": true, "stop": 1])
         }
         progress.page = []
-        inPage = []
+        (inPage, unreadInPage) = ([], [])
         phase = .reading
         save()
         func day(_ second: Int) -> String { Self.isoFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(second))) }
@@ -462,9 +471,9 @@ final class NotesEngine {
                 save()
                 return Self.json(Self.stop)
             }
-        } else if !(progress.unreadMade ?? []).contains(made ?? 0) {
-            progress.unreadMade = (progress.unreadMade ?? []) + [made ?? 0]
-            progress.unread += 1
+        } else {
+            unreadInPage.append(made ?? NotesProgress.noDay)
+            progress.addUnread(made ?? NotesProgress.noDay, inPage: unreadInPage)
         }
         run.report(fraction: 0, title: "Exporting notes", subtitle: "\(noteCount.formatted()) notes")
         save()
@@ -582,6 +591,8 @@ final class NotesEngine {
         }
         guard let preload else { return }
         let keys = await preload.value
+        // Cleared while the file loaded: these notes are gone. Or another request has put them in.
+        guard self.preload == preload else { return }
         self.preload = nil
         stored.merge(keys) { here, _ in here }
     }
@@ -646,5 +657,31 @@ final class NotesEngine {
 
     private static func json(_ value: [String: Any]) -> Data {
         (try? JSONSerialization.data(withJSONObject: value)) ?? Data("{}".utf8)
+    }
+}
+
+/// Notes that came with nothing in them have only the second they were made in to know them by.
+/// Notes brought over together can share one, so each second is in `unreadMade` as many times as
+/// it had such notes.
+extension NotesProgress {
+    /// Where a note without a day is counted: no page covers it.
+    static let noDay = Int.min
+
+    /// Pages overlap, and one that was cut off is sent again: a second has as many as the page
+    /// that sent the most of them. `inPage` are those of the page under way, this one included.
+    mutating func addUnread(_ second: Int, inPage: [Int]) {
+        let known = unreadMade ?? []
+        guard inPage.count(where: { $0 == second }) > known.count(where: { $0 == second }) else { return }
+        unreadMade = known + [second]
+        unread += 1
+    }
+
+    /// The page came whole. In the seconds it covers from end to end, what it sent is all there
+    /// is: a note that came empty before and has its words now is no longer missing.
+    mutating func settleUnread(in days: ClosedRange<Int>, inPage: [Int]) {
+        let known = unreadMade ?? [], settled = known.filter { !days.contains($0) } + inPage.filter(days.contains)
+        guard settled != known else { return }
+        unread += settled.count - known.count
+        unreadMade = settled
     }
 }

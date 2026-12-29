@@ -74,7 +74,7 @@ final class ExportDocument: Sendable {
         if options.includesScheduled { record = record.withScheduled() }
         if options.attachments == .left { record.attachments = [:] }
         self.record = record
-        let readAt = (record.readAt ?? Date()).timeIntervalSince1970
+        let readAt = (record.readAt ?? record.sortedAt ?? Date()).timeIntervalSince1970
         self.readAt = readAt
 
         var tallies: [String: Int] = [:]
@@ -143,7 +143,7 @@ final class ExportDocument: Sendable {
         }
         for at in people.indices {
             var kept: [PersonDetail] = []
-            for detail in people[at].details where !Sides.matcher(kept.map(\.value))(detail.value) { kept.append(detail) }
+            for detail in people[at].details where !kept.contains(where: { Sides.isSame($0.value, detail.value) }) { kept.append(detail) }
             people[at].details = kept
         }
         for (label, at) in owner { voices[label]?.details = people[at].details }

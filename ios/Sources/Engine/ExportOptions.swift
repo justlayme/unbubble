@@ -175,7 +175,13 @@ struct ExportOptions: Codable, Equatable, Sendable {
     var header: [PageField] = []
     var footer = ExportOptions.usualFooter
     var numbering = Numbering.file
-    var people: [PersonField] = []
+    /// Nil until somebody chooses, and then what was chosen, even if that is none of them.
+    private var chosenPeople: [PersonField]?
+    /// Until it is chosen a package says everything about the people, and any other file their names.
+    var people: [PersonField] {
+        get { chosenPeople ?? (format == .package ? PersonField.allCases : []) }
+        set { chosenPeople = newValue }
+    }
     var attachments = Attachments.shown
     /// Whether a photo saved with the export goes into the file, and not only its name.
     var holdsPhotos: Bool {
@@ -218,6 +224,11 @@ struct ExportOptions: Codable, Equatable, Sendable {
         return options
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case format, layout, paper, ink, textSize, timeZone, clock, header, footer, numbering, chosenPeople = "people", attachments, moreColumns
+        case includesScheduled, links, pagesPerVolume, closingPage, manifest, exporter, caseName, caseNumber, exhibit, bates, days
+    }
+
     /// Anything missing, or written by a version that knew more, falls back by itself: what
     /// was chosen for the rest still counts.
     init(from decoder: any Decoder) throws {
@@ -232,7 +243,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
         header = values.lenient(.header, [String]()).compactMap(PageField.init)
         footer = (values.lenient(.footer, nil) as [String]?)?.compactMap(PageField.init) ?? Self.usualFooter
         numbering = values.lenient(.numbering, .file)
-        people = values.lenient(.people, [String]()).compactMap(PersonField.init)
+        chosenPeople = (values.lenient(.chosenPeople, nil) as [String]?)?.compactMap(PersonField.init)
         attachments = values.lenient(.attachments, .shown)
         moreColumns = values.lenient(.moreColumns, false)
         includesScheduled = values.lenient(.includesScheduled, false)
@@ -251,11 +262,10 @@ struct ExportOptions: Codable, Equatable, Sendable {
     var zone: TimeZone { timeZone.flatMap(TimeZone.init(identifier:)) ?? .current }
 
     /// What a package holds whatever was chosen: the longer spreadsheet, which its column
-    /// guide is about, the page that says how to check it, and who the people are.
+    /// guide is about, and the page that says how to check it.
     var forPackage: ExportOptions {
         var options = self
         (options.format, options.moreColumns, options.closingPage, options.manifest) = (.package, true, true, false)
-        if options.people.isEmpty { options.people = PersonField.allCases }
         return options
     }
 
@@ -286,7 +296,14 @@ struct ExportOptions: Codable, Equatable, Sendable {
     }
 
     /// The preset these choices come to, or nil once one of them was changed.
-    var preset: Preset? { Preset.allCases.first { applying($0) == self } }
+    var preset: Preset? { Preset.allCases.first { applying($0).spelledOut == spelledOut } }
+
+    /// With the people said outright: chosen, or left as they come, it is the same file.
+    private var spelledOut: ExportOptions {
+        var options = self
+        options.people = people
+        return options
+    }
 
     /// The file as the app has always made it, for the days that were picked: what one tap on
     /// a format gives, whatever was chosen for a file made another way.

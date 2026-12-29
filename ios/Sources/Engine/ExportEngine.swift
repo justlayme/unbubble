@@ -118,6 +118,8 @@ final class ExportEngine {
     private var opening: TimeInterval = 0
     /// Which export this is, for work that outlives the one it began with.
     private var export = UUID()
+    /// The look for photos whose stretches are being worked out, before its first run.
+    private var planning: UUID?
     /// Since when nothing has come from a run that was started: iPhone may be asking the
     /// reader, or the Shortcut may not be there.
     private(set) var waitingSince: Date?
@@ -335,7 +337,9 @@ final class ExportEngine {
 
     // MARK: Pausing and passing over
 
-    var canPause: Bool { phase == .opening || phase == .reading }
+    /// Not while a look for photos is being planned: there is no run to pause yet, and no place
+    /// to keep. Resumed, it would read messages and the photos would be forgotten.
+    var canPause: Bool { phase == .reading || (phase == .opening && planning == nil) }
 
     /// Ends the run at its next request, with the place kept. The stretch it was in is not
     /// to blame, and is asked for again as it was.
@@ -641,40 +645,65 @@ final class ExportEngine {
             log.add(.init(.filesStarted, found: pass.windows.count - pass.index))
             return await launch()
         }
-        phase = .opening
-        let export = export
+        // The wait for Shortcuts begins with the run, and not with what an earlier one left over.
+        (phase, opening) = (.opening, 0)
+        let export = export, plan = UUID()
+        planning = plan
         try? stream?.synchronize()
         let url = Self.recordsURL, readAt = progress.readAt ?? Date().timeIntervalSince1970
-        let times = await Task.detached(priority: .userInitiated) { () -> [TimeInterval] in
-            var times: [TimeInterval] = []
+        let passedOver = progress.skipped.filter { $0.what == .files }
+        let (times, unasked) = await Task.detached(priority: .userInitiated) { () -> ([TimeInterval], [TimeInterval]) in
+            var times: [TimeInterval] = [], unasked: [TimeInterval] = []
             // Only a message without text ever has a file: none of 2,370 saved from real
             // chats was anywhere else, and five of six stretches of a chat hold none.
             try? MessageFile.forEach(in: url) { message in
-                if message.showsAttachment, !message.isPending(readAt: readAt), isWanted?(message.time) ?? true { times.append(message.time) }
+                guard message.showsAttachment, !message.isPending(readAt: readAt) else { return }
+                if isWanted?(message.time) ?? true { times.append(message.time) }
+                else if passedOver.contains(where: { $0.from <= message.time * 1000 && message.time * 1000 <= $0.to }) { unasked.append(message.time) }
             }
-            return times.sorted(by: >)
+            return (times.sorted(by: >), unasked)
         }.value
+        // Another look may have begun meanwhile, after this one was stopped.
+        guard planning == plan else { return }
+        planning = nil
         guard phase == .opening, export == self.export else { return }
         guard !times.isEmpty else {
             filesNote = isWanted == nil ? "No message in this chat shows a photo or file." : "No message from those dates shows a photo or file."
             phase = .finished
             return
         }
-        planFiles(times)
+        planFiles(times, unasked: unasked)
         await launch()
     }
 
     /// The Shortcut takes files from one conversation name at a time: the chat's own, then
-    /// any other it was found under.
-    private func planFiles(_ times: [TimeInterval]) {
+    /// any other it was found under. `unasked` are the moments in stretches passed over before
+    /// that this look was not asked to go back for.
+    private func planFiles(_ times: [TimeInterval], unasked: [TimeInterval]) {
         var pass = FilePass.plan(times: times)
         pass.names = progress.also
         retire(progress.files)
         remember((looked ?? Set(files.keys)).union(times.map { Int($0) }))
         progress.files = pass
         // Looked for again, so no longer left out.
-        progress.skipped.removeAll { skip in skip.what == .files && pass.windows.contains { $0.from < skip.to && skip.from < $0.to } }
+        progress.skipped = progress.skipped.flatMap { $0.what == .files ? Self.left(of: $0, after: pass.windows, unasked: unasked) : [$0] }
         log.add(.init(.filesStarted, found: pass.windows.count))
+    }
+
+    /// What is still left out of a stretch once `windows` are looked through: the parts outside
+    /// them that hold a photo or file.
+    nonisolated static func left(of skip: SkippedStretch, after windows: [FilePass.Window], unasked: [TimeInterval]) -> [SkippedStretch] {
+        let met = windows.filter { $0.from < skip.to && skip.from < $0.to }
+        guard !met.isEmpty else { return [skip] }
+        var parts = [Stretch(from: skip.from, to: skip.to)]
+        for window in met {
+            parts = parts.flatMap { part in
+                guard window.from < part.to, part.from < window.to else { return [part] }
+                return [Stretch(from: part.from, to: window.from), Stretch(from: window.to, to: part.to)].filter { $0.from < $0.to }
+            }
+        }
+        return parts.filter { part in unasked.contains { part.from <= $0 * 1000 && $0 * 1000 <= part.to } }
+            .map { SkippedStretch(from: $0.from, to: $0.to, what: .files, byChoice: skip.byChoice) }
     }
 
     /// Ends a run of attachments, whole or cut short, keeping what has arrived and the place.
@@ -1842,7 +1871,7 @@ final class ExportEngine {
         let senders = progress.labels.keys.sorted().map { (label: progress.shown[$0] ?? $0, side: sides.side(of: $0)) }
         let chat = progress.names.map { (label: $0, side: Sides.Side.them) }
         var found: [PersonDetail] = []
-        for (label, side) in chat + senders where side != .unknown && Sides.isHandle(Sides.normalized(label)) && !Sides.matcher(found.map(\.value))(label) {
+        for (label, side) in chat + senders where side != .unknown && Sides.isHandle(Sides.normalized(label)) && !found.contains(where: { Sides.isSame($0.value, label) }) {
             found.append(PersonDetail(side: side, value: label.trimmingCharacters(in: .whitespacesAndNewlines), source: .messages))
         }
         return found
@@ -1883,7 +1912,7 @@ final class ExportEngine {
 
     private func startFilesForTest() {
         guard let messages = try? readMessages() else { return }
-        planFiles(messages.reversed().filter(\.showsAttachment).map(\.time))
+        planFiles(messages.reversed().filter(\.showsAttachment).map(\.time), unasked: [])
         progress.token = Self.testToken ?? "test-token"
         receiver.allow(token: progress.token)
         phase = .opening

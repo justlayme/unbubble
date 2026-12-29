@@ -6,7 +6,8 @@ extension TranscriptPDF {
     /// One line of a table: a label and what it says, or a line of the table of people.
     private enum TableRow {
         case fact(ExportDocument.Fact)
-        case cells([String], isHead: Bool)
+        /// `goesOn` when the next line is more of the same person.
+        case cells([String], isHead: Bool, goesOn: Bool)
     }
 
     private var noteFont: UIFont { .systemFont(ofSize: 9.5 * style.scale) }
@@ -16,7 +17,9 @@ extension TranscriptPDF {
     private var tableTop: CGFloat { style.margin + 84 }
     /// What keeps the table of people apart from the list over it.
     private var headSpace: CGFloat { 8 }
-    private var title: String { "Conversation with \(document.record.chat)" }
+    /// A name too long for a heading is whole in the table under it.
+    private var isLongName: Bool { document.record.chat.count > 300 }
+    private var title: String { "Conversation with \(isLongName ? document.record.chat.prefix(300) + "\u{2026}" : document.record.chat)" }
 
     // MARK: Cover
 
@@ -24,13 +27,34 @@ extension TranscriptPDF {
     /// those the cover is the one page it always was.
     private func coverTable(_ facts: [ExportDocument.Fact]) -> (rows: [TableRow], hasExtras: Bool) {
         var rows = facts.dropFirst(3).map(TableRow.fact)
+        if isLongName { rows.insert(.fact(.init(label: "Conversation", value: document.record.chat)), at: 0) }
         let fields = document.options.people
-        guard !fields.isEmpty else { return (rows, facts.contains(where: \.isExtra)) }
+        guard !fields.isEmpty else { return (rows.flatMap(parts), facts.contains(where: \.isExtra)) }
         // The people come after the case they are in and before how the rest is known.
         let typed: Set<String> = ["Prepared by", "Case", "Case number", "Exhibit"]
-        let at = facts.dropFirst(3).prefix { $0.isExtra && typed.contains($0.label) }.count
-        rows.insert(contentsOf: document.peopleTable(fields).enumerated().map { .cells($1, isHead: $0 == 0) }, at: at)
-        return (rows, true)
+        let at = facts.dropFirst(3).prefix { $0.isExtra && typed.contains($0.label) }.count + (isLongName ? 1 : 0)
+        rows.insert(contentsOf: document.peopleTable(fields).enumerated().map { .cells($1, isHead: $0 == 0, goesOn: false) }, at: at)
+        return (rows.flatMap(parts), true)
+    }
+
+    /// A value too tall to be moved about in one piece, in shorter ones: they fill the page they
+    /// begin on and go on over the next.
+    static func coverPieces(_ text: String, height: (String) -> CGFloat) -> [(text: String, height: CGFloat)] {
+        let tall = height(text)
+        return tall > 400 ? split(text, most: 200, height: height) : [(text, tall)]
+    }
+
+    /// A row as it is, or in pieces.
+    private func parts(_ row: TableRow) -> [TableRow] {
+        func split(_ text: String, _ width: CGFloat) -> [String] { Self.coverPieces(text) { height($0, style.bodyFont, width) }.map(\.text) }
+        switch row {
+        case .fact(let fact):
+            return split(fact.value, style.width - tableLeft).enumerated().map { .fact(.init(label: $0 == 0 ? fact.label : "\(fact.label), continued", value: $1, isExtra: fact.isExtra)) }
+        case .cells(_, isHead: true, _): return [row]
+        case .cells(let cells, _, _):
+            let columns = zip(cells, columns(cells.count)).map { split($0, $1.width) }, count = columns.map(\.count).max() ?? 0
+            return (0..<count).map { part in .cells(columns.map { part < $0.count ? $0[part] : "" }, isHead: false, goesOn: part < count - 1) }
+        }
     }
 
     /// Where each column of the people begins and how wide it is.
@@ -57,7 +81,7 @@ extension TranscriptPDF {
         switch row {
         case .fact(let fact):
             return max(height(fact.label, style.metaFont, tableLeft - 10), height(fact.value, style.bodyFont, style.width - tableLeft))
-        case .cells(let cells, let isHead):
+        case .cells(let cells, let isHead, _):
             return (zip(cells, columns(cells.count)).map { height($0, isHead ? style.metaFont : style.bodyFont, $1.width) }.max() ?? 0) + (isHead ? headSpace : 0)
         }
     }
@@ -67,10 +91,11 @@ extension TranscriptPDF {
         case .fact(let fact):
             write(fact.label, in: CGRect(x: style.margin, y: y + style.bodyFont.ascender - style.metaFont.ascender, width: tableLeft - 10, height: height), .darkGray, style.metaFont)
             write(fact.value, in: CGRect(x: style.margin + tableLeft, y: y, width: style.width - tableLeft, height: height), .black)
-        case .cells(let cells, let isHead):
+        case .cells(let cells, let isHead, let goesOn):
             for (cell, column) in zip(cells, columns(cells.count)) {
                 write(cell, in: CGRect(x: style.margin + column.x, y: y + (isHead ? headSpace : 0), width: column.width, height: height), isHead ? .darkGray : .black, isHead ? style.metaFont : style.bodyFont)
             }
+            guard !goesOn else { return }
             // A line under each: the cells wrap, and one person's must not read as another's.
             UIColor(white: isHead ? 0.45 : 0.8, alpha: 1).setFill()
             UIRectFill(CGRect(x: style.margin, y: y + height + 2.5, width: style.width, height: 0.5))
@@ -81,13 +106,15 @@ extension TranscriptPDF {
     func coverPages(_ paging: ExportDocument.Paging, fingerprint: String) -> [Range<Int>] {
         let facts = document.facts(fingerprint: fingerprint, paging: paging)
         let (table, hasExtras) = coverTable(facts)
-        guard hasExtras || style.scale != 1 else { return [0..<table.count] }
         let heights = table.map(height), noteHeight = height(document.note(for: .pdf), noteFont, style.width) + 12
         let first = headHeight(facts)
-        if first + heights.reduce(0, +) + CGFloat(table.count) * 3 + noteHeight <= style.bottom { return [0..<table.count] }
+        // With nothing chosen the rows stand closer, and may come as near as the foot of the page.
+        let isUsual = !hasExtras && style.scale == 1
+        if first + heights.reduce(0, +) + CGFloat(table.count) * (isUsual ? 1 : 3) + noteHeight <= (isUsual ? style.page.height - style.margin : style.bottom) { return [0..<table.count] }
         var ranges: [Range<Int>] = [], start = 0, y = first
         for (index, height) in heights.enumerated() {
-            if y + height > style.bottom, index > start {
+            // The first page can be left with no row at all, under a long name.
+            if y + height > style.bottom, index > start || ranges.isEmpty {
                 ranges.append(start..<index)
                 (start, y) = (index, style.margin + 40)
             }
@@ -155,9 +182,18 @@ extension TranscriptPDF {
 
     /// Each label over its value. Side by side, a PDF reader copies a short list down one
     /// column and then the other, and the SHA-256 is cut in two.
-    private func list(_ rows: [(String, String)], from top: CGFloat) -> CGFloat {
-        var y = top
-        for (label, value) in rows where !value.isEmpty {
+    ///
+    /// What the reader typed is whole on the cover. Where it would push the rest off this page,
+    /// `under` being what comes after the list, only its beginning is here.
+    private func list(_ rows: [(String, String)], from top: CGFloat, under: CGFloat = 0) -> CGFloat {
+        let typed: Set<String> = ["Prepared by", "Case", "Case number", "Exhibit"]
+        var y = top, shown = rows
+        for longest in [Int.max, 400, 200, 100, 40] {
+            shown = rows.map { typed.contains($0.0) && $0.1.count > longest ? ($0.0, "\($0.1.prefix(longest))\u{2026} (whole on the cover)") : $0 }
+            let tall = shown.filter { !$0.1.isEmpty }.reduce(0) { $0 + height($1.0, style.metaFont, style.width) + height($1.1, style.bodyFont, style.width) + 9 }
+            if top + tall + under <= style.page.height - style.margin { break }
+        }
+        for (label, value) in shown where !value.isEmpty {
             y = paragraph(label, style.metaFont, at: y, color: .darkGray) + 1
             y = paragraph(value, style.bodyFont, at: y) + 8
         }
@@ -169,6 +205,8 @@ extension TranscriptPDF {
     /// Says what this file holds. What the whole record holds, and lacks, is in volume 1.
     func opening(_ volume: Int, pages: Pages) {
         let range = pages.volumes[volume], options = document.options
+        let note = "Exported by the Unbubble app. This volume goes on from volume \(volume). The first page of volume 1 says what the whole record holds and what is missing from it. "
+            + "The SHA-256 above is that of the CSV of the whole record."
         var y = head()
         y = paragraph("Volume \(volume + 1) of \(pages.volumes.count)", .systemFont(ofSize: 15 * style.scale, weight: .bold), at: y) + 16
         let held = held(pages, volume), day = document.format(.long)
@@ -181,9 +219,8 @@ extension TranscriptPDF {
             ("Page labels", options.bates.map { "\($0.label(page: range.lowerBound)) to \($0.label(page: range.upperBound - 1))" } ?? ""),
             ("Time zone", document.zone.identifier),
             ("SHA-256 of the CSV", pages.fingerprint),
-        ], from: y)
-        _ = paragraph("Exported by the Unbubble app. This volume goes on from volume \(volume). The first page of volume 1 says what the whole record holds and what is missing from it. "
-                      + "The SHA-256 above is that of the CSV of the whole record.", noteFont, at: y + 12, color: .darkGray)
+        ], from: y, under: 12 + height(note, noteFont, style.width))
+        _ = paragraph(note, noteFont, at: y + 12, color: .darkGray)
     }
 
     /// The first and last message with anything on the pages of one volume.

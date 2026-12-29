@@ -154,7 +154,7 @@ final class ExhibitList {
                 label = label.dropLast(digits) + String(repeating: "0", count: max(0, digits - next.count)) + next
             } else {
                 let letters = label.reversed().prefix { $0.isASCII && $0.isLetter }.count
-                guard letters > 0 else { return label + "-2" }
+                guard letters > 0 else { label += "-2"; continue }
                 var tail = Array(label.suffix(letters).unicodeScalars.map(\.value))
                 var at = tail.count - 1
                 while at >= 0, tail[at] == 90 || tail[at] == 122 { tail[at] -= 25; at -= 1 }

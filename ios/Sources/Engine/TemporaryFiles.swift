@@ -23,7 +23,7 @@ enum TemporaryFiles {
     /// Takes a copy iOS put in the Inbox out of it, into a folder that goes when its check is
     /// closed. A file that is the reader's own, opened where it is, is left alone.
     @MainActor static func claim(_ url: URL) -> URL {
-        guard url.isFileURL, url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path == handedOver.standardizedFileURL.resolvingSymlinksInPath().path else { return url }
+        guard isHandedOver(url) else { return url }
         leftovers.remove(url.lastPathComponent)
         let own = checking.appending(path: UUID().uuidString, directoryHint: .isDirectory), target = own.appending(path: url.lastPathComponent)
         do {
@@ -33,8 +33,14 @@ enum TemporaryFiles {
         } catch { return url }
     }
 
+    private static func isHandedOver(_ url: URL) -> Bool {
+        url.isFileURL && url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path == handedOver.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
     /// The check of a claimed copy is over. Nothing else is touched.
     static func release(_ url: URL) {
+        // It could not be taken out of the Inbox, on a full phone say, and was checked there.
+        if isHandedOver(url) { try? FileManager.default.removeItem(at: url) }
         let own = url.deletingLastPathComponent()
         if own.deletingLastPathComponent().standardizedFileURL.path == checking.standardizedFileURL.path { try? FileManager.default.removeItem(at: own) }
     }

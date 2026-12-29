@@ -65,6 +65,40 @@ final class ExportOptionsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ExportOptions.self, from: Data("{}".utf8)), ExportOptions())
     }
 
+    /// Until somebody chooses, a package says everything about the people and a PDF their names.
+    /// "Names only" is a choice too, and stays one.
+    func testWhatIsSaidOfThePeopleIsWhatWasChosen() throws {
+        var options = ExportOptions()
+        options.format = .package
+        XCTAssertEqual(options.people, ExportOptions.PersonField.allCases)
+        XCTAssertEqual(ExportOptions().usual(.package).forPackage.people, ExportOptions.PersonField.allCases)
+        options.format = .pdf
+        XCTAssertEqual(options.people, [], "a look at the package changes no PDF")
+
+        options.people = [.contact]
+        options.people = []
+        XCTAssertEqual(options.preset, .simple, "taken back, it is the usual file again")
+        options.format = .package
+        XCTAssertEqual(options.people, [])
+        XCTAssertEqual(options.forPackage.people, [])
+        options.remember(folder: folder, defaults: defaults)
+        XCTAssertEqual(ExportOptions.remembered(folder: folder, defaults: defaults).people, [])
+        XCTAssertEqual(options.usual(.package).people, ExportOptions.PersonField.allCases, "one tap is still the usual package")
+
+        let kept = try JSONDecoder().decode(ExportOptions.self, from: Data(#"{"format":"package","people":["contact","shoe size"]}"#.utf8))
+        XCTAssertEqual(kept.people, [.contact])
+    }
+
+    /// Every choice is written down: one left out of the keys would be forgotten without a word.
+    func testEveryChoiceIsKept() throws {
+        var options = ExportOptions()
+        (options.timeZone, options.pagesPerVolume, options.bates, options.people) = ("Asia/Tokyo", 50, .init(), [.contact])
+        options.days = .init(from: "2026-01-01", to: "2026-02-01")
+        let written = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(options)) as? [String: Any])
+        let names = Mirror(reflecting: options).children.compactMap(\.label).map { $0 == "chosenPeople" ? "people" : $0 }
+        XCTAssertEqual(Set(written.keys), Set(names))
+    }
+
     func testPageLabels() {
         XCTAssertEqual(ExportOptions.Bates(prefix: "SMITH", start: 123).label(page: 0), "SMITH000123")
         XCTAssertEqual(ExportOptions.Bates(prefix: "", start: 99, digits: 2).label(page: 1), "100", "a number is never cut")

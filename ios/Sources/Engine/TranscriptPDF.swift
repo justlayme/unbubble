@@ -200,14 +200,14 @@ struct TranscriptPDF {
 
     private func textHeight(_ text: String) -> CGFloat {
         guard !text.isEmpty else { return 0 }
-        let tall = height(text, style.bodyFont, style.textWidth, most: .greatestFiniteMagnitude)
+        let tall = height(text, style.bodyFont, style.textWidth)
         // UIKit measures some scripts short, which only shows with a bubble round them.
         guard style.isBubbles, PDFText.isBuilt(text) else { return tall }
         return max(tall, ceil(PDFText.Layout(NSAttributedString(string: text, attributes: [.font: style.bodyFont]), width: style.textWidth).height))
     }
 
-    func height(_ text: String, _ font: UIFont, _ width: CGFloat, most: CGFloat = 400) -> CGFloat {
-        ceil((text as NSString).boundingRect(with: CGSize(width: width, height: most), options: [.usesLineFragmentOrigin],
+    func height(_ text: String, _ font: UIFont, _ width: CGFloat) -> CGFloat {
+        ceil((text as NSString).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin],
                                              attributes: [.font: font], context: nil).height)
     }
 
@@ -215,17 +215,20 @@ struct TranscriptPDF {
     /// split into page-sized pieces, each after the first marked continued.
     private func pieces(_ text: String) -> [String] { split(text).map(\.text) }
 
-    private func split(_ text: String) -> [(text: String, height: CGFloat)] {
+    private func split(_ text: String) -> [(text: String, height: CGFloat)] { Self.split(text, most: style.pieceHeight, height: textHeight) }
+
+    /// Any text in pieces no taller than `most`, by whoever measures it.
+    static func split(_ text: String, most: CGFloat, height: (String) -> CGFloat) -> [(text: String, height: CGFloat)] {
         var rest = Substring(text)
         var out: [(text: String, height: CGFloat)] = []
-        var tall = textHeight(text)
-        while tall > style.pieceHeight {
+        var tall = height(text)
+        while tall > most {
             // The most characters that fit, found by halving; text with no
             // spaces (Chinese, Japanese, a long link) splits there too.
             var low = 1, high = rest.count
             while low < high {
                 let middle = (low + high + 1) / 2
-                if textHeight(String(rest.prefix(middle))) <= style.pieceHeight { low = middle } else { high = middle - 1 }
+                if height(String(rest.prefix(middle))) <= most { low = middle } else { high = middle - 1 }
             }
             var cut = rest.index(rest.startIndex, offsetBy: low)
             if let space = rest[..<cut].lastIndex(where: \.isWhitespace),
@@ -233,9 +236,9 @@ struct TranscriptPDF {
                 cut = rest.index(after: space)
             }
             let piece = String(rest[..<cut])
-            out.append((piece, textHeight(piece)))
+            out.append((piece, height(piece)))
             rest = rest[cut...]
-            tall = textHeight(String(rest))
+            tall = height(String(rest))
         }
         out.append((String(rest), tall))
         return out

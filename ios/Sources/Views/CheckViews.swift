@@ -119,6 +119,8 @@ struct CheckView: View {
     var opened: URL?
     @State private var picks = false
     @State private var progress: Double?
+    /// The check under way. What one that was cancelled still has to say is not shown for the next.
+    @State private var current = UUID()
     @State private var report: PackageCheck.Report?
     @State private var failure: String?
     @State private var work: Task<Void, Never>?
@@ -234,13 +236,15 @@ struct CheckView: View {
     private func check(_ urls: [URL]) {
         work?.cancel()
         (report, failure, progress, number, showsAll) = (nil, nil, 0, "", false)
+        let own = UUID()
+        current = own
         work = Task {
             let work = Task.detached(priority: .userInitiated) {
                 let opened = urls.filter { $0.startAccessingSecurityScopedResource() }
                 defer { opened.forEach { $0.stopAccessingSecurityScopedResource() } }
                 // A file that is only in iCloud Drive comes down first.
                 for url in urls { NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: nil) { _ in } }
-                return try PackageCheck.run(urls) { value in Task { @MainActor in if progress != nil { progress = max(progress ?? 0, value) } } }
+                return try PackageCheck.run(urls) { value in Task { @MainActor in if current == own, let known = progress { progress = max(known, value) } } }
             }
             let result = await withTaskCancellationHandler { await work.result } onCancel: { work.cancel() }
             guard !Task.isCancelled else { return }

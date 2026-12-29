@@ -5,7 +5,9 @@
 # application object, iOS's background tasks, and file protection. Its ports are moved, so a
 # Simulator in use elsewhere is left alone. The screens are not covered.
 set -e
-ROOT=${0:a:h:h}; WORK=$(mktemp -d); trap 'rm -rf $WORK' EXIT
+ROOT=${0:a:h:h}; WORK=$(mktemp -d)
+# macOS keeps a program's defaults in the real home whatever it is told.
+trap 'rm -rf $WORK; defaults delete unbubble-unit-tests >/dev/null 2>&1' EXIT
 SDK=$(xcrun --sdk macosx --show-sdk-path); XCT=$(xcrun --sdk macosx --show-sdk-platform-path)/Developer
 mkdir -p $WORK/engine $WORK/home
 for file in $ROOT/Sources/Engine/*.swift; do
@@ -60,14 +62,13 @@ final class Watcher: NSObject, XCTestObservation {
 }
 SWIFT
 swift=(xcrun swiftc -swift-version 5 -enable-bare-slash-regex -parse-as-library -suppress-warnings -D DEBUG -sdk $SDK
-       -target arm64-apple-ios26.0-macabi -Fsystem $SDK/System/iOSSupport/System/Library/Frameworks)
+       -target $(uname -m)-apple-ios26.0-macabi -Fsystem $SDK/System/iOSSupport/System/Library/Frameworks)
 $swift -enable-testing -module-name Unbubble -emit-library -emit-module -emit-module-path $WORK/Unbubble.swiftmodule \
   -o $WORK/libUnbubble.dylib -Xlinker -install_name -Xlinker @rpath/libUnbubble.dylib $WORK/engine/*.swift
 $swift -module-name UnbubbleTests -I $WORK -L $WORK -lUnbubble -F $XCT/Library/Frameworks -I $XCT/usr/lib -L $XCT/usr/lib -framework XCTest \
   -Xlinker -rpath -Xlinker @executable_path -Xlinker -rpath -Xlinker $XCT/Library/Frameworks -Xlinker -rpath -Xlinker $XCT/usr/lib \
   -o $WORK/unbubble-unit-tests $WORK/main.swift $ROOT/UnitTests/*.swift
+# A run that dies before it prints anything leaves grep with no line and an error of its own.
+set +e
 CFFIXED_USER_HOME=$WORK/home $WORK/unbubble-unit-tests "$@" 2>&1 | grep -E "^FAILED|^Ran |Fatal error|dyld"
-STATUS=${pipestatus[1]}
-# macOS keeps a program's defaults in the real home whatever it is told.
-defaults delete unbubble-unit-tests >/dev/null 2>&1 || true
-exit $STATUS
+exit ${pipestatus[1]}

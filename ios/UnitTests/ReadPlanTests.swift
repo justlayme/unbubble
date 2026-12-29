@@ -17,6 +17,7 @@ final class ReadPlanTests: XCTestCase {
     }
 
     private enum End { case finished, broke, stopped }
+    private enum Failure: Error { case readNeverEnded }
 
     private var phone = Phone()
     private var engine: ExportEngine!
@@ -74,7 +75,7 @@ final class ReadPlanTests: XCTestCase {
                 "ty": column { _ in "Message" }, "c": column(\.chat), "bs": zone.string(from: Date(timeIntervalSince1970: from)), "be": zone.string(from: Date(timeIntervalSince1970: to))])
             if "\(next["hop"] ?? 0)" == "1", next["next"] as? String == "batch" { next = try await post("begin", ["conversationName": "Alex Rivera"]) }
         }
-        throw XCTSkip("the read never ended")
+        throw Failure.readNeverEnded
     }
 
     private func texts() async throws -> [String] { try await engine.record().messages.map(\.text) }

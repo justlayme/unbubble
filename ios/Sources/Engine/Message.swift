@@ -55,12 +55,34 @@ struct SavedAttachment: Codable, Sendable {
 
     /// Under a name any computer can write down. Files saved before 1.4 can carry a tab or
     /// another character with no shape, which no list of files can hold on one line.
-    var named: SavedAttachment {
+    private var named: SavedAttachment {
         let plain = Exporter.plainName(file)
-        guard plain != file else { return self }
-        var named = SavedAttachment(time: time, file: plain, bytes: bytes, name: name)
-        named.stored = stored ?? file
-        return named
+        return plain == file ? self : called(plain)
+    }
+
+    private func called(_ file: String) -> SavedAttachment {
+        SavedAttachment(time: time, file: file, bytes: bytes, name: name, stored: stored ?? self.file)
+    }
+
+    /// All of them under such names, no two files with the same one: what goes into a zip is
+    /// told apart by name. A file whose name was plain already keeps it, and a second one gets
+    /// six digits in front, which `givenName` takes off again.
+    static func named(_ saved: [SavedAttachment]) -> [SavedAttachment] {
+        let plain = saved.map(\.named)
+        guard plain.contains(where: { $0.stored != nil }) else { return plain }
+        // Which stored file has each name. "IMG.jpg" and "img.jpg" can't be in one folder.
+        var taken: [String: String] = [:]
+        for item in plain where item.stored == nil { taken[item.file.lowercased()] = item.file }
+        return plain.map { item in
+            guard let stored = item.stored else { return item }
+            var file = item.file, next = 2
+            while let other = taken[file.lowercased()], other != stored {
+                file = String(format: "%06d-", next) + item.file
+                next += 1
+            }
+            taken[file.lowercased()] = stored
+            return file == item.file ? item : item.called(file)
+        }
     }
 
     /// Its own name. Files saved before 1.4 are named by the date, their name, and sometimes
@@ -474,6 +496,9 @@ struct ExportRecord: Sendable {
     var stoppedAt: Date?
     /// When the messages were read off the phone, which can be days before a file is made.
     var readAt: Date?
+    /// The moment that told messages still to be sent from the rest: `readAt`, or when the
+    /// record was loaded if that was never kept. Files made from it later go by the same one.
+    var sortedAt: Date?
     /// A name this person also uses, whose newest messages were not read yet.
     var owedName: String?
     /// Set when the reader chose some dates only.
@@ -544,8 +569,9 @@ struct ExportRecord: Sendable {
         var saved: [SavedAttachment] = []
         let decoder = JSONDecoder()
         try? MessageFile.lines(in: source.attachmentsURL) { line in
-            if let item = try? decoder.decode(SavedAttachment.self, from: line) { saved.append(item.named) }
+            if let item = try? decoder.decode(SavedAttachment.self, from: line) { saved.append(item) }
         }
+        saved = SavedAttachment.named(saved)
         try Task.checkCancellation()
         // iPhone can hand over a photo and leave its message out: it gets a row of its own.
         let seconds = Set(messages.map { Int($0.time) })
@@ -557,12 +583,13 @@ struct ExportRecord: Sendable {
             }
             messages.sort(by: MessageFile.inOrder)
         }
-        let readAt = (source.readAt ?? Date()).timeIntervalSince1970
+        let sortedAt = source.readAt ?? Date(), readAt = sortedAt.timeIntervalSince1970
         let pending = messages.filter { $0.isPending(readAt: readAt) }
         if !pending.isEmpty { messages.removeAll { $0.isPending(readAt: readAt) } }
         var record = ExportRecord(chat: source.chat, messages: messages, sides: source.sides, attachments: matched(saved, to: messages),
                             unread: source.unread, capped: source.capped, gaps: source.gaps, oneSided: source.oneSided,
                             stoppedAt: source.stoppedAt, readAt: source.readAt, owedName: source.owedName)
+        record.sortedAt = sortedAt
         let files = matched(saved, to: pending)
         // Numbered after all the rest, so they change no other message's number.
         record.scheduled = pending.enumerated().map { Scheduled(message: $1, number: messages.count + $0 + 1, files: files[$0] ?? []) }

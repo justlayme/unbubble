@@ -80,9 +80,8 @@ enum ExportPreview: Sendable {
         } catch is Enough {}
         try Task.checkCancellation()
         let whole = document.count
-        var table = cells(String(decoding: data.dropFirst(3), as: UTF8.self))
-        // What was cut off in the middle is no row.
-        if table.count <= whole { table.removeLast() }
+        // The spreadsheet comes in pieces of whole rows, so none is cut off in the middle.
+        let table = cells(String(decoding: data.dropFirst(3), as: UTF8.self))
         return .table(Array(table.prefix(rows + 1)), messages: whole)
     }
 

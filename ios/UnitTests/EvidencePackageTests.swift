@@ -393,16 +393,25 @@ final class EvidencePackageTests: XCTestCase {
             try data.write(to: file)
             XCTAssertThrowsError(try PackageCheck.run([file]))
         }
-        // A true zip cut off or damaged anywhere is refused or reported, and never a match.
-        let whole = try Data(contentsOf: packed([("a.txt", Data(String(repeating: "abc ", count: 90).utf8)), ("manifest.sha256", Data("\(hex(Data("a".utf8)))  a.txt\n".utf8))]))
+        // A true zip cut off anywhere is refused or reported, and never a match. Nor is one
+        // damaged anywhere, unless its files are still what they were: the dates, say.
+        let text = Data(String(repeating: "abc ", count: 90).utf8), files = [(name: "a.txt", data: text), (name: "manifest.sha256", data: Data("\(hex(text))  a.txt\n".utf8))]
+        let sound = try packed(files), whole = try Data(contentsOf: sound)
+        XCTAssertEqual(try PackageCheck.run([sound]).result, .allMatch, "undamaged, it matches")
+        var refused = 0
         for at in whole.indices {
             var data = whole
             data[at] ^= 0xFF
             try data.write(to: file)
-            if let report = try? PackageCheck.run([file]) { XCTAssertNotEqual(report.result, .allMatch, "\(at)") }
+            if (try? PackageCheck.run([file]))?.result == .allMatch {
+                let same = try contents(file)
+                XCTAssertEqual(same.map(\.name), files.map(\.name), "\(at)")
+                XCTAssertEqual(same.map(\.data), files.map(\.data), "\(at)")
+            } else { refused += 1 }
             try whole.prefix(at).write(to: file)
             if let report = try? PackageCheck.run([file]) { XCTAssertNotEqual(report.result, .allMatch, "\(at)") }
         }
+        XCTAssertGreaterThan(refused, whole.count / 2)
     }
 
     // MARK: What is said
