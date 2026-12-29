@@ -93,6 +93,11 @@ struct Seam: View {
 
 /// Every button presses the same way: a slight dim (and sink, unless Reduce Motion is on),
 /// and a light tap you can feel.
+extension View {
+    /// For a thin bar: VoiceOver finds it under a finger as it would a button. It looks the same.
+    func easyToTouch() -> some View { contentShape(.accessibility, Rectangle().inset(by: -20)) }
+}
+
 struct PressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

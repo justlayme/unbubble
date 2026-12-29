@@ -120,6 +120,44 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(record.side(of: record.messages[1]), .unknown)
     }
 
+    /// Files saved before 1.4 could have a tab in their name. Two that read the same without it
+    /// are still two files, in the zip and in the spreadsheet beside it.
+    func testTwoFilesWhoseNamesComeToTheSameAreBothKept() throws {
+        let time = 1_780_000_000.0, day = "2026-05-28 15.06.40 "
+        let names = [day + "a\tb.txt", day + "A b.txt", day + "a\u{7}b.txt", day + "a\tb.txt"]
+        try FileManager.default.createDirectory(at: ExportEngine.attachmentsFolder, withIntermediateDirectories: true)
+        for (index, name) in names.prefix(3).enumerated() {
+            let url = ExportEngine.attachmentsFolder.appending(path: name)
+            try Data("file \(index)".utf8).write(to: url)
+            made.append(url)
+        }
+        let saved = SavedAttachment.named(names.map { SavedAttachment(time: time, file: $0, bytes: 6) })
+        XCTAssertEqual(saved.map(\.file), ["000002-" + day + "a b.txt", day + "A b.txt", "000003-" + day + "a b.txt", "000002-" + day + "a b.txt"], "one file has one name")
+        XCTAssertEqual(saved.map(\.givenName), ["a b.txt", "A b.txt", "a b.txt", "a b.txt"])
+        XCTAssertEqual(try saved.map { try String(contentsOf: $0.url, encoding: .utf8) }, ["file 0", "file 1", "file 2", "file 0"])
+        let url = try Exporter.bundle(record([message(time, "Trisha", "")], attachments: [0: saved]))
+        made.append(url)
+        let entries = Self.entries(try Data(contentsOf: url))
+        XCTAssertEqual(entries.count, 4, "the spreadsheet and three files")
+    }
+
+    /// A copy another app handed over that can't be moved is checked where it is, and goes too.
+    @MainActor func testACopyThatCouldNotBeMovedIsDeletedWithItsCheck() throws {
+        let manager = FileManager.default, inbox = TemporaryFiles.handedOver, checking = TemporaryFiles.checking
+        try manager.createDirectory(at: inbox, withIntermediateDirectories: true)
+        made.append(inbox)
+        let copy = inbox.appending(path: "copy.zip"), other = inbox.appending(path: "other.zip")
+        for url in [copy, other] { try Data("zip".utf8).write(to: url) }
+        // A file where the folder goes: nothing can be put in it.
+        try manager.removeItem(at: checking)
+        try Data().write(to: URL(filePath: checking.path, directoryHint: .notDirectory))
+        defer { try? manager.removeItem(atPath: checking.path) }
+        XCTAssertEqual(TemporaryFiles.claim(copy), copy)
+        TemporaryFiles.release(copy)
+        XCTAssertFalse(manager.fileExists(atPath: copy.path))
+        XCTAssertTrue(manager.fileExists(atPath: other.path), "another copy is left alone")
+    }
+
     func testACaptionedPhotoThatWasNotFetched() throws {
         let rows = try rows(record([message(1, "Jo", "look\u{FFFC}"), message(2, "Jo", ""), message(3, "Trisha", "\u{FFFD}")]))
         XCTAssertTrue(rows[1].hasSuffix("\"look\",\"not included\""))

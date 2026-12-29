@@ -94,9 +94,18 @@ enum NotesFolders {
 /// picked up, or finished with what arrived.
 struct NotesProgress: Codable, Sendable {
     var token = ""
-    /// How many notes the Shortcut's Find returned, as it says with each note. Nil
-    /// until the first note arrives.
+    /// How many notes there were, as versions before 1.3.3 counted them. Kept for their files.
     var total: Int?
+    /// Begun before 1.3.3, whose notes came by the day they were changed, and read from the
+    /// newest again since.
+    var isRestarted: Bool?
+    /// When the last note came, to tell a long pause from a short one.
+    var heardAt: Date?
+    /// Which notes to ask for next. Nil before the first run, and in a file saved by 1.3.
+    var plan: NotesPlan?
+    /// The seconds the notes of the page under way were made in, as they come. Nil when no
+    /// page has been asked for.
+    var page: [Int]?
     /// Notes the current run has sent, kept or recognised as already here.
     var position = 0
     /// Notes kept, by folder key, and by the day each was made.
@@ -109,11 +118,28 @@ struct NotesProgress: Codable, Sendable {
     /// locked ones do (optional, so a file saved by 1.3 still reads).
     var unread = 0
     var blank: Int?
+    /// The seconds the unread ones were made in: pages overlap, and each counts once.
+    var unreadMade: [Int]?
     /// The Shortcut said it had sent every note.
     var doneReceived = false
     /// The reader finished before the Shortcut had sent every note.
     var stoppedEarly = false
     var finished = false
+
+    /// What a reader who stopped early is told these files hold, on screen and in the PDF.
+    var stoppedText: String? {
+        guard stoppedEarly else { return nil }
+        guard let plan else {
+            // Exports from before 1.3.3 came newest changes first, with a count.
+            guard let total, total > kept else { return "The export was stopped early. These files hold the notes that arrived." }
+            return "The export was stopped early, with \(kept.formatted()) of \(total.formatted()) notes. These files hold the ones that arrived, newest changes first."
+        }
+        let isNewest = isRestarted != true && plan.gaps.isEmpty && plan.hole == nil && !plan.owesAnotherLook
+        var text = "The export was stopped early. These files hold the notes that arrived\(isNewest ? ", the newest ones" : "")."
+        if let hole = plan.hole { text += " Notes \(hole.text) had not all been read yet." }
+        if plan.owesAnotherLook { text += " Notes written or changed since the export was paused may be missing." }
+        return text
+    }
 
     var kept: Int { folders.values.reduce(0, +) }
 
@@ -141,19 +167,21 @@ struct NotesRecord: Sendable {
     /// By folder, then oldest first.
     let notes: [ExportedNote]
     let manyAccounts: Bool
-    /// Notes counted at the start that never came through, and notes that came
-    /// through unreadable. Kept only for the whole export.
-    var missing = 0
+    /// Where notes would not come through (at least one in each), and how many came through
+    /// unreadable. Kept only for the whole export.
+    var gaps: [NotesPlan.Gap] = []
     var unread = 0
+    /// What the reader stopped the export before, in words. Nil for a whole one.
+    var stopped: String?
 
     struct Source: Sendable {
         let notesURL: URL
-        /// Nil when the reader stopped early: what didn't arrive then is their choice, not a loss.
-        let total: Int?
+        let gaps: [NotesPlan.Gap]
         let unread: Int
+        var stopped: String?
     }
 
-    init(notes: [ExportedNote], missing: Int = 0, unread: Int = 0) {
+    init(notes: [ExportedNote], gaps: [NotesPlan.Gap] = [], unread: Int = 0, stopped: String? = nil) {
         let manyAccounts = NotesFolders.accounts(in: notes.map(\.folderKey)).count > 1
         self.manyAccounts = manyAccounts
         self.notes = notes.enumerated().sorted { a, b in
@@ -167,8 +195,9 @@ struct NotesRecord: Sendable {
             }
             return x.created != y.created ? x.created < y.created : a.offset < b.offset
         }.map(\.element)
-        self.missing = missing
+        self.gaps = gaps
         self.unread = unread
+        self.stopped = stopped
     }
 
     /// Reads the stored notes, a line at a time. Call off the main thread.
@@ -180,8 +209,7 @@ struct NotesRecord: Sendable {
                 if let note = try? decoder.decode(ExportedNote.self, from: line) { notes.append(note) }
             }
         }
-        let missing = source.total.map { max(0, $0 - notes.count - source.unread) } ?? 0
-        return NotesRecord(notes: notes, missing: missing, unread: source.unread)
+        return NotesRecord(notes: notes, gaps: source.gaps, unread: source.unread, stopped: source.stopped)
     }
 
     /// Folders in the order the files list them, with how many notes each has.
@@ -203,7 +231,7 @@ struct NotesRecord: Sendable {
     func only(folders keys: Set<String>) -> NotesRecord {
         let kept = notes.filter { keys.contains($0.folderKey) }
         let whole = kept.count == notes.count
-        var record = NotesRecord(notes: kept, missing: whole ? missing : 0, unread: whole ? unread : 0)
+        var record = NotesRecord(notes: kept, gaps: whole ? gaps : [], unread: whole ? unread : 0, stopped: stopped)
         // Folder names keep their accounts as the whole export shows them.
         if manyAccounts && !record.manyAccounts { record = NotesRecord(keeping: record, manyAccounts: true) }
         return record
@@ -212,8 +240,9 @@ struct NotesRecord: Sendable {
     private init(keeping record: NotesRecord, manyAccounts: Bool) {
         self.notes = record.notes
         self.manyAccounts = manyAccounts
-        self.missing = record.missing
+        self.gaps = record.gaps
         self.unread = record.unread
+        self.stopped = record.stopped
     }
 
     var blankCount: Int { notes.count(where: \.isBlank) }

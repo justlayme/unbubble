@@ -12,10 +12,21 @@ import Foundation
 /// So a label is not the reader's just because it isn't the chat's name. The reader's own
 /// name is learned from their other chats (`OtherChats.readers`), a label left over is
 /// placed by who it answers, and two names that nothing tells apart are asked about.
-struct Sides: Sendable {
-    enum Side: Sendable { case me, them, unknown }
+struct Sides: Sendable, Equatable {
+    enum Side: String, Codable, Sendable { case me, them, unknown }
+    /// How a side is known. Never from iPhone, which doesn't say.
+    enum Basis: String, Codable, Sendable, CaseIterable {
+        /// The name on the message is the conversation's own.
+        case contact
+        /// The reader said so.
+        case picked
+        /// Worked out from the other names, the phone's other chats, or who answers whom.
+        case inferred
+        case unknown
+    }
 
     private let sides: [String: Side]
+    private let bases: [String: Basis]
     /// iPhone signs the reader's own messages the way it signs this contact's: with the
     /// contact's name, or with nothing when neither of them has a card.
     let oneName: Bool
@@ -28,8 +39,11 @@ struct Sides: Sendable {
 
     /// `labels` are normalized sender labels, every one the chat has, with how many
     /// messages carry each. `names` are the chat's name, its recipients, and any other
-    /// name it was found under. `own` are labels known to be the reader's.
-    init(labels: [String: Int], names: [String], own: Set<String> = [], beside: Beside = Beside()) {
+    /// name it was found under. `own` are labels known to be the reader's: `picked` is one by
+    /// their own word, and `confirmed` are the names they said are this person. `conversation`
+    /// is what the chat itself goes by, when `names` holds others the app joined to it.
+    init(labels: [String: Int], names: [String], own: Set<String> = [], beside: Beside = Beside(), picked: String? = nil, confirmed: [String] = [],
+         conversation: [String]? = nil) {
         // An unsaved contact's chat is named by their number, and their messages by nothing.
         // A second number found for a saved contact doesn't make them one: there a blank is
         // still the reader, when nothing else in the chat could be.
@@ -94,11 +108,22 @@ struct Sides: Sendable {
             sides[label] = beside.side(of: label, mine: mine, theirs: theirs) ?? usual
         }
         self.sides = sides
+        let isConfirmed = Self.matcher(confirmed)
+        let isContact = Self.matcher(conversation ?? names.filter { !isConfirmed($0) })
+        bases = Dictionary(uniqueKeysWithValues: sides.map { label, side in
+            let basis: Basis = switch side {
+            case .unknown: .unknown
+            case .me: label == picked ? .picked : .inferred
+            case .them: isContact(label) ? .contact : isConfirmed(label) ? .picked : .inferred
+            }
+            return (label, basis)
+        })
         self.oneName = oneName
         self.toAsk = toAsk
     }
 
     func side(of label: String) -> Side { sides[Self.normalized(label)] ?? .unknown }
+    func basis(of label: String) -> Basis { bases[Self.normalized(label)] ?? .unknown }
 
     /// Which labels sit next to each other in the chat, within ten minutes. People
     /// answer each other, so a label whose neighbours are nearly all the reader's is the
@@ -165,6 +190,22 @@ struct Sides: Sendable {
     static func matcher(_ names: [String]) -> (String) -> Bool {
         let keys = Set(names.flatMap(aliasKeys))
         return { name in aliasKeys(name).contains { keys.contains($0) } }
+    }
+
+    /// Whether two numbers or emails are one. `matcher` goes by a number's last nine digits, as
+    /// a name's number may lack its country, and so takes (212) 555-0100 for (312) 555-0100.
+    static func isSame(_ a: String, _ b: String) -> Bool {
+        let (a, b) = (normalized(a), normalized(b))
+        guard a != b else { return true }
+        guard matcher([a])(b) else { return false }
+        guard isPhoneLike(a), isPhoneLike(b) else { return true }
+        // "+44 (0)7700" has a zero that is only dialed inside the country.
+        let (x, y) = (a.replacingOccurrences(of: "(0)", with: "").filter(\.isNumber), b.replacingOccurrences(of: "(0)", with: "").filter(\.isNumber))
+        if x == y { return true }
+        if a.hasPrefix("+"), b.hasPrefix("+") { return false }
+        // Ten digits are a number with its area. With fewer, or a zero in front where the
+        // country goes, the last nine are all there is to go by.
+        return x.suffix(10) == y.suffix(10) || min(x.count, y.count) < 10 || x.hasPrefix("0") || y.hasPrefix("0")
     }
 
     /// One number or one email. A group named after its people can have an email in it.

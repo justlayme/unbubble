@@ -11,8 +11,8 @@ settings:
     DEVELOPMENT_TEAM: KSK8PANM58
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.3.2"
-    CURRENT_PROJECT_VERSION: "23"
+    MARKETING_VERSION: "1.4"
+    CURRENT_PROJECT_VERSION: "26"
     TARGETED_DEVICE_FAMILY: "1,2"
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -59,6 +59,14 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: me.justlay.unbubble
             CFBundleURLSchemes: [unbubble]
+        # A package opened from Files or another app goes to Check an export, and is read
+        # where it is.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Evidence package
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.zip-archive]
+        LSSupportsOpeningDocumentsInPlace: true
   # The rules that decide what an export says: sides, and the one-sided-chat check.
   UnbubbleTests:
     type: bundle.unit-test

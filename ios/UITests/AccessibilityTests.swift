@@ -57,7 +57,7 @@ final class AccessibilityTests: ScreenTests {
 
     // MARK: Notes
 
-    /// The Notes screens, played as Unbubble Notes Export 2 would: one note per request to
+    /// The Notes screens, played as Unbubble Notes Export 3 would: a page asked for, then one note per request to
     /// 127.0.0.1:47822. Home, reading, stopped early and finished, at the default and the
     /// largest text, and the stop reaching the Shortcut.
     func testNotesScreens() throws {
@@ -75,18 +75,14 @@ final class AccessibilityTests: ScreenTests {
             let app = launch(["-ub-clear", "-ub-notes-added", "-ub-notes-token", token], textSize: textSize)
             XCTAssertTrue(app.staticTexts["Opening Shortcuts"].waitForExistence(timeout: 10))
             let folders = ["Notes", "Work", "Recipes", "Travel"]
-            for i in 0..<24 {
-                let reply = try notesPost("note", ["title": "Note \(i)", "body": "Note \(i)\nSome words for note number \(i).",
-                                                    "folder": folders[i % folders.count], "total": "40",
-                                                    "created": stamp(Date(timeIntervalSinceNow: -Double(i) * 86400 * 9)),
-                                                    "modified": stamp(Date(timeIntervalSinceNow: -Double(i) * 3600))])
-                XCTAssertEqual(reply["ok"] as? Bool, true)
-            }
+            let notes = (0..<40).map { FakeNote(title: "Note \($0)", body: "Note \($0)\nSome words for note number \($0).", folder: folders[$0 % folders.count],
+                                                made: Date(timeIntervalSinceNow: -Double($0) * 86400 * 9)) }
+            XCTAssertFalse(try readNotes(notes, pages: 1))
             XCTAssertTrue(app.staticTexts["Reading your notes"].waitForExistence(timeout: 10))
             fits(app, "notes reading" + tag)
             audit(app, "notes reading" + tag)
             attach(app, "notes reading" + tag)
-            let stop = app.buttons["Stop and use the 24 that arrived"]
+            let stop = app.buttons["Stop and use the 20 that arrived"]
             for _ in 0..<8 where !stop.isHittable { app.swipeUp() }
             stop.tap()
             XCTAssertTrue(app.buttons["Markdown"].waitForExistence(timeout: 10))
@@ -98,7 +94,7 @@ final class AccessibilityTests: ScreenTests {
             let last = app.buttons["Delete this notes export and start over"]
             for _ in 0..<12 where !last.isHittable { app.swipeUp() }
             XCTAssertTrue(last.isHittable, "the end of the notes finished screen is reachable" + tag)
-            XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'You stopped the export early, with 24 of 40 notes'")).firstMatch.exists)
+            XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'The export was stopped early.'")).firstMatch.exists)
             audit(app, "notes finished, end" + tag)
             attach(app, "notes finished end" + tag)
         }
@@ -134,7 +130,8 @@ final class AccessibilityTests: ScreenTests {
             attach(reading, "finished landscape" + tag)
             // The finished screen scrolls in landscape down to its last control.
             let last = reading.buttons["Delete this export and start over"]
-            for _ in 0..<12 where !last.isHittable { reading.swipeUp() }
+            // On its side at the largest text the screen is some twenty windows long.
+            for _ in 0..<40 where !last.isHittable { reading.swipeUp() }
             XCTAssertTrue(last.isHittable, "the end of the finished screen is reachable" + tag)
             fits(reading, "finished landscape end" + tag)
             audit(reading, "finished, landscape, end" + tag)
@@ -154,15 +151,29 @@ final class AccessibilityTests: ScreenTests {
         XCUIDevice.shared.orientation = .landscapeLeft
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         func choose(_ mode: String) {
+            // From the Home Screen: opened over another app, it shows the way back to that app
+            // where its window's controls would be.
+            XCUIDevice.shared.press(.home)
+            sleep(1)
             settings.launch()
             let multitasking = settings.staticTexts["Multitasking & Gestures"]
             for _ in 0..<6 where !multitasking.isHittable { settings.tables.firstMatch.swipeUp() }
             multitasking.tap()
             settings.staticTexts[mode].tap()
+            sleep(2)
+        }
+        // Put back even when this fails halfway: the next test would start in windows.
+        addTeardownBlock { @MainActor in
+            choose("Full Screen Apps")
+            settings.terminate()
+            XCUIDevice.shared.orientation = .portrait
         }
         choose("Windowed Apps")
         // Closed, not only ended: a window left standing behind the app is audited with it.
         let desk = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let whole = desk.windows.firstMatch.frame
+        // A window that fills the screen keeps its controls hidden.
+        resize(settings, to: whole.width * 0.7, height: whole.height * 0.8)
         let controls = desk.buttons["window-controls:com.apple.Preferences"]
         XCTAssertTrue(controls.waitForExistence(timeout: 5), "Settings is in a window")
         controls.press(forDuration: 1)
@@ -182,7 +193,12 @@ final class AccessibilityTests: ScreenTests {
             ("full", screen.size), ("half", CGSize(width: screen.width * 0.5, height: screen.height)),
             ("third", CGSize(width: screen.width / 3, height: screen.height)),
             ("folded 466x678", CGSize(width: 466, height: 678)), ("open 669x951", CGSize(width: 669, height: 951)),
-        ]
+        ].filter {
+            // No window is taller than its screen: the inner one takes a 13-inch iPad on its side.
+            let fits = $0.1.height <= screen.height
+            if !fits { print("WINDOW [\($0.0)\(tag)] is taller than this iPad, not judged here") }
+            return fits
+        }
         for (name, size) in sizes {
             resize(app, to: size.width, height: size.height)
             let width = Int(app.windows.firstMatch.frame.width)
@@ -210,9 +226,6 @@ final class AccessibilityTests: ScreenTests {
             attach(app, "iPad \(name) home" + tag)
         }
         resize(app, to: screen.width, height: screen.height)
-        choose("Full Screen Apps")
-        settings.terminate()
-        XCUIDevice.shared.orientation = .portrait
     }
 
     /// Drags the window's bottom-right corner so the window is `width` by `height`, moving it
@@ -319,8 +332,7 @@ final class AccessibilityTests: ScreenTests {
             let shown = sheet.waitForExistence(timeout: 30) || app.navigationBars.firstMatch.waitForExistence(timeout: 5)
             XCTAssertTrue(shown, "\(title) reaches the share sheet")
             attach(app, "share \(title)" + tag)
-            let close = app.buttons["Close"].firstMatch
-            if close.exists { close.tap() } else { app.swipeDown(velocity: .fast) }
+            closeShareSheet(app)
             // The file stays offered at the foot of the screen until the reader is done with it.
             let save = app.buttons["Save to Files"]
             XCTAssertTrue(save.waitForExistence(timeout: 10), "\(title) stays ready to save after the share sheet closes")

@@ -198,6 +198,39 @@ struct PixelGlyph: View {
     }
 }
 
+/// Draws a chart in whenever it comes on screen: the first time, and each time the reader
+/// comes back to it. With Reduce Motion it is simply there.
+struct DrawnIn<Chart: View>: View {
+    /// How much of it is drawn, from 0 to 1.
+    @ViewBuilder let chart: (Double) -> Chart
+    @Environment(\.accessibilityReduceMotion) private var holdsStill
+    @State private var share = 0.0
+    @State private var isKnown = false
+
+    var body: some View {
+        Drawing(share: holdsStill ? 1 : share, chart: chart)
+            .onScrollVisibilityChange(threshold: 0.15) { isVisible in
+                isKnown = true
+                if isVisible { withAnimation(.easeOut(duration: 0.9)) { share = 1 } } else { share = 0 }
+            }
+            // Never left blank, should the system not say whether it can be seen.
+            .task {
+                try? await Task.sleep(for: .seconds(1))
+                if !isKnown { share = 1 }
+            }
+    }
+
+    private struct Drawing: View, Animatable {
+        var share: Double
+        let chart: (Double) -> Chart
+        var animatableData: Double {
+            get { share }
+            set { share = newValue }
+        }
+        var body: some View { chart(share) }
+    }
+}
+
 /// Two people's shares as one row of squares, split the way the logo is.
 struct SplitBar: View {
     let mine: Int
@@ -206,13 +239,15 @@ struct SplitBar: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
     private var shapes: Bool { withoutColor || Theme.testsShapes }
 
-    var body: some View {
+    var body: some View { DrawnIn { bar(drawn: $0) } }
+
+    private func bar(drawn: Double) -> some View {
         Canvas { context, size in
             let cells = 40
             let pitch = size.width / CGFloat(cells)
             let total = mine + theirs
             let split = total > 0 ? Int((Double(mine) / Double(total) * Double(cells)).rounded()) : cells / 2
-            for cell in 0..<cells where cell != split {
+            for cell in 0..<cells where cell != split && Double(cell) < drawn * Double(cells) {
                 let low = shapes && cell > split
                 let square = CGRect(x: CGFloat(cell) * pitch, y: low ? size.height / 4 : 0, width: pitch * 0.7,
                                     height: low ? size.height / 2 : size.height)
@@ -297,7 +332,7 @@ struct HistoryGrid: View {
         // VoiceOver and Voice Control can reach it.
         ZStack(alignment: .top) {
         Color.clear.frame(height: 44)
-        Canvas { context, size in
+        DrawnIn { drawn in Canvas { context, size in
             let pitch = size.width / CGFloat(Self.perYear + Self.labelCells)
             let square = pitch * 0.74
             for (row, year) in years.enumerated() {
@@ -319,10 +354,12 @@ struct HistoryGrid: View {
                             continue
                         }
                     }
-                    context.fill(Path(box), with: .color(color))
+                    // From the newest square to the oldest, the way the read goes.
+                    let turn = (Double(row) + 1 - Double(cell + 1) / Double(Self.perYear)) / Double(max(years.count, 1))
+                    context.fill(Path(box), with: .color(color.opacity(min(1, max(0, (drawn * 1.2 - turn) / 0.2)))))
                 }
             }
-        }
+        } }
         .aspectRatio(CGFloat(Self.perYear + Self.labelCells) / CGFloat(max(years.count, 1)), contentMode: .fit)
         }
         .accessibilityElement(children: .ignore)

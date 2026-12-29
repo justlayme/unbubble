@@ -2,12 +2,12 @@ import PDFKit
 import XCTest
 @testable import Unbubble
 
-/// Notes as Unbubble Notes Export 2 posts them, and the files made from them.
+/// Notes as Unbubble Notes Export 3 posts them, and the files made from them.
 final class NotesExportTests: XCTestCase {
 
     private func body(_ title: String, _ text: String, folder: String = "Notes",
                       created: String = "2026-11-30T14:21:05-06:00", modified: String = "2026-12-01T09:00:00-06:00") -> [String: Any] {
-        ["title": title, "body": text, "folder": folder, "created": created, "modified": modified, "total": "3"]
+        ["title": title, "body": text, "folder": folder, "created": created, "modified": modified]
     }
 
     func testReadsANoteAsTheShortcutSendsIt() throws {
@@ -42,11 +42,11 @@ final class NotesExportTests: XCTestCase {
     @MainActor func testTheRunLinkSendsToThisPhoneAndComesBack() throws {
         let link = try XCTUnwrap(NotesEngine.runLink(token: "T0K3N")).absoluteString
         XCTAssertTrue(link.hasPrefix("shortcuts://x-callback-url/run-shortcut?"))
-        XCTAssertTrue(link.contains("name=Unbubble%20Notes%20Export%202&"))
-        XCTAssertTrue(link.contains("text=T0K3N%0Alocal&"), "the second line sends to 127.0.0.1, not the web")
+        XCTAssertTrue(link.contains("name=Unbubble%20Notes%20Export%203&"))
+        XCTAssertTrue(link.contains("text=T0K3N&"))
         XCTAssertTrue(link.contains("x-success=unbubble%3A%2F%2Fnotes%3Frun%3DT0K3N%26result%3Dsuccess"))
         let items = try XCTUnwrap(URLComponents(string: link)?.queryItems)
-        XCTAssertEqual(items.first { $0.name == "text" }?.value, "T0K3N\nlocal")
+        XCTAssertEqual(items.first { $0.name == "text" }?.value, "T0K3N")
     }
 
     func testRecordListsTheDefaultFolderFirstThenOldestFirst() throws {
@@ -125,5 +125,28 @@ final class NotesExportTests: XCTestCase {
         let progress = try JSONDecoder().decode(NotesProgress.self, from: Data(old.utf8))
         XCTAssertEqual(progress.kept, 4)
         XCTAssertNil(progress.blank)
+        XCTAssertNil(progress.plan, "it goes on with a plan from the newest note")
+    }
+
+    /// A stopped export says what its files hold, and never "the newest ones" when some are missing.
+    func testWhatAStoppedExportSays() throws {
+        var progress = NotesProgress()
+        progress.folders = ["a": 800]
+        XCTAssertNil(progress.stoppedText)
+        progress.stoppedEarly = true
+        progress.total = 2_000
+        XCTAssertTrue(try XCTUnwrap(progress.stoppedText).hasSuffix("newest changes first."), "a file from 1.3.2")
+        progress.total = nil
+        let made = (0..<20).map { 1_789_900_000 - $0 * 86_400 }
+        var plan = NotesPlan(now: Date(timeIntervalSince1970: 1_790_000_000))
+        plan.arrived(made, count: 20)
+        progress.plan = plan
+        XCTAssertTrue(try XCTUnwrap(progress.stoppedText).contains("the newest ones"))
+        progress.isRestarted = true
+        XCTAssertFalse(try XCTUnwrap(progress.stoppedText).contains("the newest ones"))
+        progress.isRestarted = nil
+        plan.resume(afterLongPause: true)
+        progress.plan = plan
+        XCTAssertTrue(try XCTUnwrap(progress.stoppedText).contains("since the export was paused may be missing"))
     }
 }

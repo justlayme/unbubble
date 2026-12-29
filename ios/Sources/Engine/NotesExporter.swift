@@ -23,7 +23,7 @@ enum NotesExporter {
 
     /// One row per note, in folder order.
     static func csv(_ record: NotesRecord) throws -> URL {
-        let url = Exporter.destination(base(record), "csv", in: TemporaryFiles.notes)
+        let url = Exporter.destination(base(record), "csv", in: folder)
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         try spreadsheet(record) { try handle.write(contentsOf: $0) }
@@ -122,12 +122,15 @@ enum NotesExporter {
         }
     }
 
+    /// Where the files go: the job's own folder, when one is making them.
+    private static var folder: URL { Exporter.place ?? TemporaryFiles.notes }
+
     /// A .zip of Markdown files in their folders, each dated as its note was made and
     /// last changed.
-    static func markdown(_ record: NotesRecord) throws -> URL {
+    static func markdown(_ record: NotesRecord, progress: @escaping @Sendable (Double) -> Void = { _ in }) throws -> URL {
         let name = base(record)
         let fileManager = FileManager.default
-        let work = TemporaryFiles.notes.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let work = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? fileManager.removeItem(at: work) }
         let root = work.appending(path: name, directoryHint: .isDirectory)
         try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
@@ -149,8 +152,9 @@ enum NotesExporter {
                 dates[.modificationDate] = Date(timeIntervalSince1970: note.modified ?? note.created)
                 try? fileManager.setAttributes(dates, ofItemAtPath: target.path)
             }
+            if index % 100 == 0 { progress(0.5 * Double(index) / Double(max(record.notes.count, 1))) }
         }
-        return try Exporter.zipped(root, to: Exporter.destination(name, "zip", in: TemporaryFiles.notes))
+        return try Exporter.zipped(root, to: Exporter.destination(name, "zip", in: folder)) { progress(0.5 + 0.5 * $0) }
     }
 
     // MARK: PDF
@@ -172,7 +176,7 @@ enum NotesExporter {
 
     static func pdf(_ record: NotesRecord, progress: @escaping @Sendable (Double) -> Void) throws -> URL {
         let page = Exporter.page, margin = Exporter.margin
-        let url = Exporter.destination(base(record), "pdf", in: TemporaryFiles.notes)
+        let url = Exporter.destination(base(record), "pdf", in: folder)
         let width = page.width - margin * 2
         var reported = -1.0
         func report(_ value: Double) {
@@ -290,8 +294,11 @@ enum NotesExporter {
             if y > margin, y + together > bottom { breaks.append(index); y = margin }
             y += needed
         }
-        let total = breaks.count + 1
         let fingerprint = try digest(record)
+        // How many pages the cover takes is not changed by the number it prints.
+        let covers = cover(record, pages: breaks.count + 1, fingerprint: fingerprint).count
+        let total = breaks.count + covers
+        let front = cover(record, pages: total, fingerprint: fingerprint)
 
         let format = UIGraphicsPDFRendererFormat()
         format.documentInfo = [kCGPDFContextTitle as String: "Notes", kCGPDFContextCreator as String: "Unbubble"]
@@ -302,9 +309,14 @@ enum NotesExporter {
             return part < cached.pieces.count ? cached.pieces[part] : ""
         }
         try renderer.writePDF(to: url) { context in
-            context.beginPage()
-            cover(record, pages: total, fingerprint: fingerprint)
-            footer(number: 1, of: total)
+            for (index, lines) in front.enumerated() {
+                context.beginPage()
+                if index == 0 { Exporter.mark(at: CGPoint(x: margin, y: margin), pitch: 3.2) }
+                for line in lines {
+                    (line.text as NSString).draw(with: line.frame, options: [.usesLineFragmentOrigin], attributes: [.font: line.font, .foregroundColor: line.color], context: nil)
+                }
+                footer(number: index + 1, of: total)
+            }
             for (pageIndex, start) in breaks.enumerated() where !Task.isCancelled {
                 autoreleasepool {
                     context.beginPage()
@@ -340,7 +352,7 @@ enum NotesExporter {
                         }
                         y += rowHeight
                     }
-                    footer(number: pageIndex + 2, of: total)
+                    footer(number: covers + pageIndex + 1, of: total)
                     report(0.5 + 0.5 * Double(pageIndex) / Double(max(breaks.count, 1)))
                 }
             }
@@ -357,16 +369,30 @@ enum NotesExporter {
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func cover(_ record: NotesRecord, pages: Int, fingerprint: String) {
+    /// Words on the cover, and where they stand.
+    private struct CoverLine {
+        let text: String, frame: CGRect, font: UIFont, color: UIColor
+    }
+
+    /// The cover's words, page by page. One page, unless there is more to say than it holds:
+    /// what is missing from the file is never cut short.
+    private static func cover(_ record: NotesRecord, pages: Int, fingerprint: String) -> [[CoverLine]] {
         let page = Exporter.page, margin = Exporter.margin
-        let width = page.width - margin * 2
-        Exporter.mark(at: CGPoint(x: margin, y: margin), pitch: 3.2)
+        let width = page.width - margin * 2, bottom = page.height - margin
+        var out: [[CoverLine]] = [[]]
         var y = margin + 84
-        func line(_ text: String, _ font: UIFont, gap: CGFloat, color: UIColor = .black) {
-            let box = (text as NSString).boundingRect(with: CGSize(width: width, height: 400), options: [.usesLineFragmentOrigin], attributes: [.font: font], context: nil)
-            (text as NSString).draw(with: CGRect(x: margin, y: y, width: width, height: ceil(box.height)), options: [.usesLineFragmentOrigin],
-                                    attributes: [.font: font, .foregroundColor: color], context: nil)
-            y += ceil(box.height) + gap
+        func height(_ text: String, _ font: UIFont) -> CGFloat {
+            ceil((text as NSString).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], attributes: [.font: font], context: nil).height)
+        }
+        /// `with` is the room the words under this need on the same page.
+        func line(_ text: String, _ font: UIFont, gap: CGFloat, color: UIColor = .black, with next: CGFloat = 0) {
+            let tall = height(text, font)
+            if y + tall + next > bottom, out.last?.isEmpty == false {
+                out.append([])
+                y = margin
+            }
+            out[out.count - 1].append(CoverLine(text: text, frame: CGRect(x: margin, y: y, width: width, height: tall), font: font, color: color))
+            y += tall + gap
         }
         let long = DateFormatter(); long.dateStyle = .long; long.timeStyle = .short
         let folders = record.folders
@@ -380,7 +406,8 @@ enum NotesExporter {
         if let last = record.lastCreated { rows.append(("Last note made", long.string(from: Date(timeIntervalSince1970: last)))) }
         rows.append(("Words", record.words.formatted()))
         // What is not in this file, so the count can be checked.
-        if record.missing > 0 { rows.append(("Not included", "\(record.missing.formatted()) notes \(deviceName) listed but did not hand over")) }
+        if !record.gaps.isEmpty { rows.append(("Not included", "Notes \(deviceName) would not hand over, " + record.gaps.map(\.text).joined(separator: "; "))) }
+        if let stopped = record.stopped { rows.append(("Not complete", stopped)) }
         if record.unread > 0 { rows.append(("Unreadable", "\(record.unread.formatted()) notes came through with nothing in them")) }
         if record.blankCount > 0 { rows.append(("Without text", "\(record.blankCount.formatted()) notes came with a title only, as locked notes do")) }
         if record.attachmentCount > 0 { rows.append(("Attachments", "\(record.attachmentCount.formatted()) photos, drawings and files, which stay in Notes")) }
@@ -391,11 +418,14 @@ enum NotesExporter {
             ("SHA-256 of the CSV", fingerprint),
         ]
         for (label, value) in rows {
-            line(label, Exporter.metaFont, gap: 2, color: .darkGray)
-            line(value, Exporter.bodyFont, gap: 12)
+            for (index, part) in TranscriptPDF.coverPieces(value, height: { height($0, Exporter.bodyFont) }).enumerated() {
+                line(index == 0 ? label : "\(label), continued", Exporter.metaFont, gap: 2, color: .darkGray, with: 2 + part.height)
+                line(part.text, Exporter.bodyFont, gap: 12)
+            }
         }
         y += 14
         line("Exported by the Unbubble app from Notes on this \(deviceName), through Apple's Shortcuts.", .systemFont(ofSize: 9.5), gap: 0, color: .darkGray)
+        return out
     }
 
     private static func footer(number: Int, of total: Int) {
